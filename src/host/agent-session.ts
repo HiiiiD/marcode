@@ -1483,11 +1483,16 @@ export class AgentSession {
    * there, and a relative path in the transcript would be meaningless to the
    * host.
    */
+  private readonly offeredWorktrees: string[] = [];
+
   private offerRelocation(tool: ToolCall, ok: boolean, output?: ToolOutput): void {
     const found = detectWorktreeAdd(tool, ok, output);
     if (found === undefined) { return; }
     const path = resolve(this._state.cwd, found);
     if (samePath(path, resolve(this._state.cwd))) { return; }
+    // `git worktree add` followed by `EnterWorktree` into the same tree is one move, not two.
+    if (this.offeredWorktrees.some((p) => samePath(p, path))) { return; }
+    this.offeredWorktrees.push(path);
     this.appendItem({
       id: nextId('r'), ts: Date.now(), role: 'relocation', path, state: 'pending',
     });
