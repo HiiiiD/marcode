@@ -90,6 +90,23 @@ suite('detectWorktreeAdd', () => {
     );
   });
 
+  test('strips the curly quotes newer CLIs put around the EnterWorktree path', () => {
+    assert.strictEqual(
+      detectWorktreeAdd(enterWorktree('w'), true, text(
+        'Entered worktree at \u201C/repo/.worktrees/w\u201D on branch \u201Cfeat/w\u201D.',
+      )),
+      '/repo/.worktrees/w',
+    );
+  });
+
+  test('prefers the path EnterWorktree was given', () => {
+    const tool: ToolCall = { kind: 'other', label: 'EnterWorktree', raw: { path: '/repo/.worktrees/w' } };
+    assert.strictEqual(
+      detectWorktreeAdd(tool, true, text('Entered worktree at \u201C/elsewhere\u201D on branch b.')),
+      '/repo/.worktrees/w',
+    );
+  });
+
   test('ignores a failed or unreadable EnterWorktree', () => {
     assert.strictEqual(
       detectWorktreeAdd(enterWorktree('a'), false, text('Created worktree at /t/a on branch b.')),
