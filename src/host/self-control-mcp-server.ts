@@ -71,7 +71,7 @@ export interface SessionManagerLike {
   /** One session by id, subagents included; falls back to `summaries()` when absent. */
   lookup?(id: string): ReturnType<SessionManagerLike['summaries']>[number] | undefined;
   /** Hosted children that run inside a caller's conversation; absent in minimal fakes. */
-  subagents?: Pick<SubagentService, 'runBackground' | 'awaitResult' | 'prepare' | 'start' | 'discard'>;
+  subagents?: Pick<SubagentService, 'runBackground' | 'awaitResult' | 'prepare' | 'start' | 'discard' | 'childStatus' | 'close'>;
   /** Leased by another Marcode host: this window can read it but not run it. */
   isForeign?(id: string): boolean;
   /** The ids of sessions with an open pane right now — see `marcode__list_sessions`. */
@@ -360,7 +360,9 @@ export class SelfControlMcpServer {
           + '"ListAgents"/"list my teammates" harness tool, which lists your own harness\'s agents, '
           + 'not the sessions in this VS Code panel. Your own entry is marked "self": true — call '
           + 'this to find out your own name. The session that spawned you is marked "parent": true, '
-          + 'with "paneClosed": true when its pane is closed (it cannot receive messages then).',
+          + 'with "paneClosed": true when its pane is closed (it cannot receive messages then). Nested sessions you '
+          + 'started are marked "child": true, with status "finished", "failed" or "cancelled" once their run ended; '
+          + 'marcode__close_session removes those from this list.',
         inputSchema: z.object({}),
       },
       async () => {
@@ -377,14 +379,15 @@ export class SelfControlMcpServer {
             ...(s.id === parentId ? { parent: true, ...(visible.has(s.id) ? {} : { paneClosed: true }) } : {}),
           }));
         const family = me ? familyOf(everyone, me) : { children: [], siblings: [] };
-        const live = async (list: typeof everyone, flag: 'child' | 'sibling') => (await Promise.all(
-          list.map(async (s) => ((await this.sessionManager.get(s.id)) ? {
-            name: s.name, providerId: s.providerId, status: s.status, cwd: s.cwd, [flag]: true,
-          } : undefined)),
-        )).filter((s) => s !== undefined);
+        // Never `get()` here: that reopens a finished child and leaves it leased with nothing running.
+        const hosted = (list: typeof everyone, flag: 'child' | 'sibling') => list.flatMap((s) => {
+          const state = this.sessionManager.subagents?.childStatus(s.id);
+          if (!state) { return []; }
+          return [{ name: s.name, providerId: s.providerId, status: state === 'running' ? s.status : state, cwd: s.cwd, [flag]: true }];
+        });
         const own = me?.kind === 'subagent' && !shown.some((s) => 'self' in s)
           ? [{ name: me.name, providerId: me.providerId, status: me.status, cwd: me.cwd, self: true }] : [];
-        const sessions = [...shown, ...own, ...await live(family.children, 'child'), ...await live(family.siblings, 'sibling')];
+        const sessions = [...shown, ...own, ...hosted(family.children, 'child'), ...hosted(family.siblings, 'sibling')];
         return { content: [{ type: 'text', text: JSON.stringify(sessions) }] };
       },
     );
@@ -427,6 +430,10 @@ export class SelfControlMcpServer {
         if (!target) {
           return { isError: true, content: [{ type: 'text', text: `Unknown session: ${to}` }] };
         }
+        const ended = target.kind === 'subagent' ? this.sessionManager.subagents?.childStatus(target.id) : undefined;
+        if (target.kind === 'subagent' && ended !== 'running') {
+          return { isError: true, content: [{ type: 'text', text: `Nested session ${to} has finished and is not available for messages.` }] };
+        }
         const foreign = () => {
           const owner = this.sessionManager.summaries().find((s) => s.id === target.id)?.owner;
           const by = owner ? `the Marcode ${owner.host} host (pid ${owner.pid})` : 'another Marcode host';
@@ -452,19 +459,43 @@ export class SelfControlMcpServer {
           + 'transcript, or discards it outright if it never received or sent anything) — not your '
           + 'own conversation, and not reversible from here. Typical use: a worker session you '
           + 'spawned with marcode__spawn_session has sent its result back via marcode__send_message '
-          + 'and is done; close it to clean up its pane. Get the target name from '
-          + 'marcode__list_sessions first.',
+          + 'and is done; close it to clean up its pane. Also closes a nested session you started: a '
+          + 'running one is cancelled and its process ended, a finished one is dropped from '
+          + 'marcode__list_sessions. Pass `finishedChildren: true` instead of `to` to close every nested '
+          + 'session of yours that has ended. Get the target name from marcode__list_sessions first.',
         inputSchema: z.object({
-                  to: z.string().describe('The target session\'s name, from marcode__list_sessions.'),
+                  to: z.string().optional().describe('The target session\'s name, from marcode__list_sessions.'),
+                  finishedChildren: z.boolean().optional().describe('Close all your nested sessions that have finished, failed or been cancelled.'),
                 }),
       },
-      async ({ to }) => {
+      async ({ to, finishedChildren }) => {
         const from = caller();
         if (!from) {
           return { isError: true, content: [{ type: 'text', text: 'Could not identify the calling session.' }] };
         }
+        if ((to === undefined) === (finishedChildren !== true)) {
+          return { isError: true, content: [{ type: 'text', text: 'Pass either `to` or `finishedChildren: true`.' }] };
+        }
+        const service = this.sessionManager.subagents;
+        // Only the caller's own children: a worker must not close a teammate.
+        const children = familyOf(this.sessionManager.summaries({ includeSubagents: true }), from).children;
+        if (to === undefined) {
+          const ended = children.filter((c) => {
+            const state = service?.childStatus(c.id);
+            return state !== undefined && state !== 'running';
+          });
+          for (const c of ended) { await service?.close(c.id); }
+          return { content: [{ type: 'text', text: JSON.stringify({ closed: ended.map((c) => c.name) }) }] };
+        }
         if (to.toLowerCase() === from.name.toLowerCase()) {
           return { isError: true, content: [{ type: 'text', text: 'Cannot close yourself.' }] };
+        }
+        const child = children.find((c) => c.name.toLowerCase() === to.toLowerCase());
+        if (child) {
+          if (!service || !(await service.close(child.id))) {
+            return { isError: true, content: [{ type: 'text', text: `Nested session ${to} is already closed.` }] };
+          }
+          return { content: [{ type: 'text', text: JSON.stringify({ closed: true }) }] };
         }
         const target = this.sessionManager.summaries()
           .find((s) => s.name.toLowerCase() === to.toLowerCase() && this.sessionManager.visibleIds().includes(s.id));
