@@ -160,6 +160,12 @@
     },
     "keybindings": [
       {
+        "command": "marcode.copySelection",
+        "key": "ctrl+c",
+        "mac": "cmd+c",
+        "when": "marcode.copySelectionLabelOnly"
+      },
+      {
         "command": "marcode.focusPane.1",
         "key": "alt+1",
         "mac": "ctrl+1",
