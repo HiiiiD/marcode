@@ -137,8 +137,27 @@
       {
         "command": "marcode.config.open",
         "title": "Marcode: Open Config File"
+      },
+      {
+        "command": "marcode.copySelection",
+        "title": "Copy"
       }
     ],
+    "menus": {
+      "commandPalette": [
+        {
+          "command": "marcode.copySelection",
+          "when": "false"
+        }
+      ],
+      "webview/context": [
+        {
+          "command": "marcode.copySelection",
+          "when": "webviewId =~ /^mar-code\\./ && webviewSection == 'selection'",
+          "group": "9_cutcopypaste"
+        }
+      ]
+    },
     "keybindings": [
       {
         "command": "marcode.focusPane.1",
