@@ -12,7 +12,9 @@ export interface SubagentHost {
   changed(): void;
 }
 
-interface Entry { bridge: SubagentBridge; childId: SessionId; promoted?: boolean }
+interface Entry { bridge: SubagentBridge; childId: SessionId; promoted?: boolean; closed?: boolean }
+
+export type ChildOutcome = 'finished' | 'failed' | 'cancelled';
 
 const handleKey = (parentId: SessionId, name: string) => `${parentId}\n${name.toLowerCase()}`;
 
@@ -27,6 +29,8 @@ export class SubagentService {
   /** Background results kept for `awaitResult`, newest last; older ones are dropped. */
   maxHandles = 200;
   private readonly releases = new Map<SessionId, Promise<void>>();
+  /** How each child that ran this launch ended, until the parent closes it; bounded by `maxHandles`. */
+  private readonly outcomes = new Map<SessionId, ChildOutcome>();
 
   constructor(private readonly host: SubagentHost) {}
 
@@ -43,6 +47,36 @@ export class SubagentService {
     let awaiting = 0;
     for (const e of entries) { awaiting += e.bridge.pendingApprovals(); }
     return { running: entries.length, awaitingApproval: awaiting };
+  }
+
+  /** `undefined` for a child that never ran this launch (e.g. one restored from disk) or that was closed. */
+  childStatus(childId: SessionId): 'running' | ChildOutcome | undefined {
+    if (this.entryOf(childId)) { return 'running'; }
+    return this.outcomes.get(childId);
+  }
+
+  /** Cancels a running child or forgets a finished one, so neither is listed again; false if neither. */
+  async close(childId: SessionId): Promise<boolean> {
+    const entry = this.entryOf(childId);
+    if (entry) {
+      entry.closed = true;
+      this.cancelSubtree(childId);
+      entry.bridge.cancel();
+      return true;
+    }
+    if (!this.outcomes.delete(childId)) { return false; }
+    // A finished child is already released, unless something reopened it since.
+    await this.host.releaseSubagent(childId).catch(() => undefined);
+    return true;
+  }
+
+  private entryOf(childId: SessionId): Entry | undefined {
+    for (const entries of this.byParent.values()) {
+      for (const entry of entries) {
+        if (entry.childId === childId && !entry.promoted) { return entry; }
+      }
+    }
+    return undefined;
   }
 
   cancelSubtree(parentId: SessionId): void {
@@ -159,6 +193,14 @@ export class SubagentService {
     bridge.start();
     return bridge.result().then(async (result) => {
       unlisten();
+      if (!entry.promoted && !entry.closed) {
+        this.outcomes.set(child.state.id, result.cancelled ? 'cancelled' : result.ok ? 'finished' : 'failed');
+        while (this.outcomes.size > this.maxHandles) {
+          const oldest = this.outcomes.keys().next().value;
+          if (oldest === undefined) { break; }
+          this.outcomes.delete(oldest);
+        }
+      }
       set.delete(entry);
       if (set.size === 0) { this.byParent.delete(parentId); }
       this.host.changed();
