@@ -83,6 +83,22 @@ suite('AgentSession relocation offer', () => {
     assert.strictEqual(offers[0].role === 'relocation' && offers[0].path.endsWith('a'), true);
   });
 
+  test('offers once when the agent adds a worktree and then enters it', async () => {
+    const { session, patches, emit } = await makeSession();
+    emit({ kind: 'tool-start', id: 'x1',
+      tool: { kind: 'command', label: 'Bash', command: 'git worktree add .worktrees/w -b w' } });
+    emit({ kind: 'tool-end', id: 'x1', ok: true, output: { kind: 'none' } });
+    emit({ kind: 'tool-start', id: 'x2',
+      tool: { kind: 'other', label: 'EnterWorktree', raw: { path: '/repo/.worktrees/w' } } });
+    emit({ kind: 'tool-end', id: 'x2', ok: true, output: { kind: 'text',
+      text: 'Entered worktree at \u201C/repo/.worktrees/w\u201D on branch \u201Cw\u201D.' } });
+    await settle();
+    await session.snapshot();
+
+    const offers = patches.filter((p) => p.op === 'append' && p.item?.role === 'relocation');
+    assert.strictEqual(offers.length, 1);
+  });
+
   test('appends nothing when the tree resolves to where the session already is', async () => {
     const { session, patches, emit } = await makeSession();
     emit({ kind: 'tool-start', id: 'x1',
