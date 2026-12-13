@@ -1,5 +1,6 @@
 import * as assert from 'assert';
 import * as path from 'node:path';
+import { EventEmitter } from 'node:events';
 import { PassThrough } from 'node:stream';
 import { OpenCode2Provider } from '../../providers/opencode2/opencode2-provider';
 import type { ExecVersionFn } from '../../providers/update-check';
@@ -120,6 +121,94 @@ suite('OpenCode2Provider', () => {
     for (let i = 0; i < 100 && s.envs.length === 0; i++) { await new Promise((r) => setTimeout(r, 5)); }
     assert.strictEqual(s.envs[0]?.XDG_DATA_HOME, path.join('/r', 'data'));
     assert.strictEqual(s.envs[0] !== undefined && 'OPENCODE2_HOME' in s.envs[0], false);
+    await run.dispose();
+  });
+});
+
+class FakeServer extends EventEmitter {
+  stdout = new PassThrough();
+  kill() { this.emit('exit', null); return true; }
+}
+
+function control(replyFor: (method: string, path: string) => { status: number; body?: unknown } = () => ({ status: 204 })) {
+  const reqs: { method: string; path: string; body?: string }[] = [];
+  const spawns: string[][] = [];
+  const spawn = (_bin: string, args: string[]) => {
+    spawns.push(args);
+    const c = new FakeServer();
+    setImmediate(() => c.stdout.write('{"url":"http://127.0.0.1:1"}\n'));
+    return c;
+  };
+  const fetchFn = (async (url: string, init?: RequestInit) => {
+    const path = url.replace('http://127.0.0.1:1', '');
+    const method = init?.method ?? 'GET';
+    reqs.push({ method, path, body: init?.body as string | undefined });
+    const r = replyFor(method, path);
+    return { status: r.status, json: async () => r.body };
+  }) as unknown as typeof fetch;
+  return { reqs, spawns, controlOpts: { spawn, fetch: fetchFn } };
+}
+
+suite('OpenCode2Provider move, fork, cleanup, MCP', () => {
+  test('moveThread posts the move and drops the old key', async () => {
+    const c = control();
+    const p = new OpenCode2Provider({ binPath: 'oc2', execVersion: v2Exec, controlOpts: c.controlOpts });
+    const out = await p.moveThread({ resumeToken: 'ses_1', from: '/a', to: '/b' });
+    assert.deepStrictEqual(out, { resumeToken: 'ses_1', dropOldKey: true });
+    assert.deepStrictEqual(c.reqs.map((r) => [r.method, r.path]), [['POST', '/api/session/ses_1/move']]);
+    assert.deepStrictEqual(JSON.parse(c.reqs[0].body ?? ''), { directory: '/b' });
+  });
+
+  test('moveThread answers false when the route refuses', async () => {
+    const c = control(() => ({ status: 500 }));
+    const p = new OpenCode2Provider({ binPath: 'oc2', execVersion: v2Exec, controlOpts: c.controlOpts });
+    assert.strictEqual(await p.moveThread({ resumeToken: 'ses_1', from: '/a', to: '/b' }), false);
+  });
+
+  test('forkThread with a turnIndex is false and spawns nothing', async () => {
+    const c = control();
+    const p = new OpenCode2Provider({ binPath: 'oc2', execVersion: v2Exec, controlOpts: c.controlOpts });
+    assert.strictEqual(await p.forkThread({ resumeToken: 'ses_1', cwd: '/a', turnIndex: 2 }), false);
+    assert.strictEqual(c.spawns.length, 0);
+  });
+
+  test('forkThread of the whole thread returns the new id', async () => {
+    const c = control(() => ({ status: 200, body: { data: { id: 'ses_2' } } }));
+    const p = new OpenCode2Provider({ binPath: 'oc2', execVersion: v2Exec, controlOpts: c.controlOpts });
+    assert.deepStrictEqual(await p.forkThread({ resumeToken: 'ses_1', cwd: '/a' }), { resumeToken: 'ses_2' });
+    assert.strictEqual(c.reqs[0].body, '{}');
+  });
+
+  test('a withoutSelfControl run deletes its session on dispose; a normal run does not', async () => {
+    for (const hidden of [true, false]) {
+      const c = control();
+      const s = scripted();
+      const p = new OpenCode2Provider({
+        spawn: s.spawn, binPath: 'oc2', execVersion: v2Exec, controlOpts: c.controlOpts,
+      });
+      const run = p.start({ cwd: '/w', permissionMode: 'default', sessionId: 'x', withoutSelfControl: hidden });
+      run.send('hi');
+      await new Promise((r) => setTimeout(r, 200));
+      await run.dispose();
+      const deleted = c.reqs.filter((r) => r.method === 'DELETE').map((r) => r.path);
+      assert.deepStrictEqual(deleted, hidden ? ['/api/session/ses_1'] : []);
+    }
+  });
+
+  test('the run exposes MCP status mapped from /api/mcp and reconnect', async () => {
+    const c = control((_m, path) => (path.startsWith('/api/mcp')
+      ? { status: 200, body: { data: [{ name: 'ghost', status: { status: 'failed', error: 'nope' } }] } }
+      : { status: 204 }));
+    const p = new OpenCode2Provider({ binPath: 'oc2', execVersion: v2Exec, controlOpts: c.controlOpts });
+    const run = p.start({ cwd: '/w', permissionMode: 'default', sessionId: 'x' });
+    const statuses = await run.mcp?.status();
+    assert.deepStrictEqual(statuses?.map((s) => [s.name, s.state, s.error]), [['ghost', 'failed', 'nope']]);
+    await run.mcp?.reconnect?.('ghost');
+    assert.deepStrictEqual(c.reqs.filter((r) => r.method === 'POST').map((r) => r.path), [
+      '/api/experimental/mcp/ghost/disconnect?directory=%2Fw',
+      '/api/experimental/mcp/ghost/connect?directory=%2Fw',
+    ]);
+    assert.strictEqual(run.mcp?.signIn, undefined);
     await run.dispose();
   });
 });

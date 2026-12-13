@@ -62,6 +62,18 @@ suite('createHost', () => {
     assert.deepStrictEqual([...h.enabled], ['fake']);
   });
 
+  test('opencode2 registers built in with a login recipe, and as an instance with its env', async () => {
+    const h = await build({
+      enabledProviders: ['opencode2'], opencode2Path: '/bin/oc2',
+      providerInstances: [{ id: 'work2', kind: 'opencode2', displayName: 'Work 2', envMap: { OPENCODE2_HOME: { type: 'plain', value: '/r' } } }] as never,
+    });
+    assert.deepStrictEqual([...h.providers.keys()], ['opencode2', 'work2']);
+    assert.strictEqual(h.loginRecipes.get('opencode2')?.command, '/bin/oc2 auth login');
+    assert.strictEqual(h.providers.get('work2')?.kind, 'opencode2');
+    assert.strictEqual(h.loginRecipes.get('work2')?.command, 'opencode2 auth login');
+    assert.strictEqual(h.loginRecipes.get('work2')?.env.XDG_DATA_HOME?.startsWith('/r') ?? false, true);
+  });
+
   test('an empty provider list registers nothing and constructs no backend', async () => {
     assert.strictEqual((await build({ enabledProviders: [] })).providers.size, 0);
   });

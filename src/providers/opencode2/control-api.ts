@@ -54,3 +54,13 @@ export function mcpStatus(api: ControlFetch, directory: string): Promise<unknown
     return Array.isArray(data) ? data : undefined;
   }, undefined);
 }
+
+/** No single "reconnect" route exists: drop the client, then connect it again. */
+export function reconnectMcp(api: ControlFetch, directory: string, name: string): Promise<boolean> {
+  return attempt(async () => {
+    const base = `/api/experimental/mcp/${encodeURIComponent(name)}`;
+    const query = `?directory=${encodeURIComponent(directory)}`;
+    await api(`${base}/disconnect${query}`, { method: 'POST', body: {} });
+    return ok((await api(`${base}/connect${query}`, { method: 'POST', body: {} })).status);
+  }, false);
+}

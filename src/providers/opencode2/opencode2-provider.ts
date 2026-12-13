@@ -7,17 +7,22 @@ import { openCodeModeId } from './map-modes';
 import { createOpenCode2Tools } from './map-tools';
 import { parseOpenCodeVersion, resolveOpenCode2Binary } from './binary';
 import { expandOpenCode2Home } from './home-env';
-import { ControlSession, withControlServer } from './control-server';
+import { ControlSession, withControlServer, type ControlOpts } from './control-server';
+import { deleteSession, forkSession, mcpStatus, moveSession, reconnectMcp } from './control-api';
+import { toOpenCode2Statuses } from './map-mcp-status';
+import { findRepoRoot, OpenCodeMcpConfig } from './mcp-config';
+import { withTimeout } from '../../shared/with-timeout';
 import { createBackgroundWatch } from './background-watch';
 import {
   localVersion, npmLatestVersion, type ExecVersionFn, type FetchFn, type UpdateInfo,
 } from '../update-check';
 import type {
-  AgentProvider, AgentRun, ModelInfo, PermissionModeInfo, SelfControlMcpConfig, StartOptions, ThreadScope,
+  AgentProvider, AgentRun, ForkThreadArgs, ForkThreadResult, ModelInfo, MoveThreadArgs, MoveThreadResult, PermissionModeInfo, SelfControlMcpConfig, StartOptions, ThreadScope,
 } from '../types';
 
 const STDERR_TAIL_BYTES = 2000;
 const CONFIG_OPTION_TIMEOUT_MS = 3000;
+const MCP_DISCOVERY_TIMEOUT_MS = 2000;
 const NOT_FOUND = 'opencode2 not found. Install it, or set opencode2.path.';
 
 interface AcpProbeConnection {
@@ -77,6 +82,8 @@ export class OpenCode2Provider implements AgentProvider {
   private readonly fetchLatest?: FetchFn;
   private readonly configOptionTimeoutMs: number;
   readonly control: typeof withControlServer;
+  private readonly controlOpts: Pick<ControlOpts, 'spawn' | 'fetch'>;
+  readonly mcpConfig: OpenCodeMcpConfig;
 
   constructor(opts: {
     id?: string;
@@ -90,6 +97,7 @@ export class OpenCode2Provider implements AgentProvider {
     fetchLatest?: FetchFn;
     configOptionTimeoutMs?: number;
     control?: typeof withControlServer;
+    controlOpts?: Pick<ControlOpts, 'spawn' | 'fetch'>;
   } = {}) {
     this.id = opts.id ?? 'opencode2';
     this.displayName = opts.displayName ?? 'OpenCode 2';
@@ -102,6 +110,8 @@ export class OpenCode2Provider implements AgentProvider {
     this.fetchLatest = opts.fetchLatest;
     this.configOptionTimeoutMs = opts.configOptionTimeoutMs ?? CONFIG_OPTION_TIMEOUT_MS;
     this.control = opts.control ?? withControlServer;
+    this.controlOpts = opts.controlOpts ?? {};
+    this.mcpConfig = new OpenCodeMcpConfig({ env: this.childEnv() });
   }
 
   /** Instance env over `process.env`, with `OPENCODE2_HOME` expanded to the XDG roots. */
@@ -111,6 +121,27 @@ export class OpenCode2Provider implements AgentProvider {
 
   private resolveBin(): Promise<string | undefined> {
     return resolveOpenCode2Binary(this.binPath, this.execVersion);
+  }
+
+  private async withControl<T>(work: Parameters<typeof withControlServer<T>>[1]): Promise<T | false> {
+    const bin = await this.resolveBin().catch(() => undefined);
+    if (!bin) { return false; }
+    return this.control({ bin, env: this.childEnv(), ...this.controlOpts }, work);
+  }
+
+  async moveThread(args: MoveThreadArgs): Promise<MoveThreadResult | false> {
+    return this.withControl(async (api) => (
+      await moveSession(api, args.resumeToken, args.to) ? { resumeToken: args.resumeToken, dropOldKey: true } : false
+    ));
+  }
+
+  /** The endpoint can only cut at a message, so only a whole-thread fork is native. */
+  async forkThread(args: ForkThreadArgs): Promise<ForkThreadResult | false> {
+    if (args.turnIndex !== undefined) { return false; }
+    return this.withControl(async (api) => {
+      const id = await forkSession(api, args.resumeToken);
+      return id === false ? false : { resumeToken: id };
+    });
   }
 
   listModels(): ModelInfo[] { return this.models; }
@@ -237,12 +268,23 @@ export class OpenCode2Provider implements AgentProvider {
   }
 
   start(opts: StartOptions): AgentRun {
-    const tools = createOpenCode2Tools(async () => []);
     const env = this.childEnv();
+    const location = { cwd: opts.cwd, repoRoot: findRepoRoot(opts.cwd) };
+    let control: ControlSession;
+    const liveStatus = async () => (await control.call(async (api) => (await mcpStatus(api, opts.cwd)) ?? false)) || [];
+    const tools = createOpenCode2Tools(async () => {
+      const [origins, status] = await Promise.all([
+        this.mcpConfig.origins(location).catch(() => new Map()),
+        withTimeout(liveStatus(), MCP_DISCOVERY_TIMEOUT_MS, 'MCP discovery timed out').catch(() => []),
+      ]);
+      const live = status.map((e) => (e as { name?: unknown }).name).filter((n): n is string => typeof n === 'string');
+      return [...new Set([...origins.keys(), ...live])];
+    });
+    let sessionId: string | undefined;
     const bin = this.resolveBin().catch(() => undefined);
     const child = this.spawnLazily(env, bin);
     // Started on the watch's first poll, never here.
-    const control = new ControlSession({ bin, env });
+    control = new ControlSession({ bin, env, ...this.controlOpts });
     return new AcpRun(child, {
       cwd: opts.cwd,
       model: opts.model,
@@ -255,7 +297,18 @@ export class OpenCode2Provider implements AgentProvider {
       clientName: 'mar-code',
       queuesNatively: true,
       background: createBackgroundWatch(control),
-      onDispose: () => { control.dispose(); },
+      mcp: {
+        status: async () => toOpenCode2Statuses(await liveStatus(), await this.mcpConfig.origins(location)),
+        reconnect: async (name) => { await control.call((api) => reconnectMcp(api, opts.cwd, name)); },
+      },
+      onSessionId: (id) => { sessionId = id; },
+      onDispose: async () => {
+        if (opts.withoutSelfControl && sessionId) {
+          const id = sessionId;
+          await control.call((api) => deleteSession(api, id)).catch(() => false);
+        }
+        control.dispose();
+      },
       selfControlMcp: opts.withoutSelfControl ? undefined : this.selfControlMcp,
     });
   }
