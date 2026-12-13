@@ -1,3 +1,4 @@
+import { TriangleAlertIcon } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import {
   DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger,
@@ -8,7 +9,7 @@ import { useStore } from '../store';
 import type { SessionState } from '../../protocol/messages';
 
 // The outline variant sets its own dark border and fill, so the tint has to name `dark:` too, and the base `shrink-0` has to give way.
-const TINT = 'min-w-0 shrink border-attention/60 bg-attention/10 text-attention hover:bg-attention/15 hover:text-attention dark:border-attention/60 dark:bg-attention/10 dark:hover:bg-attention/15';
+const TINT = 'min-w-12 shrink border-attention/60 bg-attention/10 text-attention hover:bg-attention/15 hover:text-attention dark:border-attention/60 dark:bg-attention/10 dark:hover:bg-attention/15';
 
 /** "N needs you", naming each waiting session; picking one brings its pane up and focuses it. */
 export function NeedsYouMenu({ sessions }: { sessions: SessionState[] }) {
@@ -23,14 +24,19 @@ export function NeedsYouMenu({ sessions }: { sessions: SessionState[] }) {
     const label = paneLabel(sessions[0]);
     return (
       <Button variant="outline" size="sm" className={TINT} aria-label={`${label} needs you: go to it`} onClick={() => go(sessions[0].id)}>
-        <span className="truncate">{`${label} needs you`}</span>
+        <TriangleAlertIcon aria-hidden />
+        {/* A narrow toolbar keeps the icon and the count; a wider one names the session. */}
+        <span className="@[26rem]/toolbar:hidden">1</span>
+        <span className="hidden truncate @[26rem]/toolbar:inline">{`${label} needs you`}</span>
       </Button>
     );
   }
   return (
     <DropdownMenu>
-      <DropdownMenuTrigger render={<Button variant="outline" size="sm" className={TINT} />}>
-        {`${sessions.length} need you`}
+      <DropdownMenuTrigger render={<Button variant="outline" size="sm" className={TINT} aria-label={`${sessions.length} need you`} />}>
+        <TriangleAlertIcon aria-hidden />
+        <span className="@[26rem]/toolbar:hidden">{sessions.length}</span>
+        <span className="hidden truncate @[26rem]/toolbar:inline">{`${sessions.length} need you`}</span>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="start" className="max-w-72">
         {sessions.map((s) => (
