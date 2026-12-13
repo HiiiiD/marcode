@@ -16,26 +16,32 @@ export interface StackMember {
 
 const MAX_SHOWN = 3;
 
-function Mark({ providerId }: { providerId: string | undefined }) {
+const MARK_NAMES: Record<string, string> = { claude: 'Claude', codex: 'Codex', opencode: 'OpenCode', opencode2: 'OpenCode 2' };
+
+function Mark({ providerId, kind }: { providerId: string | undefined; kind: string | undefined }) {
   // One gradient id per svg: a shared id resolves to the first copy in the document, which fails once that copy is unmounted or hidden.
   const gradientId = `marcode-codex-${useId().replace(/:/g, '')}`;
-  const base = providerId?.split(/[-:]/)[0];
-  const key = providerId !== undefined && providerId in PROVIDER_LOGOS ? providerId : base;
+  const resolved = kind ?? (providerId !== undefined && providerId in PROVIDER_LOGOS ? providerId : providerId?.split(/[-:]/)[0]);
+  const key = resolved === 'opencode2' ? 'opencode' : resolved;
   const d = key === undefined ? undefined : PROVIDER_LOGOS[key];
   if (!d || key === undefined) { return <span className="text-[0.6rem] leading-none font-medium uppercase">{providerId?.[0] ?? '?'}</span>; }
+  const second = resolved === 'opencode2';
   return (
-    <svg viewBox="0 0 24 24" fillRule={key === 'opencode' ? 'evenodd' : 'nonzero'} aria-hidden className="size-3.5 text-foreground">
-      {key === 'codex' && (
-        <defs>
-          <linearGradient id={gradientId} gradientUnits="userSpaceOnUse" x1="12" x2="12" y1="3" y2="21">
-            <stop stopColor="#B1A7FF" />
-            <stop offset=".5" stopColor="#7A9DFF" />
-            <stop offset="1" stopColor="#3941FF" />
-          </linearGradient>
-        </defs>
-      )}
-      <path d={d} fill={key === 'codex' ? `url(#${gradientId})` : PROVIDER_FILLS[key] ?? 'currentColor'} />
-    </svg>
+    <span role="img" aria-label={MARK_NAMES[resolved ?? '']} className="inline-flex items-start">
+      <svg viewBox="0 0 24 24" fillRule={key === 'opencode' ? 'evenodd' : 'nonzero'} aria-hidden className="size-3.5 text-foreground">
+        {key === 'codex' && (
+          <defs>
+            <linearGradient id={gradientId} gradientUnits="userSpaceOnUse" x1="12" x2="12" y1="3" y2="21">
+              <stop stopColor="#B1A7FF" />
+              <stop offset=".5" stopColor="#7A9DFF" />
+              <stop offset="1" stopColor="#3941FF" />
+            </linearGradient>
+          </defs>
+        )}
+        <path d={d} fill={key === 'codex' ? `url(#${gradientId})` : PROVIDER_FILLS[key] ?? 'currentColor'} />
+      </svg>
+      {second && <span aria-hidden className="-ml-px text-[0.6rem] leading-none font-semibold text-foreground">2</span>}
+    </span>
   );
 }
 
@@ -46,7 +52,8 @@ function Mark({ providerId }: { providerId: string | undefined }) {
  */
 export function ProviderMark({ providerId }: { providerId: string | undefined }) {
   const { state } = useStore();
-  const icon = state.catalog.find((p) => p.id === providerId)?.icon;
+  const entry = state.catalog.find((p) => p.id === providerId);
+  const icon = entry?.icon;
   if (icon) {
     return (
       <span aria-hidden className="text-[0.7rem] leading-none font-medium" style={icon.color ? { color: icon.color } : undefined}>
@@ -54,7 +61,7 @@ export function ProviderMark({ providerId }: { providerId: string | undefined })
       </span>
     );
   }
-  return <Mark providerId={providerId} />;
+  return <Mark providerId={providerId} kind={entry?.kind} />;
 }
 
 const BADGE: Partial<Record<MemberState, string>> = {
