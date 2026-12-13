@@ -11,7 +11,7 @@ import { CLIENT_CAPABILITIES, connectAcp, PROTOCOL_VERSION, type AcpChild } from
 import { currentModelId, effortConfigId, modelConfigId, toModeIds, type ConfigOption } from './config-options';
 import {
   ToolCallLog, toAgentEvents, toContextBreakdown,
-  type AcpToolCall, type ToolMapper,
+  type AcpToolCall, type ChildSessionRef, type ToolMapper,
 } from './map-updates';
 import { autoDecision, chooseOption, type PermissionOption, type PermissionOutcome } from './permissions';
 
@@ -121,6 +121,17 @@ function mcpServersFor(config: SelfControlMcpConfig | undefined, sessionId: Sess
  * an unconditional `await` on the reply is a session that never comes up.
  */
 const LOAD_IDLE_MS = 2000;
+
+/** Per child not yet tied to a spawning call; beyond it, later events are dropped. */
+const MAX_PENDING_CHILD_EVENTS = 200;
+
+const CHILD_TOOL_UPDATES = new Set(['tool_call', 'tool_call_update']);
+
+function withoutTitlePrefix<T extends { title?: unknown }>(update: T, child: ChildSessionRef): T {
+  const prefix = child.titlePrefix;
+  if (!prefix || typeof update.title !== 'string' || !update.title.startsWith(prefix)) { return update; }
+  return { ...update, title: update.title.slice(prefix.length) };
+}
 
 /** Same async-iterable pattern as `CodexRun`'s — the house idiom for an `AgentRun.events`. */
 class EventChannel implements AsyncIterable<AgentEvent> {
@@ -253,6 +264,11 @@ export class AcpRun implements AgentRun {
 
   /** One session's tool calls, folded across the partial frames that describe them. */
   private readonly calls = new ToolCallLog();
+  /** A child session's id → the tool call that spawned it, from `tools.subagentSpawn`. */
+  private readonly childParents = new Map<string, string>();
+  /** A child's events that arrived before its spawning call was known. */
+  private readonly pendingChild = new Map<string, AgentEvent[]>();
+
   async contextBreakdown(): Promise<ContextBreakdown> {
     if (this.opts.contextBreakdown) {
       await this.startup;
@@ -470,6 +486,11 @@ export class AcpRun implements AgentRun {
     // One connection serves one session here, but a stray id is still not ours.
     if (p.sessionId !== this.sessionId) { return; }
 
+    const child = this.opts.tools.childSession?.(p.update);
+    if (child) {
+      this.onChildUpdate(p.update, child);
+      return;
+    }
     if (p.update.sessionUpdate === 'usage_update') {
       this.captureUsage(p.update as { used?: unknown; size?: unknown });
       return;
@@ -481,6 +502,32 @@ export class AcpRun implements AgentRun {
       this.events.push(event);
     }
     this.detectSubagentSpawn(p.update);
+  }
+
+  /**
+   * Only a child's tool calls surface, nested under the call that spawned it.
+   * Its text, thoughts and usage are not this session's reply or context.
+   */
+  private onChildUpdate(raw: Record<string, unknown>, child: ChildSessionRef): void {
+    if (this.loading || !CHILD_TOOL_UPDATES.has(raw.sessionUpdate as string)) { return; }
+    const update = withoutTitlePrefix(raw, child);
+    for (const event of toAgentEvents(update, this.opts.tools, this.calls)) {
+      this.emitChild(child.childSessionId, event);
+    }
+    // A child can spawn its own child; that one nests under this call.
+    this.detectSubagentSpawn(update);
+  }
+
+  private emitChild(childSessionId: string, event: AgentEvent): void {
+    const parentId = this.childParents.get(childSessionId);
+    if (parentId) {
+      this.events.push({ ...event, parentId } as AgentEvent);
+      return;
+    }
+    const pending = this.pendingChild.get(childSessionId) ?? [];
+    if (pending.length >= MAX_PENDING_CHILD_EVENTS) { return; }
+    pending.push(event);
+    this.pendingChild.set(childSessionId, pending);
   }
 
   /**
@@ -512,9 +559,15 @@ export class AcpRun implements AgentRun {
    * no-op.
    */
   private detectSubagentSpawn(update: Record<string, unknown>): void {
-    if (!this.opts.onSubagentSpawned) { return; }
     const spawn = this.opts.tools.subagentSpawn?.(update);
-    if (spawn) { this.opts.onSubagentSpawned(spawn.taskToolCallId, spawn.childSessionId); }
+    if (!spawn) { return; }
+    if (this.opts.tools.childSession) {
+      this.childParents.set(spawn.childSessionId, spawn.taskToolCallId);
+      const pending = this.pendingChild.get(spawn.childSessionId);
+      this.pendingChild.delete(spawn.childSessionId);
+      for (const event of pending ?? []) { this.emitChild(spawn.childSessionId, event); }
+    }
+    this.opts.onSubagentSpawned?.(spawn.taskToolCallId, spawn.childSessionId);
   }
 
   /**
@@ -536,8 +589,9 @@ export class AcpRun implements AgentRun {
       return chooseOption(options, auto, { preferAlways: true });
     }
 
-    const call = p.toolCall;
-    if (!call?.toolCallId) { return { outcome: { outcome: 'cancelled' } }; }
+    if (!p.toolCall?.toolCallId) { return { outcome: { outcome: 'cancelled' } }; }
+    const child = this.opts.tools.childSession?.(p.toolCall as unknown as Record<string, unknown>);
+    const call = child ? withoutTitlePrefix(p.toolCall, child) : p.toolCall;
     const id = call.toolCallId;
     let own: ((decision: ToolDecision | undefined) => void) | undefined;
     const decision = await new Promise<ToolDecision | undefined>((resolve) => {
@@ -562,13 +616,14 @@ export class AcpRun implements AgentRun {
       // yet (a permission gate firing before any `tool_call` at all).
       const known = this.calls.peek(id) ?? this.calls.merge(call);
       const title = call.title;
-      this.events.push({
+      const event: AgentEvent = {
         kind: 'permission', id, tool: this.opts.tools.call(known),
         // OpenCode's synthetic outside-cwd gate puts a raw filesystem path in
         // `title`. The card already renders that path as an actionable row;
         // repeating it as wrapped prose obscures the actual request.
         ...(title && !/^(?:[A-Za-z]:[\\/]|[\\/])/.test(title) ? { meta: { title } } : {}),
-      });
+      };
+      if (child) { this.emitChild(child.childSessionId, event); } else { this.events.push(event); }
     });
     // Only if this call still owns the slot: an orphaned predecessor unwinding
     // here must not delete its successor's entry.
@@ -698,6 +753,10 @@ export class AcpRun implements AgentRun {
    * providers emit it here for the same reason.
    */
   private cancelParked(): void {
+    // A buffered ask flushed after this would be a card for a dead request.
+    for (const [childId, pending] of this.pendingChild) {
+      this.pendingChild.set(childId, pending.filter((e) => e.kind !== 'permission' || !this.parked.has(e.id)));
+    }
     // Snapshot first: each resolver deletes its own entry as it unwinds.
     for (const [id, resolve] of [...this.parked.entries()]) {
       resolve(undefined);
@@ -857,6 +916,7 @@ export class AcpRun implements AgentRun {
     // unwinds rather than holding a 2s timer on a session that is gone.
     this.clearLoadTimer();
     this.loadIdle?.();
+    this.pendingChild.clear();
     this.cancelParked();
     const conn = this.conn;
     const sessionId = this.sessionId;

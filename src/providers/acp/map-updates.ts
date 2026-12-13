@@ -32,6 +32,23 @@ export interface ToolMapper {
    */
   subagentSpawn?(update: Record<string, unknown>):
     { taskToolCallId: string; childSessionId: string; background?: boolean } | undefined;
+  /**
+   * Whether an update (or a permission request's `toolCall`) belongs to a
+   * child session the agent forwards on this connection rather than to this
+   * session itself. A child's tool calls nest under the call that spawned it,
+   * named by `subagentSpawn`; its text and thoughts are dropped, since they
+   * are not this session's reply. Omitted by a vendor that never forwards
+   * child activity.
+   */
+  childSession?(update: Record<string, unknown>): ChildSessionRef | undefined;
+}
+
+export interface ChildSessionRef {
+  childSessionId: string;
+  /** The child's own id for the call, when the vendor namespaces it. */
+  callId?: string;
+  /** Stripped from the start of the child's tool titles. */
+  titlePrefix?: string;
 }
 
 const textOf = (content: unknown): string | undefined => {

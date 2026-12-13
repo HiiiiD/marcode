@@ -1,6 +1,7 @@
 import type { FileEdit, ToolCall, ToolOutput } from '../types';
 import type { AcpToolCall, ToolMapper } from '../acp/map-updates';
 import { toTodoStatus } from '../canonical/tool-call';
+import { childSession } from './child-session';
 
 /** Absolute paths reach the transcript with POSIX separators — the spelling
  *  `claim-paths.ts` expects when it attributes a fleet-diff row. */
@@ -233,4 +234,9 @@ export function createOpenCodeTools(loadServers: () => Promise<string[]>): ToolM
     call: (call) => toToolCall(call, servers),
     output: (call) => toToolOutput(call, servers),
   };
+}
+
+/** v2 forwards its subagents' activity over ACP; v1 never does, so only this mapper nests it. */
+export function createOpenCode2Tools(loadServers: () => Promise<string[]>): ToolMapper {
+  return { ...createOpenCodeTools(loadServers), childSession };
 }

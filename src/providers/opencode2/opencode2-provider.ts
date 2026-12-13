@@ -4,7 +4,7 @@ import { connectAcp, CLIENT_CAPABILITIES, PROTOCOL_VERSION, type AcpChild } from
 import { modelConfigId, toEffort, toModels, type ConfigOption } from '../acp/config-options';
 import { AcpRun } from '../acp/acp-run';
 import { openCodeModeId } from './map-modes';
-import { createOpenCodeTools } from './map-tools';
+import { createOpenCode2Tools } from './map-tools';
 import { parseOpenCodeVersion, resolveOpenCode2Binary } from './binary';
 import { expandOpenCode2Home } from './home-env';
 import { withControlServer } from './control-server';
@@ -236,7 +236,7 @@ export class OpenCode2Provider implements AgentProvider {
   }
 
   start(opts: StartOptions): AgentRun {
-    const tools = createOpenCodeTools(async () => []);
+    const tools = createOpenCode2Tools(async () => []);
     const env = this.childEnv();
     const child = this.spawnLazily(env);
     return new AcpRun(child, {
