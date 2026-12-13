@@ -31,7 +31,14 @@ docker compose exec sync cat /data/bootstrap-code.txt
 # marcode sync setup https://sync.example.com MRB-XXXXXX-…
 ```
 
-Run that line on your first machine, then [pair the rest](#pair-your-machines). The image is
+Run that line on your first machine, then [pair the rest](#pair-your-machines).
+
+**On Windows or macOS** the same files run under Docker Desktop. Use `compose.tailscale.yml`: the
+Tailscale container joins your tailnet in userspace mode, so nothing is opened on the router or the
+firewall, and only devices on your tailnet can reach the server. Turn on "Start Docker Desktop when
+you sign in"; `restart: unless-stopped` brings the server back after a reboot. Every device you
+pair needs Tailscale too. `compose.yml` (Caddy) would need a public DNS name and ports 80 and 443
+forwarded to that machine, which is rarely what you want for a home PC. The image is
 `ghcr.io/hiiiid/marcode-sync-server`, built for amd64 and arm64 on every release. Set
 `MARCODE_SYNC_VERSION` in `.env` to pin a release. To update, run `docker compose pull && docker compose up -d`.
 Your data stays in the `sync-data` volume; back it up like any other.
