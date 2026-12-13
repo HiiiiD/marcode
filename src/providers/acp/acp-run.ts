@@ -525,6 +525,7 @@ export class AcpRun implements AgentRun {
   // ------------------------------------------------------------- incoming
 
   private onSessionUpdate(params: unknown): void {
+    if (this.disposed) { return; }
     if (this.loading) { this.armLoadTimer(); }
     const p = (params ?? {}) as { sessionId?: string; update?: Record<string, unknown> };
     if (!p.update) { return; }

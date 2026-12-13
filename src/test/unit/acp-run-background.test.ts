@@ -31,7 +31,7 @@ function fakeWatch() {
   return { watch, waits, stops, disposed: () => disposed };
 }
 
-function peer() {
+function peer(keepOpen = false) {
   const toAgent = new PassThrough();
   const toClient = new PassThrough();
   const sent: Record<string, unknown>[] = [];
@@ -41,7 +41,7 @@ function peer() {
     }
   });
   const emit = (frame: unknown): void => { toClient.write(`${JSON.stringify(frame)}\n`); };
-  const child = { stdin: toAgent, stdout: toClient, kill: () => { toClient.end(); }, onFailure: () => {} };
+  const child = { stdin: toAgent, stdout: toClient, kill: () => { if (!keepOpen) { toClient.end(); } }, onFailure: () => {} };
   const waitFor = async (method: string, nth = 0): Promise<Record<string, unknown>> => {
     for (let i = 0; i < 200; i++) {
       const hit = sent.filter((f) => f.method === method)[nth];
@@ -55,8 +55,8 @@ function peer() {
 
 const tick = (): Promise<void> => new Promise((r) => setTimeout(r, 20));
 
-async function started(opts: { background?: boolean } = {}) {
-  const p = peer();
+async function started(opts: { background?: boolean; keepOpen?: boolean } = {}) {
+  const p = peer(opts.keepOpen);
   const w = fakeWatch();
   const timers: Timer[] = [];
   const events: AgentEvent[] = [];
@@ -240,6 +240,18 @@ suite('AcpRun background children and unprompted turns', () => {
       await tick();
       assert.strictEqual(s.events.some((e) => e.kind === 'task-settled'), false);
     } finally { await s.run.dispose(); }
+  });
+
+  test('an update arriving after dispose arms no timer and opens no watch', async () => {
+    const s = await started({ keepOpen: true });
+    await s.run.dispose();
+    const timers = s.timers.length;
+    const waits = s.waits.length;
+    s.update(chunk('late'));
+    s.update(spawnCompleted);
+    await tick();
+    assert.strictEqual(s.timers.length, timers);
+    assert.strictEqual(s.waits.length, waits);
   });
 
   test('dispose aborts every watch and disposes the watcher', async () => {
