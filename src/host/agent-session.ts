@@ -1709,6 +1709,8 @@ export class AgentSession {
     for (const [toolId, item] of this.toolItems) {
       if (this.childOf.has(toolId) || item.role !== 'tool' || item.state !== 'running') { continue; }
       // A hosted subagent's own bridge settles its card; ending the parent's turn must not.
+      // Its buffer is kept too: the card was never written through, so a cleared
+      // buffer would re-seed from an empty `children` and restart the tool count.
       if (item.tool.kind === 'subagent' && item.tool.childSessionId !== undefined) { continue; }
       const children = this.childrenByParent.get(toolId);
       const settled: TranscriptItem = {
@@ -1717,8 +1719,12 @@ export class AgentSession {
       };
       this.toolItems.set(toolId, settled);
       this.replaceItem(settled);
+      this.childrenByParent.delete(toolId);
     }
-    this.childrenByParent.clear();
+    for (const root of [...this.childrenByParent.keys()]) {
+      const item = this.toolItems.get(root);
+      if (item?.role !== 'tool' || item.state !== 'running') { this.childrenByParent.delete(root); }
+    }
   }
 
   private pendingAssistant: { text?: string; thinking?: string } | undefined;
