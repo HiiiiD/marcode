@@ -1,6 +1,6 @@
 import { spawn as spawnChild } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import type { Readable } from 'node:stream';
+import type { Readable, Writable } from 'node:stream';
 
 export type ControlFetch = (
   path: string,
@@ -9,6 +9,7 @@ export type ControlFetch = (
 
 export interface ControlChild {
   stdout: Readable | null;
+  stdin?: Writable | null;
   kill(): unknown;
   once(event: 'exit' | 'error', cb: () => void): unknown;
 }
@@ -25,9 +26,14 @@ export interface ControlOpts {
 const DEFAULT_BUDGET_MS = 15_000;
 const REQUEST_TIMEOUT_MS = 10_000;
 
-// stdin stays open: the server exits when it closes. `shell` for the Windows `.cmd` shim.
-const defaultSpawn: SpawnFn = (bin, args, env) =>
-  spawnChild(bin, args, { env, shell: true, windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'] });
+// stdin stays open: the server exits when it closes. `shell` only for the Windows `.cmd` shim.
+const defaultSpawn: SpawnFn = (bin, args, env) => {
+  const child = spawnChild(bin, args, {
+    env, shell: process.platform === 'win32', windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'],
+  });
+  child.stdin.on('error', () => {});
+  return child;
+};
 
 interface Running {
   child: ControlChild;
@@ -78,7 +84,7 @@ async function start(opts: ControlOpts): Promise<Running | false> {
   child.once('error', () => { exited = true; });
   const url = await readUrl(child, opts.budgetMs ?? DEFAULT_BUDGET_MS);
   if (url === false) {
-    try { child.kill(); } catch { /* already gone */ }
+    terminate(child);
     return false;
   }
   const fetchFn = opts.fetch ?? fetch;
@@ -96,8 +102,14 @@ async function start(opts: ControlOpts): Promise<Running | false> {
   return { child, api, dead: () => exited };
 }
 
+// Under a shell `kill()` reaches the shell, not the server; ending stdin reaches the server itself.
+function terminate(child: ControlChild): void {
+  try { child.stdin?.end(); } catch { /* already gone */ }
+  try { child.kill(); } catch { /* already gone */ }
+}
+
 function kill(r: Running): void {
-  try { r.child.kill(); } catch { /* already gone */ }
+  terminate(r.child);
 }
 
 export async function withControlServer<T>(

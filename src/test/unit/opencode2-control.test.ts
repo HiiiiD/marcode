@@ -9,6 +9,7 @@ import type { ControlFetch } from '../../providers/opencode2/control-server';
 
 class FakeChild extends EventEmitter implements ControlChild {
   stdout = new PassThrough();
+  stdin = new PassThrough();
   killed = false;
   kill() { this.killed = true; this.emit('exit', null); return true; }
 }
@@ -56,6 +57,15 @@ suite('withControlServer', () => {
     const out = await withControlServer({ bin: 'oc', env: {}, spawn: h.spawn, fetch: h.fetchFn }, async () => { throw new Error('boom'); });
     assert.strictEqual(out, false);
     assert.strictEqual(h.children[1].killed, true);
+  });
+
+  test('closing the server also ends its stdin', async () => {
+    const h = harness();
+    await withControlServer({ bin: 'oc', env: {}, spawn: h.spawn, fetch: h.fetchFn }, async () => 1);
+    assert.strictEqual(h.children[0].stdin.writableEnded, true);
+    const failed = harness(null);
+    await withControlServer({ bin: 'oc', env: {}, spawn: failed.spawn, fetch: failed.fetchFn, budgetMs: 10 }, async () => 1);
+    assert.strictEqual(failed.children[0].stdin.writableEnded, true);
   });
 
   test('false when no URL line arrives within the budget', async () => {
