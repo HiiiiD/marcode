@@ -31,6 +31,18 @@ export interface MoveResponderDeps {
   ownerOf?: (sessionId: SessionId) => Promise<{ deviceId: string } | undefined>;
 }
 
+const count = (n: number, one: string): string => `${n} ${one}${n === 1 ? '' : 's'}`;
+
+/** Why a checkout is not ready to move, naming only what is there; `undefined` when everything is pushed. */
+export function pushFirstReason(deviceName: string, pushed: { modified: number; unpushed: number; upstream: boolean }): string | undefined {
+  if (!pushed.upstream) { return `Push your changes on ${deviceName} first: this branch has no upstream.`; }
+  const parts = [
+    ...(pushed.modified > 0 ? [count(pushed.modified, 'modified file')] : []),
+    ...(pushed.unpushed > 0 ? [count(pushed.unpushed, 'unpushed commit')] : []),
+  ];
+  return parts.length > 0 ? `Push your changes on ${deviceName} first: ${parts.join(' and ')}.` : undefined;
+}
+
 /** The source half of a move: answers other devices' requests for sessions this host owns. */
 export class MoveResponder {
   private timer: NodeJS.Timeout | undefined;
@@ -98,12 +110,8 @@ export class MoveResponder {
     }
     const state = manager.publishableSession(id);
     if (!state) { return; }
-    const pushed = await pushedState(state.cwd);
-    if (!pushed.upstream) { this.reply(request, { ok: false, reason: `Push your changes on ${deviceName} first: this branch has no upstream.` }); return; }
-    if (pushed.modified > 0 || pushed.unpushed > 0) {
-      this.reply(request, { ok: false, reason: `Push your changes on ${deviceName} first: ${pushed.modified} modified files, ${pushed.unpushed} unpushed commits.` });
-      return;
-    }
+    const refusal = pushFirstReason(deviceName, await pushedState(state.cwd));
+    if (refusal) { this.reply(request, { ok: false, reason: refusal }); return; }
     if (!(await manager.finishTurn(id, request.cancelTurn))) {
       this.reply(request, { ok: false, reason: `The turn running on ${deviceName} did not finish in time.` });
       return;
