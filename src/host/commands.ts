@@ -80,6 +80,9 @@ export function registerCommands(d: CommandDeps): vscode.Disposable[] {
     vscode.commands.registerCommand('marcode.fleet.open', () => { d.fleet.open(); }),
     vscode.commands.registerCommand('marcode.history.open', () => { d.history.open(); }),
     vscode.commands.registerCommand('marcode.config.open', openConfig),
+    vscode.commands.registerCommand('marcode.copySelection', (ctx?: { selectedText?: unknown }) => {
+      if (typeof ctx?.selectedText === 'string') { void vscode.env.clipboard.writeText(ctx.selectedText); }
+    }),
     vscode.commands.registerCommand('marcode.memory.reindex', () => reindexMemory(d.connection)),
     vscode.commands.registerCommand('marcode.login', async () => {
       const picks = [...d.connection.loginRecipes.entries()]
