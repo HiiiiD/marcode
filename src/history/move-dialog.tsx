@@ -1,13 +1,12 @@
 import { createContext, useEffect, useRef, useState } from 'react';
 import { LoaderCircleIcon, TriangleAlertIcon } from 'lucide-react';
-import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group';
 import { cn } from '@/lib/utils';
 import {
-  choiceFromKey, initialChoice, moveDialogView, moveDoneMessage, moveMessage, type MoveChoice,
+  choiceFromKey, initialChoice, moveDialogView, moveMessage, type MoveChoice,
 } from '../client-core/sync/move-dialog';
 import type { SessionId } from '../protocol/messages';
 import { useStore } from './store';
@@ -23,13 +22,7 @@ export function MoveDialog({ id, onClose }: { id: SessionId | null; onClose(): v
   const panel = slice?.panel;
   useEffect(() => { if (panel) { setChoice(initialChoice(panel)); } }, [panel]);
   const status = slice?.status;
-  useEffect(() => {
-    if (id && status?.state === 'done') {
-      post({ t: 'focus-session', id: status.sessionId });
-      if (panel) { toast(moveDoneMessage(panel, session?.name ?? '')); }
-      onClose();
-    }
-  }, [status]);
+  useEffect(() => { if (id && status?.state === 'done') { onClose(); } }, [status]);
 
   const name = session?.name ?? '';
   const running = session?.status === 'running' || session?.status === 'awaiting-approval';
@@ -43,17 +36,22 @@ export function MoveDialog({ id, onClose }: { id: SessionId | null; onClose(): v
   const kind = view?.action.kind;
   const kindRef = useRef(kind);
   kindRef.current = kind;
+  const movingRef = useRef(moving);
+  movingRef.current = moving;
   // A take over loses work, so Enter must not confirm it: Close takes focus there, the action everywhere else.
   const focusTarget = (): HTMLElement | null => {
     const target = (kindRef.current === 'take-over' ? closeRef : actionRef).current;
-    return target && !target.disabled ? target : popupRef.current;
+    // While moving the action is disabled, so focus waits on Hide rather than falling to the popup.
+    if (target && !target.disabled) { return target; }
+    return (movingRef.current ? closeRef.current : null) ?? popupRef.current;
   };
   // The panel, and the choice that enables the action, can arrive after the dialog placed its initial focus;
-  // only focus still parked on the popup (or outside it) is moved.
+  // only focus still parked on the popup, outside it, or on a control that just disabled is moved.
   const actionDisabled = view?.action.disabled;
   useEffect(() => {
     const popup = popupRef.current;
-    const parked = !popup || document.activeElement === popup || !popup.contains(document.activeElement);
+    const active = document.activeElement;
+    const parked = !popup || active === popup || !popup.contains(active) || (active instanceof HTMLButtonElement && active.disabled);
     if (kind && parked) { focusTarget()?.focus(); }
   }, [kind, actionDisabled]);
 

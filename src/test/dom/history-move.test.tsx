@@ -89,6 +89,22 @@ suite('history: moving a session here', () => {
     assert.strictEqual(screen.getByRole('button', { name: 'Take over anyway' }).textContent, 'Take over anyway');
   });
 
+  test('hiding a move still reports how it ended', async () => {
+    open();
+    await userEvent.click(screen.getByRole('button', { name: 'Move fixer here' }));
+    sendFromHost({ t: 'move-panel', panel: panel() });
+    await screen.findByText('Move "fixer" here');
+    sendFromHost({ t: 'move-status', id: 'r', status: { state: 'waiting', step: 'transcript' } });
+    await waitFor(() => { assert.strictEqual(document.activeElement?.textContent, 'Hide'); });
+    await userEvent.click(screen.getByRole('button', { name: 'Hide' }));
+    await waitFor(() => { assert.strictEqual(screen.queryByText('Move "fixer" here') === null, true); });
+    sendFromHost({ t: 'move-status', id: 'r', status: { state: 'failed', reason: 'PC-desk refused.' } });
+    await screen.findByText('Couldn\'t move "fixer" here: PC-desk refused.');
+    sendFromHost({ t: 'move-status', id: 'r', status: { state: 'done', sessionId: 'r', thread: 'restored' } });
+    await screen.findByText('Moved "fixer" here from PC-desk');
+    assert.deepStrictEqual(posted().filter((m) => m.t === 'focus-session'), [{ t: 'focus-session', id: 'r' }]);
+  });
+
   test('a plain move focuses its action, not the header close', async () => {
     open();
     await userEvent.click(screen.getByRole('button', { name: 'Move fixer here' }));

@@ -8,11 +8,13 @@ import { MemoryStrip } from './memory-strip';
 import { MoveDialog, MoveRequest } from './move-dialog';
 import { DEFAULT_QUERY, needsAttention, queryHistory, type HistoryQuery } from './history-rows';
 import { useStore } from './store';
+import { useMoveOutcome } from './use-move-outcome';
 import type { SessionId } from '../protocol/messages';
 
 export function HistoryApp() {
   const { state, post } = useStore();
   const [moving, setMoving] = useState<SessionId | null>(null);
+  useMoveOutcome(moving);
   const requestMove = (id: SessionId) => { setMoving(id); post({ t: 'request-move-panel', id }); };
   // Ephemeral by design: a reading position in a list that keeps changing.
   const [query, setQuery] = useState<HistoryQuery>(DEFAULT_QUERY);

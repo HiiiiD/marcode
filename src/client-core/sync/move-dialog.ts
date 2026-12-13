@@ -85,6 +85,11 @@ export function moveDoneMessage(panel: MovePanel, name: string): string {
   return panel.mode === 'take-over' ? `Took over "${name}" from ${panel.ownerName}` : `Moved "${name}" here from ${panel.ownerName}`;
 }
 
+/** Shown only when the dialog was hidden mid-move; an open dialog shows the reason itself. */
+export function moveFailedMessage(panel: MovePanel, name: string, reason: string): string {
+  return panel.mode === 'take-over' ? `Couldn't take over "${name}": ${reason}` : `Couldn't move "${name}" here: ${reason}`;
+}
+
 export function moveMessage(panel: MovePanel, choice: MoveChoice): WebviewToHost | undefined {
   if (panel.mode === 'unavailable') { return undefined; }
   const target = choice.createWorktree ? { createWorktree: choice.createWorktree } : choice.root ? { root: choice.root } : undefined;

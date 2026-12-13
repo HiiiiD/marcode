@@ -9,7 +9,8 @@ import { useStore } from '../store';
 import type { SessionState } from '../../protocol/messages';
 
 // The outline variant sets its own dark border and fill, so the tint has to name `dark:` too, and the base `shrink-0` has to give way.
-const TINT = 'min-w-12 shrink border-attention/60 bg-attention/10 text-attention hover:bg-attention/15 hover:text-attention dark:border-attention/60 dark:bg-attention/10 dark:hover:bg-attention/15';
+// The warning hue marks the icon and tint only: as text it falls far under 4.5:1 in light themes.
+const TINT = 'min-w-12 max-w-56 shrink border-attention/60 bg-attention/10 text-foreground hover:bg-attention/15 hover:text-foreground [&_svg]:text-attention dark:border-attention/60 dark:bg-attention/10 dark:hover:bg-attention/15';
 
 /** "N needs you", naming each waiting session; picking one brings its pane up and focuses it. */
 export function NeedsYouMenu({ sessions }: { sessions: SessionState[] }) {
@@ -38,7 +39,7 @@ export function NeedsYouMenu({ sessions }: { sessions: SessionState[] }) {
         <span className="@[26rem]/toolbar:hidden">{sessions.length}</span>
         <span className="hidden truncate @[26rem]/toolbar:inline">{`${sessions.length} need you`}</span>
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="start" className="max-w-72">
+      <DropdownMenuContent align="start" className="w-auto min-w-64 max-w-(--available-width)">
         {sessions.map((s) => (
           <DropdownMenuItem key={s.id} onClick={() => go(s.id)}>
             <span className="truncate">{paneLabel(s)}</span>
