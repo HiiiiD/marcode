@@ -159,7 +159,7 @@ function sumEdits(parts: string[]): string {
 /** `+12 −3` with the additions green and the removals red, like the diff it summarises; anything else stays muted. */
 function Outcome({ text }: { text: string }) {
   const m = /^(\+\d+) (−\d+)$/.exec(text);
-  if (!m) { return <span className="shrink-0 text-foreground/60 tabular-nums">{text}</span>; }
+  if (!m) { return <span className="shrink-0 text-muted-foreground tabular-nums">{text}</span>; }
   return (
     <span className="shrink-0 tabular-nums">
       <span className="text-git-added">{m[1]}</span> <span className="text-git-deleted">{m[2]}</span>

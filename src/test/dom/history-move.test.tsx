@@ -89,6 +89,14 @@ suite('history: moving a session here', () => {
     assert.strictEqual(screen.getByRole('button', { name: 'Take over anyway' }).textContent, 'Take over anyway');
   });
 
+  test('a plain move focuses its action, not the header close', async () => {
+    open();
+    await userEvent.click(screen.getByRole('button', { name: 'Move fixer here' }));
+    sendFromHost({ t: 'move-panel', panel: panel() });
+    await screen.findByText('Move "fixer" here');
+    await waitFor(() => { assert.strictEqual(document.activeElement?.textContent, 'Move here'); });
+  });
+
   test('focus moves into the dialog once the panel arrives', async () => {
     open();
     await userEvent.click(screen.getByRole('button', { name: 'Move fixer here' }));

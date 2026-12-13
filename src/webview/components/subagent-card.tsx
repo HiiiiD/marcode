@@ -120,7 +120,7 @@ export function SubagentCard({
               {modelName && <span className="truncate text-xs text-muted-foreground">{modelName}</span>}
             </>
           ) : (
-          <span className="shrink-0 text-foreground/60 tabular-nums">
+          <span className="shrink-0 text-muted-foreground tabular-nums">
               {isBackgroundDispatch(item) ? (
                 // No "N tools · Xs" claim here — this dispatch settles almost
                 // immediately and never gains nested children, so that line

@@ -39,9 +39,17 @@ export function MoveDialog({ id, onClose }: { id: SessionId | null; onClose(): v
   const moving = view?.progress !== undefined;
   const closeRef = useRef<HTMLButtonElement>(null);
   const actionRef = useRef<HTMLButtonElement>(null);
+  const popupRef = useRef<HTMLDivElement>(null);
   const kind = view?.action.kind;
-  // The panel arrives after the dialog opens, so focus follows it; a take over loses work, so Enter must not confirm it.
-  useEffect(() => { (kind === 'take-over' ? closeRef : actionRef).current?.focus(); }, [kind]);
+  const kindRef = useRef(kind);
+  kindRef.current = kind;
+  // A take over loses work, so Enter must not confirm it: Close takes focus there, the action everywhere else.
+  const focusTarget = (): HTMLElement | null => {
+    const target = (kindRef.current === 'take-over' ? closeRef : actionRef).current;
+    return target && !target.disabled ? target : popupRef.current;
+  };
+  // The panel can arrive after the dialog has placed its initial focus.
+  useEffect(() => { if (kind) { focusTarget()?.focus(); } }, [kind]);
 
   const act = () => {
     if (!panel || !view || view.action.kind === 'close') { onClose(); return; }
@@ -51,7 +59,7 @@ export function MoveDialog({ id, onClose }: { id: SessionId | null; onClose(): v
 
   return (
     <Dialog open={id !== null} onOpenChange={(open) => { if (!open) { onClose(); } }}>
-      <DialogContent className="flex max-h-[calc(100dvh-4rem)] flex-col gap-3 text-sm sm:max-w-md">
+      <DialogContent ref={popupRef} initialFocus={focusTarget} className="flex max-h-[calc(100dvh-4rem)] flex-col gap-3 text-sm sm:max-w-md">
         <DialogHeader>
           <DialogTitle>{view?.title ?? `Move "${name}" here`}</DialogTitle>
         </DialogHeader>
