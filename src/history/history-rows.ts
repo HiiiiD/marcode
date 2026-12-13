@@ -17,8 +17,9 @@ export const needsAttention = (s: SessionSummary): boolean => {
   return shown === 'awaiting-approval' || shown === 'error';
 };
 
+// A remote row also prints its device, branch and folder, so a search for any of them must find it.
 const matches = (s: SessionSummary, needle: string): boolean =>
-  [s.title, s.name, s.model, s.providerId, s.summary?.text ?? '']
+  [s.title, s.name, s.model, s.providerId, s.summary?.text ?? '', s.remote?.deviceName ?? '', s.remote?.branch ?? '', s.remote?.relCwd ?? '']
     .some((field) => field.toLowerCase().includes(needle));
 
 export function queryHistory(sessions: SessionSummary[], q: HistoryQuery): HistoryGroups {
