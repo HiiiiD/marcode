@@ -85,6 +85,8 @@ export interface SyncServerOptions {
   port: number;
   now?: () => number;
   log?: (line: string) => void;
+  /** Called once the bootstrap code has enrolled the first device. */
+  onBootstrapUsed?: () => void;
 }
 
 export async function startSyncServer(opts: SyncServerOptions): Promise<{ url: string; close(): Promise<void> }> {
@@ -125,7 +127,9 @@ export async function startSyncServer(opts: SyncServerOptions): Promise<{ url: s
       const device = newDevice(body);
       const bytes = decodeCode('MRB', str(body.code, 'code'), 16);
       if (!bytes || !store.takeBootstrap(hashSecret(bytes))) { throw new HttpError(403, 'bootstrap code is wrong or already used'); }
-      return issue(device);
+      const issued = issue(device);
+      opts.onBootstrapUsed?.();
+      return issued;
     }
 
     if (method === 'POST' && at('v1', 'pairings', '*', 'claim')) {

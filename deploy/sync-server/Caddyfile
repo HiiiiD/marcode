@@ -1,0 +1,6 @@
+{$MARCODE_SYNC_DOMAIN} {
+	# Devices hold an event stream open; flush each event instead of buffering it.
+	reverse_proxy sync:8787 {
+		flush_interval -1
+	}
+}

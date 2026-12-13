@@ -6,9 +6,46 @@ encrypted data: it never sees a transcript, a digest, a key or a pairing secret.
 Once paired, your memory follows you to every machine, other machines' sessions show up read-only
 and live, and a session can move to another machine and continue there.
 
+## Set up in 5 minutes
+
+You need a small always-on Linux box with Docker (a VPS, a home server, a Raspberry Pi) and one
+of the following:
+- a DNS name pointing at it, with ports 80 and 443 open;
+- or a [Tailscale](https://tailscale.com) tailnet with MagicDNS and HTTPS certificates turned on.
+
+Copy [`deploy/sync-server/`](../deploy/sync-server/) to the box. Then:
+
+```sh
+cp .env.example .env
+# Public DNS name: set MARCODE_SYNC_DOMAIN
+docker compose up -d
+# Tailscale instead: set TS_AUTHKEY and MARCODE_SYNC_TAILNET
+docker compose -f compose.tailscale.yml up -d
+```
+
+Caddy (or `tailscale serve`) gets the HTTPS certificate on its own. The server prints a ready
+setup line and keeps a copy in its data directory until the line is used:
+
+```sh
+docker compose exec sync cat /data/bootstrap-code.txt
+# marcode sync setup https://sync.example.com MRB-XXXXXX-…
+```
+
+Run that line on your first machine, then [pair the rest](#pair-your-machines).
+
+**On Windows or macOS** the same files run under Docker Desktop. Use `compose.tailscale.yml`: the
+Tailscale container joins your tailnet in userspace mode, so nothing is opened on the router or the
+firewall, and only devices on your tailnet can reach the server. Turn on "Start Docker Desktop when
+you sign in"; `restart: unless-stopped` brings the server back after a reboot. Every device you
+pair needs Tailscale too. `compose.yml` (Caddy) would need a public DNS name and ports 80 and 443
+forwarded to that machine, which is rarely what you want for a home PC. The image is
+`ghcr.io/hiiiid/marcode-sync-server`, built for amd64 and arm64 on every release. Set
+`MARCODE_SYNC_VERSION` in `.env` to pin a release. To update, run `docker compose pull && docker compose up -d`.
+Your data stays in the `sync-data` volume; back it up like any other.
+
 ## Run the server
 
-Pick one:
+To run it without the compose files, pick one:
 
 ```sh
 marcode sync-server --data ~/marcode-sync --port 8787            # the marcode binary
@@ -23,7 +60,10 @@ It listens on `127.0.0.1` by default; pass `--host 0.0.0.0` to accept other mach
 loopback, LAN (`10/8`, `172.16/12`, `192.168/16`), Tailscale (`100.64/10`) and `*.local` addresses.
 Caddy (`reverse_proxy 127.0.0.1:8787`) or `tailscale serve` are the easy ways.
 
-While no device is enrolled, every start prints a one-time **bootstrap code** (`MRB-…`).
+While no device is enrolled, every start prints a one-time **bootstrap code** (`MRB-…`) as a full
+`marcode sync setup` line. It also writes the line to `bootstrap-code.txt` in the data directory,
+and deletes that file once the code is used. Pass `--url https://sync.example.com` (or set
+`MARCODE_SYNC_URL`) so the line carries the server's real address instead of a placeholder.
 
 ## Pair your machines
 
