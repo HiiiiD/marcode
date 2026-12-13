@@ -151,6 +151,37 @@ suite('OpenCode2Provider', () => {
     assert.deepStrictEqual(log, ['p:spawn', 'p:restored', 'p:close', 'p:kill']);
   });
 
+  test('the resolved binary is cached until a spawn fails', async () => {
+    let execs = 0;
+    const exec: ExecVersionFn = async () => { execs += 1; return { stdout: 'opencode v2.5.1' }; };
+    let failNext = false;
+    const s = scripted();
+    const spawn = (bin: string, env?: NodeJS.ProcessEnv) => {
+      if (failNext) { failNext = false; throw new Error('spawn opencode2 ENOENT'); }
+      return s.spawn(bin, env);
+    };
+    const p = new OpenCode2Provider({ spawn, execVersion: exec, env: stateEnv() });
+    await p.fetchModels('/w');
+    await p.fetchModels('/w');
+    assert.strictEqual(execs, 1);
+    failNext = true;
+    await assert.rejects(() => p.fetchModels('/w'));
+    await p.fetchModels('/w');
+    assert.strictEqual(execs, 2);
+  });
+
+  test('a binary that is not found is never cached', async () => {
+    let execs = 0;
+    const p = new OpenCode2Provider({
+      spawn: scripted().spawn, env: stateEnv(),
+      execVersion: async () => { execs += 1; throw new Error('ENOENT'); },
+    });
+    await assert.rejects(() => p.fetchModels('/w'));
+    const once = execs;
+    await assert.rejects(() => p.fetchModels('/w'));
+    assert.strictEqual(execs, once * 2);
+  });
+
   test('an EPIPE on the real child stdin is swallowed, and a failed child is unpiped', async () => {
     const realStdin = new PassThrough();
     let fail: (reason: string) => void = () => {};

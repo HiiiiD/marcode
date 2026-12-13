@@ -90,6 +90,8 @@ export class OpenCode2Provider implements AgentProvider {
   private readonly controlOpts: Pick<ControlOpts, 'spawn' | 'fetch'>;
   readonly mcpConfig: OpenCodeMcpConfig;
   private readonly probeLock?: ProbeLockOpts;
+  // Only a found binary is cached: a cached "not found" would outlive an install.
+  private resolvedBin: Promise<string | undefined> | undefined;
 
   constructor(opts: {
     id?: string;
@@ -128,7 +130,17 @@ export class OpenCode2Provider implements AgentProvider {
   }
 
   private resolveBin(): Promise<string | undefined> {
-    return resolveOpenCode2Binary(this.binPath, this.execVersion);
+    if (this.resolvedBin) { return this.resolvedBin; }
+    const resolving = resolveOpenCode2Binary(this.binPath, this.execVersion);
+    this.resolvedBin = resolving;
+    resolving.then((bin) => { if (!bin && this.resolvedBin === resolving) { this.resolvedBin = undefined; } },
+      () => { if (this.resolvedBin === resolving) { this.resolvedBin = undefined; } });
+    return resolving;
+  }
+
+  /** A spawn that failed may mean the binary moved or went away: look it up again next time. */
+  private forgetBin(): void {
+    this.resolvedBin = undefined;
   }
 
   private async withControl<T>(
@@ -190,11 +202,16 @@ export class OpenCode2Provider implements AgentProvider {
       try {
         child = this.spawn(bin, env);
       } catch {
+        this.forgetBin();
         this.models = [];
         throw new Error(NOT_FOUND);
       }
+      let killed = false;
       const failure = new Promise<never>((_, reject) => {
-        child.onFailure?.((reason) => { reject(new Error(reason)); });
+        child.onFailure?.((reason) => {
+          if (!killed) { this.forgetBin(); }
+          reject(new Error(reason));
+        });
       });
       try {
         return await Promise.race([this.probe(child, cwd), failure]);
@@ -202,6 +219,7 @@ export class OpenCode2Provider implements AgentProvider {
         this.models = [];
         throw err;
       } finally {
+        killed = true;
         child.kill();
       }
     } finally {
@@ -278,6 +296,7 @@ export class OpenCode2Provider implements AgentProvider {
       try {
         real = this.spawn(bin, env);
       } catch (err) {
+        this.forgetBin();
         notify(`opencode2 acp failed to start (${err instanceof Error ? err.message : String(err)})`);
         return;
       }
@@ -286,6 +305,7 @@ export class OpenCode2Provider implements AgentProvider {
       child.stdin.on('error', () => {});
       child.onFailure?.((reason) => {
         stdin.unpipe(child.stdin);
+        if (!killed) { this.forgetBin(); }
         notify(reason);
       });
       child.stdout.pipe(stdout);
