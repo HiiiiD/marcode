@@ -17,7 +17,7 @@ import {
   localVersion, npmLatestVersion, type ExecVersionFn, type FetchFn, type UpdateInfo,
 } from '../update-check';
 import type {
-  AgentProvider, McpCapabilities, AgentRun, ForkThreadArgs, ForkThreadResult, ModelInfo, MoveThreadArgs, MoveThreadResult, PermissionModeInfo, SelfControlMcpConfig, StartOptions, ThreadScope,
+  AgentProvider, McpCapabilities, McpOrigin, AgentRun, ForkThreadArgs, ForkThreadResult, ModelInfo, MoveThreadArgs, MoveThreadResult, PermissionModeInfo, SelfControlMcpConfig, StartOptions, ThreadScope,
 } from '../types';
 
 const STDERR_TAIL_BYTES = 2000;
@@ -25,6 +25,9 @@ const CONFIG_OPTION_TIMEOUT_MS = 3000;
 const RESTORE_TIMEOUT_MS = 15_000;
 // Under McpService's own 15 s status timeout, so a server that never starts says so instead of timing out.
 const MCP_STATUS_BUDGET_MS = 10_000;
+// A fresh control server lists no MCP servers until its clients come up (about a second).
+const MCP_SETTLE_MS = 4000;
+const MCP_STATUS_POLL_MS = 250;
 const NOT_FOUND = 'opencode2 not found. Install it, or set opencode2.path.';
 
 interface AcpProbeConnection {
@@ -90,6 +93,7 @@ export class OpenCode2Provider implements AgentProvider {
   private readonly controlOpts: Pick<ControlOpts, 'spawn' | 'fetch'>;
   readonly mcpConfig: OpenCodeMcpConfig;
   private readonly probeLock?: ProbeLockOpts;
+  private readonly mcpStatusPollMs: number;
   // Only a found binary is cached: a cached "not found" would outlive an install.
   private resolvedBin: Promise<string | undefined> | undefined;
 
@@ -107,6 +111,7 @@ export class OpenCode2Provider implements AgentProvider {
     control?: typeof withControlServer;
     controlOpts?: Pick<ControlOpts, 'spawn' | 'fetch'>;
     probeLock?: ProbeLockOpts;
+    mcpStatusPollMs?: number;
   } = {}) {
     this.id = opts.id ?? 'opencode2';
     this.displayName = opts.displayName ?? 'OpenCode 2';
@@ -121,6 +126,7 @@ export class OpenCode2Provider implements AgentProvider {
     this.control = opts.control ?? withControlServer;
     this.controlOpts = opts.controlOpts ?? {};
     this.probeLock = opts.probeLock;
+    this.mcpStatusPollMs = opts.mcpStatusPollMs ?? MCP_STATUS_POLL_MS;
     this.mcpConfig = new OpenCodeMcpConfig({ env: this.childEnv(), capabilities: OPENCODE2_MCP });
   }
 
@@ -153,10 +159,19 @@ export class OpenCode2Provider implements AgentProvider {
 
   /** On demand only, over its own short-lived server: nothing starts a control server at session start. */
   private async mcpStatuses(at: { cwd: string; repoRoot: string }) {
-    const reply = await this.withControl(async (api) => ({ raw: await mcpStatus(api, at.cwd) }), MCP_STATUS_BUDGET_MS);
+    const origins = await this.mcpConfig.origins(at).catch(() => new Map<string, McpOrigin>());
+    const reply = await this.withControl(async (api) => {
+      const deadline = Date.now() + MCP_SETTLE_MS;
+      let raw = await mcpStatus(api, at.cwd);
+      while (raw?.length === 0 && origins.size > 0 && Date.now() < deadline) {
+        await new Promise((r) => setTimeout(r, this.mcpStatusPollMs));
+        raw = await mcpStatus(api, at.cwd);
+      }
+      return { raw };
+    }, MCP_STATUS_BUDGET_MS);
     if (reply === false) { throw new Error("OpenCode 2's control server did not start."); }
     if (!reply.raw) { throw new Error("OpenCode 2 did not report its MCP servers."); }
-    return toOpenCode2Statuses(reply.raw, await this.mcpConfig.origins(at).catch(() => new Map()));
+    return toOpenCode2Statuses(reply.raw, origins);
   }
 
   async moveThread(args: MoveThreadArgs): Promise<MoveThreadResult | false> {

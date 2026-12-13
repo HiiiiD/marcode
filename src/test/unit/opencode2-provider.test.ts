@@ -305,6 +305,20 @@ suite('OpenCode2Provider move, fork, cleanup, MCP', () => {
     await run.dispose();
   });
 
+  test('MCP status waits past a fresh server\'s empty first reply when config names servers', async () => {
+    const config = fs.mkdtempSync(path.join(os.tmpdir(), 'oc2-config-'));
+    fs.mkdirSync(path.join(config, 'opencode'));
+    fs.writeFileSync(path.join(config, 'opencode', 'opencode.json'), JSON.stringify({ mcp: { ghost: { type: 'local', command: ['x'] } } }));
+    let reads = 0;
+    const c = control((_m, p) => (p.startsWith('/api/mcp')
+      ? { status: 200, body: { data: reads++ === 0 ? [] : [{ name: 'ghost', status: { status: 'failed' } }] } }
+      : { status: 204 }));
+    const p = new OpenCode2Provider({ binPath: 'oc2', env: { XDG_CONFIG_HOME: config }, controlOpts: c.controlOpts, mcpStatusPollMs: 5 });
+    const run = p.start({ cwd: '/w', permissionMode: 'default', sessionId: 'x' });
+    assert.deepStrictEqual((await run.mcp!.status()).map((st) => [st.name, st.state, st.origin]), [['ghost', 'failed', 'global']]);
+    await run.dispose();
+  });
+
   test('MCP status rejects when the control server does not start', async () => {
     const c = control(() => ({ status: 204 }), { dead: true });
     const p = new OpenCode2Provider({ binPath: 'oc2', execVersion: v2Exec, controlOpts: c.controlOpts });
