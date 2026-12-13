@@ -3,8 +3,8 @@
 Marcode can sync between your machines through a server **you** run. The server stores only
 encrypted data: it never sees a transcript, a digest, a key or a pairing secret.
 
-This release covers the server, pairing and device management. Syncing memory and sessions
-builds on it in the following releases.
+Once paired, your memory follows you to every machine, other machines' sessions show up read-only
+and live, and a session can move to another machine and continue there.
 
 ## Run the server
 
@@ -53,7 +53,7 @@ one group per device ("PC-desk · online", or "Laptop · offline, last seen 14:3
 roster lists them dimmed, with the device name. Opening one shows its transcript and follows it
 live, a few seconds behind. You cannot send to it, stop it, pin it or delete it from there, and a
 session on a device that is offline reads as idle. Deleting a session removes it everywhere.
-Attachments are not uploaded yet, side chats never are, and subagents travel inside their parent.
+Side chats are never uploaded, and subagents travel inside their parent. Attachments travel when a session moves.
 
 What does not sync: sessions in a repository without a git remote, repositories marked "Keep
 separate", and project ids listed in `sync.excludeProjects`. Sessions you closed before pairing

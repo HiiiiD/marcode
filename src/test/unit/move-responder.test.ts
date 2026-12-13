@@ -6,7 +6,7 @@ import * as path from 'node:path';
 import { suite, teardown, test } from 'mocha';
 import { SessionManager } from '../../host/session-manager';
 import { SessionOwnership } from '../../host/session-ownership';
-import { MoveResponder } from '../../host/sync/move-responder';
+import { MoveResponder, pushFirstReason } from '../../host/sync/move-responder';
 import { SessionMirror } from '../../host/sync/session-mirror';
 import { SessionPublisher } from '../../host/sync/session-publisher';
 import { ThreadPublisher } from '../../host/sync/thread-publisher';
@@ -108,7 +108,7 @@ suite('MoveResponder', function () {
     await fs.writeFile(path.join(r.repo, 'a.txt'), 'changed');
     await r.ask();
     await until(() => r.replies().length === 1);
-    assert.deepStrictEqual(r.replies()[0], { ...r.replies()[0], ok: false, reason: 'Push your changes on PC-desk first: 1 modified files, 0 unpushed commits.' });
+    assert.deepStrictEqual(r.replies()[0], { ...r.replies()[0], ok: false, reason: 'Push your changes on PC-desk first: 1 modified file.' });
     git(r.repo, 'checkout', '-q', '.');
     git(r.repo, 'checkout', '-q', '-b', 'local-only');
     await r.ask();
@@ -199,5 +199,13 @@ suite('MoveResponder', function () {
     assert.strictEqual(at >= 0 && at < types.findIndex((p) => p.type === 'move-reply'), true);
     assert.strictEqual(types.some((p) => p.attachmentId === 'a2'), false);
     assert.strictEqual(r.replies()[0].ok, true);
+  });
+
+  test('the push-first reason names only what is there, in singular or plural', () => {
+    assert.strictEqual(pushFirstReason('PC-desk', { modified: 2, unpushed: 0, upstream: true }), 'Push your changes on PC-desk first: 2 modified files.');
+    assert.strictEqual(pushFirstReason('PC-desk', { modified: 0, unpushed: 1, upstream: true }), 'Push your changes on PC-desk first: 1 unpushed commit.');
+    assert.strictEqual(pushFirstReason('PC-desk', { modified: 1, unpushed: 3, upstream: true }), 'Push your changes on PC-desk first: 1 modified file and 3 unpushed commits.');
+    assert.strictEqual(pushFirstReason('PC-desk', { modified: 0, unpushed: 0, upstream: false }), 'Push your changes on PC-desk first: this branch has no upstream.');
+    assert.strictEqual(pushFirstReason('PC-desk', { modified: 0, unpushed: 0, upstream: true }), undefined);
   });
 });
