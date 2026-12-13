@@ -1,7 +1,8 @@
 // Recognizes a worktree a session just created and returns its path. Two
 // spellings reach us: `git worktree add` in a canonical command call, and the
 // backend's own built-in `EnterWorktree` tool, which runs no shell at all and
-// names the path only in its result text.
+// names the path in its `path` input (entering an existing tree) or only in its
+// result text (creating one by `name`).
 //
 // Deliberately narrow: scripts, aliases and other non-git tools are not
 // chased. A missed detection costs nothing that is not already lost; a wrong
@@ -29,9 +30,10 @@ const VALUED = new Set(['-b', '-B', '--reason', '--lock-reason']);
 /**
  * The built-in tool's announcement. The path is whatever sits between the
  * preamble and ` on branch `, so a directory with spaces in it survives; the
- * lazy group stops at the first such marker rather than the last.
+ * lazy group stops at the first such marker rather than the last. Newer CLIs
+ * wrap the path in curly quotes, which would otherwise make it relative.
  */
-const ENTERED = /\bworktree at (.+?) on branch /;
+const ENTERED = /\bworktree at ["'\u201C\u2018]?(.+?)["'\u201D\u2019]? on branch /;
 
 export function detectWorktreeAdd(
   tool: ToolCall, ok: boolean, output?: ToolOutput,
@@ -39,6 +41,8 @@ export function detectWorktreeAdd(
   if (!ok) { return undefined; }
 
   if (tool.kind === 'other' && tool.label === 'EnterWorktree') {
+    const given = (tool.raw as { path?: unknown } | undefined)?.path;
+    if (typeof given === 'string' && given !== '') { return given; }
     if (output?.kind !== 'text') { return undefined; }
     return ENTERED.exec(output.text)?.[1];
   }
