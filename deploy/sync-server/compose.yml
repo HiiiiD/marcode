@@ -1,0 +1,33 @@
+# Marcode sync server behind Caddy, which gets and renews a Let's Encrypt certificate on its own.
+# Needs a DNS name pointing at this machine and ports 80 and 443 open. See docs/sync.md.
+#   cp .env.example .env   # set MARCODE_SYNC_DOMAIN
+#   docker compose up -d
+#   docker compose exec sync cat /data/bootstrap-code.txt
+services:
+  sync:
+    image: ghcr.io/hiiiid/marcode-sync-server:${MARCODE_SYNC_VERSION:-latest}
+    restart: unless-stopped
+    environment:
+      MARCODE_SYNC_URL: https://${MARCODE_SYNC_DOMAIN:?set MARCODE_SYNC_DOMAIN in .env}
+    volumes:
+      - sync-data:/data
+
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    depends_on: [sync]
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    environment:
+      MARCODE_SYNC_DOMAIN: ${MARCODE_SYNC_DOMAIN}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+
+volumes:
+  sync-data: {}
+  caddy-data: {}
+  caddy-config: {}
