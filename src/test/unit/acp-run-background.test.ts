@@ -232,13 +232,37 @@ suite('AcpRun background children and unprompted turns', () => {
       await tick();
       await s.run.interrupt();
       await tick();
-      assert.deepStrictEqual(s.stops, [CHILD]);
+      assert.deepStrictEqual(s.stops, [CHILD, PARENT]);
       assert.strictEqual(s.waits.find((w) => w.id === CHILD)!.signal.aborted, true);
       const changes = s.events.filter((e) => e.kind === 'background-tasks-changed');
       assert.deepStrictEqual(changes[changes.length - 1], { kind: 'background-tasks-changed', taskIds: [] });
       s.waits.find((w) => w.id === CHILD)!.resolve('idle');
       await tick();
       assert.strictEqual(s.events.some((e) => e.kind === 'task-settled'), false);
+    } finally { await s.run.dispose(); }
+  });
+
+  test('interrupt with no prompt in flight stops the parent too, so an unprompted wake is stopped', async () => {
+    const s = await started();
+    try {
+      s.update(spawnCompleted);
+      s.update(chunk('woke up'));
+      await tick();
+      await s.run.interrupt();
+      await tick();
+      assert.deepStrictEqual([...s.stops].sort(), [CHILD, PARENT].sort());
+    } finally { await s.run.dispose(); }
+  });
+
+  test('interrupt during a prompt leaves the parent to session/cancel', async () => {
+    const s = await started();
+    try {
+      await s.prompt('go');
+      s.update(spawnCompleted);
+      await tick();
+      await s.run.interrupt();
+      await tick();
+      assert.deepStrictEqual(s.stops, [CHILD]);
     } finally { await s.run.dispose(); }
   });
 

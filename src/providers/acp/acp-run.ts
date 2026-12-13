@@ -722,16 +722,25 @@ export class AcpRun implements AgentRun {
     if (turn.timer !== undefined) { (this.opts.timer ?? realTimer).clear(turn.timer); }
   }
 
-  /** Stops every background child, best effort and never awaited, and empties the set. */
+  /**
+   * Stops every background child, best effort and never awaited, and empties
+   * the set. With no prompt in flight the parent is stopped too: it may be in
+   * a turn it started by itself, which `session/cancel` does not reach.
+   */
   private stopBackground(): void {
     const watch = this.opts.background;
-    if (!watch || this.backgroundChildren.size === 0) { return; }
+    if (!watch) { return; }
+    const stop = (id: string): void => {
+      try { void watch.stop(id).catch(() => undefined); } catch { /* best effort */ }
+    };
+    const hadChildren = this.backgroundChildren.size > 0;
     for (const [childId, abort] of this.backgroundChildren) {
       abort.abort();
-      try { void watch.stop(childId).catch(() => undefined); } catch { /* best effort */ }
+      stop(childId);
     }
     this.backgroundChildren.clear();
-    this.pushBackgroundSet();
+    if (this.inflight === 0 && this.sessionId) { stop(this.sessionId); }
+    if (hadChildren) { this.pushBackgroundSet(); }
   }
 
   /**
