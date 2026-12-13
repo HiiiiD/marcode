@@ -224,6 +224,37 @@ suite('OpenCodeProvider', () => {
     ]);
   });
 
+  suite('OpenCode 2 guard', () => {
+    for (const stdout of ['opencode v2.5.1\n', '2.0.0\n']) {
+      test(`fetchModels rejects ${JSON.stringify(stdout.trim())} without spawning acp`, async () => {
+        let spawned = false;
+        const provider = new OpenCodeProvider({
+          execVersion: async () => ({ stdout }),
+          spawn: () => { spawned = true; throw new Error('should not spawn'); },
+        });
+        await assert.rejects(
+          () => provider.fetchModels('/w'),
+          (err: Error) => err.message === 'This is OpenCode 2. Enable the opencode2 provider instead.',
+        );
+        assert.strictEqual(spawned, false);
+      });
+    }
+
+    test('a 1.x version proceeds to the probe', async () => {
+      const models = await new OpenCodeProvider({
+        execVersion: async () => ({ stdout: '1.19.6\n' }), spawn: scriptedSpawn().spawn,
+      }).fetchModels('/w');
+      assert.strictEqual(models.length > 0, true);
+    });
+
+    test('an unreadable version proceeds to the probe', async () => {
+      const models = await new OpenCodeProvider({
+        execVersion: async () => { throw new Error('ENOENT'); }, spawn: scriptedSpawn().spawn,
+      }).fetchModels('/w');
+      assert.strictEqual(models.length > 0, true);
+    });
+  });
+
   test('the probe closes the session it opened rather than littering history', async () => {
     const scripted = scriptedSpawn();
     await new OpenCodeProvider({ spawn: scripted.spawn }).fetchModels('/w');
@@ -269,6 +300,7 @@ suite('OpenCodeProvider', () => {
   test('an async spawn failure (a shell that never finds opencode) still names it', async () => {
     let fail: (reason: string) => void = () => {};
     const provider = new OpenCodeProvider({
+      execVersion: async () => { throw new Error('ENOENT'); },
       spawn: () => {
         const toAgent = new PassThrough();
         const toClient = new PassThrough();
