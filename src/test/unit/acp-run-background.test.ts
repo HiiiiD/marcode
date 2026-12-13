@@ -14,6 +14,20 @@ const spawnCompleted = {
   content: [{ content: { text: `The subagent is working in the background (sessionID: ${CHILD}).`, type: 'text' }, type: 'content' }],
   locations: [], rawOutput: { metadata: { sessionID: CHILD } }, sessionUpdate: 'tool_call_update',
 };
+const childAsk = (rpcId: number, call = 'call_w') => ({
+  jsonrpc: '2.0', id: rpcId, method: 'session/request_permission', params: {
+    sessionId: PARENT,
+    toolCall: {
+      toolCallId: `${CHILD}:${call}`, kind: 'edit', status: 'pending', title: 'Job: /tmp/oc2cwd/d.txt', name: 'write',
+      locations: [{ path: '/tmp/oc2cwd/d.txt' }], rawInput: { path: '/tmp/oc2cwd/d.txt', content: 'y' },
+      _meta: { 'opencode/child-session': { id: CHILD, parentID: PARENT, depth: 1, title: 'Job' } },
+    },
+    options: [
+      { optionId: 'once', name: 'Allow once', kind: 'allow_once' },
+      { optionId: 'reject', name: 'Reject', kind: 'reject_once' },
+    ],
+  },
+});
 const chunk = (text: string) => ({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text } });
 
 interface Wait { id: string; signal: AbortSignal; resolve: (r: 'idle' | 'unknown') => void; reject: (e: unknown) => void }
@@ -50,7 +64,7 @@ function peer(keepOpen = false) {
     }
     throw new Error(`no ${method} #${nth} was sent`);
   };
-  return { child, emit, waitFor };
+  return { child, emit, waitFor, sent };
 }
 
 const tick = (): Promise<void> => new Promise((r) => setTimeout(r, 20));
@@ -86,7 +100,8 @@ async function started(opts: { background?: boolean; keepOpen?: boolean } = {}) 
     const req = await p.waitFor('session/prompt', prompts++);
     return () => { p.emit({ jsonrpc: '2.0', id: req.id, result: { stopReason: 'end_turn' } }); };
   };
-  return { run, events, update, prompt, timers, ...w };
+  const answer = (rpcId: number) => p.sent.find((f) => f.id === rpcId && f.result !== undefined)?.result;
+  return { run, events, update, prompt, timers, emit: p.emit, answer, ...w };
 }
 
 const kinds = (events: AgentEvent[]) => events.map((e) => e.kind);
@@ -263,6 +278,68 @@ suite('AcpRun background children and unprompted turns', () => {
       await s.run.interrupt();
       await tick();
       assert.deepStrictEqual(s.stops, [CHILD]);
+    } finally { await s.run.dispose(); }
+  });
+
+  test('a stopped child asking permission after Stop is answered cancelled with no card', async () => {
+    const s = await started();
+    try {
+      const reply = await s.prompt('spawn one');
+      s.update(spawnCompleted);
+      await tick();
+      reply();
+      await tick();
+      await s.run.interrupt();
+      s.emit(childAsk(950));
+      await tick();
+      assert.strictEqual(s.events.some((e) => e.kind === 'permission'), false);
+      assert.deepStrictEqual(s.answer(950), { outcome: { outcome: 'cancelled' } });
+    } finally { await s.run.dispose(); }
+  });
+
+  test("a stopped child's card shown before Stop is cancelled by it", async () => {
+    const s = await started();
+    try {
+      const reply = await s.prompt('spawn one');
+      s.update(spawnCompleted);
+      await tick();
+      reply();
+      s.emit(childAsk(951));
+      await tick();
+      const ask = s.events.find((e) => e.kind === 'permission');
+      assert.strictEqual(ask?.kind === 'permission' ? ask.parentId : undefined, SPAWN_CALL);
+      await s.run.interrupt();
+      await tick();
+      assert.strictEqual(s.events.some((e) => e.kind === 'request-cancelled' && e.id === `${CHILD}:call_w`), true);
+      assert.deepStrictEqual(s.answer(951), { outcome: { outcome: 'cancelled' } });
+    } finally { await s.run.dispose(); }
+  });
+
+  test('a buffered ask never shown is cancelled by Stop without a request-cancelled', async () => {
+    const s = await started();
+    try {
+      s.emit(childAsk(952));
+      await tick();
+      await s.run.interrupt();
+      await tick();
+      assert.strictEqual(s.events.some((e) => e.kind === 'request-cancelled'), false);
+      assert.deepStrictEqual(s.answer(952), { outcome: { outcome: 'cancelled' } });
+    } finally { await s.run.dispose(); }
+  });
+
+  test('the next prompt forgets which children were stopped', async () => {
+    const s = await started();
+    try {
+      const reply = await s.prompt('spawn one');
+      s.update(spawnCompleted);
+      await tick();
+      reply();
+      await tick();
+      await s.run.interrupt();
+      await s.prompt('again');
+      s.emit(childAsk(953));
+      await tick();
+      assert.strictEqual(s.events.some((e) => e.kind === 'permission'), true);
     } finally { await s.run.dispose(); }
   });
 

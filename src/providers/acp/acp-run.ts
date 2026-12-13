@@ -315,6 +315,8 @@ export class AcpRun implements AgentRun {
   private readonly pendingChild = new Map<string, { events: AgentEvent[]; expiry: unknown }>();
   /** Children whose spawn never showed in time; their events go top-level until it does. */
   private readonly orphanChildren = new Set<string>();
+  /** Children stopped by `interrupt()`; their asks are refused until the next prompt. */
+  private readonly stoppedChildren = new Set<string>();
   /** Background children still running, each with the abort for its idle watch. */
   private readonly backgroundChildren = new Map<string, AbortController>();
   private unprompted: UnpromptedTurn | undefined;
@@ -736,6 +738,7 @@ export class AcpRun implements AgentRun {
     const hadChildren = this.backgroundChildren.size > 0;
     for (const [childId, abort] of this.backgroundChildren) {
       abort.abort();
+      this.stoppedChildren.add(childId);
       stop(childId);
     }
     this.backgroundChildren.clear();
@@ -764,6 +767,8 @@ export class AcpRun implements AgentRun {
 
     if (!p.toolCall?.toolCallId) { return { outcome: { outcome: 'cancelled' } }; }
     const child = this.opts.tools.childSession?.(p.toolCall as unknown as Record<string, unknown>);
+    // A child the user already stopped is still unwinding; its ask would be a card for a dead request.
+    if (child && this.stoppedChildren.has(child.childSessionId)) { return { outcome: { outcome: 'cancelled' } }; }
     const call = child ? withoutTitlePrefix(p.toolCall, child) : p.toolCall;
     const id = call.toolCallId;
     let own: ((decision: ToolDecision | undefined) => void) | undefined;
@@ -852,6 +857,7 @@ export class AcpRun implements AgentRun {
     const named = attachmentLines(attachments).trim();
     if (named) { blocks.push({ type: 'text', text: named }); }
     this.interrupted = false;
+    this.stoppedChildren.clear();
     // Folds an open unprompted turn into this prompt's, so one turn-end closes both.
     this.closeUnprompted();
     void this.runPrompt(blocks);
@@ -928,14 +934,20 @@ export class AcpRun implements AgentRun {
    * providers emit it here for the same reason.
    */
   private cancelParked(): void {
-    // A buffered ask flushed after this would be a card for a dead request.
+    // A buffered ask flushed after this would be a card for a dead request,
+    // and one never shown needs no `request-cancelled` either.
+    const unshown = new Set<string>();
     for (const pending of this.pendingChild.values()) {
-      pending.events = pending.events.filter((e) => e.kind !== 'permission' || !this.parked.has(e.id));
+      pending.events = pending.events.filter((e) => {
+        if (e.kind !== 'permission' || !this.parked.has(e.id)) { return true; }
+        unshown.add(e.id);
+        return false;
+      });
     }
     // Snapshot first: each resolver deletes its own entry as it unwinds.
     for (const [id, resolve] of [...this.parked.entries()]) {
       resolve(undefined);
-      this.events.push({ kind: 'request-cancelled', id });
+      if (!unshown.has(id)) { this.events.push({ kind: 'request-cancelled', id }); }
     }
     this.parked.clear();
   }
