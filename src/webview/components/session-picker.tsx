@@ -51,7 +51,7 @@ export function SessionPicker({ narrow, onReview, onFleet, onHistory }: SessionP
 
   return (
     <div className="@container/toolbar flex flex-wrap items-center justify-between gap-x-2 gap-y-1 border-b border-border px-2 py-1 text-xs">
-      <div className="flex min-w-0 flex-1 items-center gap-2">
+      <div className="flex min-w-min flex-1 items-center gap-2">
       <Tooltip>
         <TooltipTrigger
           render={(
