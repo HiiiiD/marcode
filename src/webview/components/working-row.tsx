@@ -79,7 +79,7 @@ export function WorkingRow({ pane }: { pane: PaneState }) {
         {step}
       </span>
       <span aria-hidden className="shrink-0 tabular-nums">{meta}</span>
-      <span aria-hidden className="ml-auto shrink-0 opacity-70">
+      <span aria-hidden className="ml-auto shrink-0">
         <span className="@[26rem]:hidden">esc</span>
         <span className="hidden @[26rem]:inline">esc to stop</span>
       </span>

@@ -66,7 +66,7 @@ function Block({ block, clamp, fullPaths }: { block: ToolBlock; clamp?: Clamp; f
                     'mt-0.5 size-3 shrink-0',
                     todo.status === 'completed' && 'text-muted-foreground',
                     todo.status === 'in_progress' && 'text-primary',
-                    todo.status === 'pending' && 'text-muted-foreground/60',
+                    todo.status === 'pending' && 'text-muted-foreground',
                   )}
                 />
                 <span

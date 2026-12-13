@@ -97,7 +97,7 @@ function Section({ title, hint, children }: { title: string; hint?: string; chil
     <section className="flex flex-col gap-1.5">
       <h3 className="flex items-baseline justify-between gap-2 text-xs font-medium text-muted-foreground">
         {title}
-        {hint && <span className="truncate font-normal opacity-80">{hint}</span>}
+        {hint && <span className="truncate font-normal">{hint}</span>}
       </h3>
       {children}
     </section>
