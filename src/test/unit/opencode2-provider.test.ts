@@ -1,4 +1,6 @@
 import * as assert from 'assert';
+import * as fs from 'node:fs';
+import * as os from 'node:os';
 import * as path from 'node:path';
 import { EventEmitter } from 'node:events';
 import { PassThrough } from 'node:stream';
@@ -33,11 +35,15 @@ const initializeResult = {
   agentInfo: { name: 'OpenCode', version: '2.5.1' },
 };
 
-function scripted(opts: { rejectFor?: string } = {}) {
+function scripted(opts: { rejectFor?: string; delayRestoreMs?: number; log?: string[]; name?: string } = {}) {
   const seen: Record<string, unknown>[] = [];
   const envs: (NodeJS.ProcessEnv | undefined)[] = [];
+  const log = opts.log ?? [];
+  const name = opts.name ?? 'p';
+  let writes = 0;
   const spawn = (_bin: string, env?: NodeJS.ProcessEnv) => {
     envs.push(env);
+    log.push(`${name}:spawn`);
     const toAgent = new PassThrough();
     const toClient = new PassThrough();
     const reply = (id: unknown, result: unknown) => toClient.write(`${JSON.stringify({ jsonrpc: '2.0', id, result })}\n`);
@@ -48,9 +54,12 @@ function scripted(opts: { rejectFor?: string } = {}) {
         seen.push(frame as unknown as Record<string, unknown>);
         if (frame.method === 'initialize') { reply(frame.id, initializeResult); }
         if (frame.method === 'session/new') { reply(frame.id, { sessionId: 'ses_1', configOptions: base }); }
-        if (frame.method === 'session/close') { reply(frame.id, {}); }
+        if (frame.method === 'session/close') { log.push(`${name}:close`); reply(frame.id, {}); }
         if (frame.method === 'session/set_config_option') {
-          if (frame.params.value === opts.rejectFor) {
+          writes += 1;
+          if (writes === 3 && opts.delayRestoreMs !== undefined) {
+            setTimeout(() => { log.push(`${name}:restored`); reply(frame.id, { configOptions: base }); }, opts.delayRestoreMs);
+          } else if (frame.params.value === opts.rejectFor) {
             toClient.write(`${JSON.stringify({ jsonrpc: '2.0', id: frame.id, error: { code: -32000, message: 'nope' } })}\n`);
           } else {
             reply(frame.id, { configOptions: frame.params.value === MODEL_B ? [...base, effort] : base });
@@ -58,12 +67,14 @@ function scripted(opts: { rejectFor?: string } = {}) {
         }
       }
     });
-    return { stdin: toAgent, stdout: toClient, kill: () => { toClient.end(); } };
+    return { stdin: toAgent, stdout: toClient, kill: () => { log.push(`${name}:kill`); toClient.end(); } };
   };
-  return { spawn, seen, envs };
+  return { spawn, seen, envs, log };
 }
 
 const v2Exec: ExecVersionFn = async () => ({ stdout: 'opencode v2.5.1' });
+// Keeps the catalog probe's lock file out of the real ~/.local/state/opencode.
+const stateEnv = (): NodeJS.ProcessEnv => ({ XDG_STATE_HOME: fs.mkdtempSync(path.join(os.tmpdir(), 'oc2-state-')) });
 const lastWrite = (seen: Record<string, unknown>[]) => {
   const close = seen.findIndex((f) => f.method === 'session/close');
   const writes = seen.slice(0, close < 0 ? undefined : close).filter((f) => f.method === 'session/set_config_option');
@@ -83,7 +94,7 @@ suite('OpenCode2Provider', () => {
 
   test('fetchModels attaches effort and restores the starting model last', async () => {
     const s = scripted();
-    const p = new OpenCode2Provider({ spawn: s.spawn, execVersion: v2Exec });
+    const p = new OpenCode2Provider({ spawn: s.spawn, execVersion: v2Exec, env: stateEnv() });
     const models = await p.fetchModels('/w');
     assert.deepStrictEqual(models.map((m) => m.id), [MODEL_A, MODEL_B]);
     assert.strictEqual(models[0].effort === undefined, true);
@@ -94,7 +105,7 @@ suite('OpenCode2Provider', () => {
 
   test('a failing switch still ends with the restore', async () => {
     const s = scripted({ rejectFor: MODEL_B });
-    const p = new OpenCode2Provider({ spawn: s.spawn, execVersion: v2Exec });
+    const p = new OpenCode2Provider({ spawn: s.spawn, execVersion: v2Exec, env: stateEnv() });
     const models = await p.fetchModels('/w');
     assert.strictEqual(models.length, 2);
     assert.strictEqual(lastWrite(s.seen).value, MODEL_A);
@@ -104,12 +115,40 @@ suite('OpenCode2Provider', () => {
     const p = new OpenCode2Provider({
       spawn: scripted().spawn,
       execVersion: async () => { throw new Error('ENOENT'); },
+      env: stateEnv(),
     });
     await assert.rejects(() => p.fetchModels('/w'), (err: Error) => {
       assert.strictEqual(err.message, 'opencode2 not found. Install it, or set opencode2.path.');
       return true;
     });
     assert.deepStrictEqual(p.listModels(), []);
+  });
+
+  test('a second concurrent catalog sweep waits for the first one\'s lock', async () => {
+    const env = stateEnv();
+    const log: string[] = [];
+    const a = new OpenCode2Provider({ spawn: scripted({ log, name: 'a', delayRestoreMs: 50 }).spawn, binPath: 'oc2', env });
+    const b = new OpenCode2Provider({ spawn: scripted({ log, name: 'b' }).spawn, binPath: 'oc2', env });
+    await Promise.all([a.fetchModels('/w'), new Promise((r) => setTimeout(r, 5)).then(() => b.fetchModels('/w'))]);
+    assert.deepStrictEqual(log.filter((e) => e.endsWith('spawn') || e.endsWith('kill')), ['a:spawn', 'a:kill', 'b:spawn', 'b:kill']);
+    assert.strictEqual(fs.existsSync(path.join(env.XDG_STATE_HOME as string, 'opencode', 'marcode-probe.lock')), false);
+  });
+
+  test('a lock left by a dead process does not hold the sweep', async () => {
+    const env = stateEnv();
+    const dir = path.join(env.XDG_STATE_HOME as string, 'opencode');
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, 'marcode-probe.lock'), JSON.stringify({ pid: 2 ** 22 + 12345, at: Date.now() }));
+    const p = new OpenCode2Provider({ spawn: scripted().spawn, binPath: 'oc2', env });
+    assert.strictEqual((await p.fetchModels('/w')).length, 2);
+  });
+
+  test('the restore write is awaited even past the per-switch timeout', async () => {
+    const log: string[] = [];
+    const s = scripted({ log, delayRestoreMs: 100 });
+    const p = new OpenCode2Provider({ spawn: s.spawn, binPath: 'oc2', env: stateEnv(), configOptionTimeoutMs: 20 });
+    await p.fetchModels('/w');
+    assert.deepStrictEqual(log, ['p:spawn', 'p:restored', 'p:close', 'p:kill']);
   });
 
   test('an EPIPE on the real child stdin is swallowed, and a failed child is unpiped', async () => {

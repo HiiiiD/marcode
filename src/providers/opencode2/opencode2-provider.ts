@@ -12,6 +12,7 @@ import { deleteSession, forkSession, mcpStatus, moveSession } from './control-ap
 import { toOpenCode2Statuses } from './map-mcp-status';
 import { findRepoRoot, OpenCodeMcpConfig } from './mcp-config';
 import { createBackgroundWatch } from './background-watch';
+import { acquireProbeLock, probeLockPath, type ProbeLockOpts } from './probe-lock';
 import {
   localVersion, npmLatestVersion, type ExecVersionFn, type FetchFn, type UpdateInfo,
 } from '../update-check';
@@ -21,6 +22,7 @@ import type {
 
 const STDERR_TAIL_BYTES = 2000;
 const CONFIG_OPTION_TIMEOUT_MS = 3000;
+const RESTORE_TIMEOUT_MS = 15_000;
 // Under McpService's own 15 s status timeout, so a server that never starts says so instead of timing out.
 const MCP_STATUS_BUDGET_MS = 10_000;
 const NOT_FOUND = 'opencode2 not found. Install it, or set opencode2.path.';
@@ -87,6 +89,7 @@ export class OpenCode2Provider implements AgentProvider {
   readonly control: typeof withControlServer;
   private readonly controlOpts: Pick<ControlOpts, 'spawn' | 'fetch'>;
   readonly mcpConfig: OpenCodeMcpConfig;
+  private readonly probeLock?: ProbeLockOpts;
 
   constructor(opts: {
     id?: string;
@@ -101,6 +104,7 @@ export class OpenCode2Provider implements AgentProvider {
     configOptionTimeoutMs?: number;
     control?: typeof withControlServer;
     controlOpts?: Pick<ControlOpts, 'spawn' | 'fetch'>;
+    probeLock?: ProbeLockOpts;
   } = {}) {
     this.id = opts.id ?? 'opencode2';
     this.displayName = opts.displayName ?? 'OpenCode 2';
@@ -114,6 +118,7 @@ export class OpenCode2Provider implements AgentProvider {
     this.configOptionTimeoutMs = opts.configOptionTimeoutMs ?? CONFIG_OPTION_TIMEOUT_MS;
     this.control = opts.control ?? withControlServer;
     this.controlOpts = opts.controlOpts ?? {};
+    this.probeLock = opts.probeLock;
     this.mcpConfig = new OpenCodeMcpConfig({ env: this.childEnv(), capabilities: OPENCODE2_MCP });
   }
 
@@ -178,23 +183,29 @@ export class OpenCode2Provider implements AgentProvider {
       this.models = [];
       throw new Error(NOT_FOUND);
     }
-    let child: AcpChild;
+    const env = this.childEnv();
+    const release = await acquireProbeLock(probeLockPath(env), this.probeLock);
     try {
-      child = this.spawn(bin, this.childEnv());
-    } catch {
-      this.models = [];
-      throw new Error(NOT_FOUND);
-    }
-    const failure = new Promise<never>((_, reject) => {
-      child.onFailure?.((reason) => { reject(new Error(reason)); });
-    });
-    try {
-      return await Promise.race([this.probe(child, cwd), failure]);
-    } catch (err) {
-      this.models = [];
-      throw err;
+      let child: AcpChild;
+      try {
+        child = this.spawn(bin, env);
+      } catch {
+        this.models = [];
+        throw new Error(NOT_FOUND);
+      }
+      const failure = new Promise<never>((_, reject) => {
+        child.onFailure?.((reason) => { reject(new Error(reason)); });
+      });
+      try {
+        return await Promise.race([this.probe(child, cwd), failure]);
+      } catch (err) {
+        this.models = [];
+        throw err;
+      } finally {
+        child.kill();
+      }
     } finally {
-      child.kill();
+      await release();
     }
   }
 
@@ -222,7 +233,7 @@ export class OpenCode2Provider implements AgentProvider {
     } finally {
       // A model switch is sticky across sessions: put the user's default back.
       if (typeof startModel === 'string') {
-        await this.switchAndRead(connection, session.sessionId, configId, startModel);
+        await this.switchAndRead(connection, session.sessionId, configId, startModel, RESTORE_TIMEOUT_MS);
       }
     }
     this.models = models;
@@ -234,13 +245,14 @@ export class OpenCode2Provider implements AgentProvider {
 
   private async switchAndRead(
     connection: AcpProbeConnection, sessionId: string, configId: string, modelId: string,
+    timeoutMs = this.configOptionTimeoutMs,
   ): Promise<ConfigOption[]> {
     let timer: NodeJS.Timeout | undefined;
     const write = connection.setSessionConfigOption({ sessionId, configId, value: modelId })
       .then((reply) => reply?.configOptions ?? [])
       .catch(() => [] as ConfigOption[]);
     const timeout = new Promise<ConfigOption[]>((resolve) => {
-      timer = setTimeout(() => resolve([]), this.configOptionTimeoutMs);
+      timer = setTimeout(() => resolve([]), timeoutMs);
     });
     try {
       return await Promise.race([write, timeout]);
