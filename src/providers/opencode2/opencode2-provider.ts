@@ -8,21 +8,21 @@ import { createOpenCode2Tools } from './map-tools';
 import { parseOpenCodeVersion, resolveOpenCode2Binary } from './binary';
 import { expandOpenCode2Home } from './home-env';
 import { ControlSession, withControlServer, type ControlOpts } from './control-server';
-import { deleteSession, forkSession, mcpStatus, moveSession, reconnectMcp } from './control-api';
+import { deleteSession, forkSession, mcpStatus, moveSession } from './control-api';
 import { toOpenCode2Statuses } from './map-mcp-status';
 import { findRepoRoot, OpenCodeMcpConfig } from './mcp-config';
-import { withTimeout } from '../../shared/with-timeout';
 import { createBackgroundWatch } from './background-watch';
 import {
   localVersion, npmLatestVersion, type ExecVersionFn, type FetchFn, type UpdateInfo,
 } from '../update-check';
 import type {
-  AgentProvider, AgentRun, ForkThreadArgs, ForkThreadResult, ModelInfo, MoveThreadArgs, MoveThreadResult, PermissionModeInfo, SelfControlMcpConfig, StartOptions, ThreadScope,
+  AgentProvider, McpCapabilities, AgentRun, ForkThreadArgs, ForkThreadResult, ModelInfo, MoveThreadArgs, MoveThreadResult, PermissionModeInfo, SelfControlMcpConfig, StartOptions, ThreadScope,
 } from '../types';
 
 const STDERR_TAIL_BYTES = 2000;
 const CONFIG_OPTION_TIMEOUT_MS = 3000;
-const MCP_DISCOVERY_TIMEOUT_MS = 2000;
+// Under McpService's own 15 s status timeout, so a server that never starts says so instead of timing out.
+const MCP_STATUS_BUDGET_MS = 10_000;
 const NOT_FOUND = 'opencode2 not found. Install it, or set opencode2.path.';
 
 interface AcpProbeConnection {
@@ -58,6 +58,9 @@ export function spawnOpenCode2Acp(bin: string, env: NodeJS.ProcessEnv): AcpChild
     onFailure: (cb) => { notify = cb; },
   };
 }
+
+// The ACP session's own MCP clients live in a server Marcode cannot reach, so reconnecting one means restarting the session.
+const OPENCODE2_MCP: McpCapabilities = { reconnect: 'restart', signIn: false, sse: false, workingDirectory: true };
 
 const OPENCODE2_MODES: PermissionModeInfo[] = [
   { id: 'default', description: "OpenCode's build agent. Whether it prompts is your opencode.json." },
@@ -111,7 +114,7 @@ export class OpenCode2Provider implements AgentProvider {
     this.configOptionTimeoutMs = opts.configOptionTimeoutMs ?? CONFIG_OPTION_TIMEOUT_MS;
     this.control = opts.control ?? withControlServer;
     this.controlOpts = opts.controlOpts ?? {};
-    this.mcpConfig = new OpenCodeMcpConfig({ env: this.childEnv() });
+    this.mcpConfig = new OpenCodeMcpConfig({ env: this.childEnv(), capabilities: OPENCODE2_MCP });
   }
 
   /** Instance env over `process.env`, with `OPENCODE2_HOME` expanded to the XDG roots. */
@@ -123,10 +126,20 @@ export class OpenCode2Provider implements AgentProvider {
     return resolveOpenCode2Binary(this.binPath, this.execVersion);
   }
 
-  private async withControl<T>(work: Parameters<typeof withControlServer<T>>[1]): Promise<T | false> {
+  private async withControl<T>(
+    work: Parameters<typeof withControlServer<T>>[1], budgetMs?: number,
+  ): Promise<T | false> {
     const bin = await this.resolveBin().catch(() => undefined);
     if (!bin) { return false; }
-    return this.control({ bin, env: this.childEnv(), ...this.controlOpts }, work);
+    return this.control({ bin, env: this.childEnv(), budgetMs, ...this.controlOpts }, work);
+  }
+
+  /** On demand only, over its own short-lived server: nothing starts a control server at session start. */
+  private async mcpStatuses(at: { cwd: string; repoRoot: string }) {
+    const reply = await this.withControl(async (api) => ({ raw: await mcpStatus(api, at.cwd) }), MCP_STATUS_BUDGET_MS);
+    if (reply === false) { throw new Error("OpenCode 2's control server did not start."); }
+    if (!reply.raw) { throw new Error("OpenCode 2 did not report its MCP servers."); }
+    return toOpenCode2Statuses(reply.raw, await this.mcpConfig.origins(at).catch(() => new Map()));
   }
 
   async moveThread(args: MoveThreadArgs): Promise<MoveThreadResult | false> {
@@ -276,21 +289,12 @@ export class OpenCode2Provider implements AgentProvider {
   start(opts: StartOptions): AgentRun {
     const env = this.childEnv();
     const location = { cwd: opts.cwd, repoRoot: findRepoRoot(opts.cwd) };
-    let control: ControlSession;
-    const liveStatus = async () => (await control.call(async (api) => (await mcpStatus(api, opts.cwd)) ?? false)) || [];
-    const tools = createOpenCode2Tools(async () => {
-      const [origins, status] = await Promise.all([
-        this.mcpConfig.origins(location).catch(() => new Map()),
-        withTimeout(liveStatus(), MCP_DISCOVERY_TIMEOUT_MS, 'MCP discovery timed out').catch(() => []),
-      ]);
-      const live = status.map((e) => (e as { name?: unknown }).name).filter((n): n is string => typeof n === 'string');
-      return [...new Set([...origins.keys(), ...live])];
-    });
+    const tools = createOpenCode2Tools(async () => [...(await this.mcpConfig.origins(location).catch(() => new Map())).keys()]);
     let sessionId: string | undefined;
     const bin = this.resolveBin().catch(() => undefined);
     const child = this.spawnLazily(env, bin);
     // Started on the watch's first poll, never here.
-    control = new ControlSession({ bin, env, ...this.controlOpts });
+    const control = new ControlSession({ bin, env, ...this.controlOpts });
     return new AcpRun(child, {
       cwd: opts.cwd,
       model: opts.model,
@@ -303,10 +307,7 @@ export class OpenCode2Provider implements AgentProvider {
       clientName: 'mar-code',
       queuesNatively: true,
       background: createBackgroundWatch(control),
-      mcp: {
-        status: async () => toOpenCode2Statuses(await liveStatus(), await this.mcpConfig.origins(location)),
-        reconnect: async (name) => { await control.call((api) => reconnectMcp(api, opts.cwd, name)); },
-      },
+      mcp: { status: () => this.mcpStatuses(location) },
       onSessionId: (id) => { sessionId = id; },
       onDispose: async () => {
         if (opts.withoutSelfControl && sessionId) {

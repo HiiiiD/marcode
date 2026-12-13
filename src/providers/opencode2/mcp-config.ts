@@ -38,11 +38,14 @@ async function configFileIn(dir: string): Promise<string> {
 }
 
 export class OpenCodeMcpConfig implements McpConfigStore {
-  readonly capabilities: McpCapabilities = { reconnect: 'per-server', signIn: true, sse: false, workingDirectory: true };
+  readonly capabilities: McpCapabilities;
   private readonly env: NodeJS.ProcessEnv;
   private readonly configDir: () => Promise<string | undefined>;
 
-  constructor(opts: { env?: NodeJS.ProcessEnv; configDir?: () => Promise<string | undefined> } = {}) {
+  constructor(opts: {
+    env?: NodeJS.ProcessEnv; configDir?: () => Promise<string | undefined>; capabilities?: McpCapabilities;
+  } = {}) {
+    this.capabilities = opts.capabilities ?? { reconnect: 'per-server', signIn: true, sse: false, workingDirectory: true };
     this.env = opts.env ?? process.env;
     this.configDir = opts.configDir ?? (async () => undefined);
   }

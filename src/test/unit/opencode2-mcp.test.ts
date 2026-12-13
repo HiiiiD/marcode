@@ -1,6 +1,7 @@
 import * as assert from 'assert';
 import { toOpenCode2Statuses } from '../../providers/opencode2/map-mcp-status';
-import { reconnectMcp } from '../../providers/opencode2/control-api';
+import { OpenCodeMcpConfig } from '../../providers/opencode2/mcp-config';
+import { OpenCode2Provider } from '../../providers/opencode2/opencode2-provider';
 
 suite('OpenCode 2 MCP status mapping', () => {
   test('maps a real /api/mcp data array, with origins', () => {
@@ -24,16 +25,10 @@ suite('OpenCode 2 MCP status mapping', () => {
     assert.strictEqual((out[3].error ?? '').includes('SECRET123'), false);
   });
 
-  test('reconnectMcp disconnects then connects with a {} body', async () => {
-    const calls: string[] = [];
-    const api = async (p: string, init?: { method?: string; body?: unknown }) => {
-      calls.push(`${init?.method} ${p} ${JSON.stringify(init?.body)}`);
-      return { status: 204, json: async () => undefined };
-    };
-    assert.strictEqual(await reconnectMcp(api, '/w', 'a b'), true);
-    assert.deepStrictEqual(calls, [
-      'POST /api/experimental/mcp/a%20b/disconnect?directory=%2Fw {}',
-      'POST /api/experimental/mcp/a%20b/connect?directory=%2Fw {}',
-    ]);
+  test('OpenCode 2 restarts the session to reconnect and cannot sign in; v1 keeps per-server', () => {
+    assert.deepStrictEqual(new OpenCode2Provider({ binPath: 'oc2' }).mcpConfig.capabilities, {
+      reconnect: 'restart', signIn: false, sse: false, workingDirectory: true,
+    });
+    assert.strictEqual(new OpenCodeMcpConfig().capabilities.reconnect, 'per-server');
   });
 });

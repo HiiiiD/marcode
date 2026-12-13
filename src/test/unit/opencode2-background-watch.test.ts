@@ -15,14 +15,16 @@ function fakeControl(replies: Reply[], opts: { down?: boolean } = {}) {
     return { status: 200, json: async () => ({ data: { time } }) };
   };
   let callCount = 0;
+  let closes = 0;
   const control = {
+    close: () => { closes += 1; },
     call: async <T>(work: (a: ControlFetch) => Promise<T | false>): Promise<T | false> => {
       callCount += 1;
       if (opts.down) { return false; }
       return work(api);
     },
   };
-  return { control, calls, callCount: () => callCount };
+  return { control, calls, callCount: () => callCount, closes: () => closes };
 }
 
 const getCount = (calls: { method?: string }[]) => calls.filter((c) => c.method !== 'POST').length;
@@ -88,6 +90,28 @@ suite('createBackgroundWatch', () => {
     const watch = createBackgroundWatch(f.control, 1);
     await watch.stop('ses_c');
     assert.deepStrictEqual(f.calls, [{ path: '/api/session/ses_c/interrupt', method: 'POST' }]);
+    watch.dispose();
+  });
+
+  test('closes the control session once the last pending wait settles', async () => {
+    const f = fakeControl(['busy', 'idle', 'busy', 'busy', 'idle']);
+    const watch = createBackgroundWatch(f.control, 1);
+    const waits = [
+      watch.waitIdle('ses_a', new AbortController().signal),
+      watch.waitIdle('ses_b', new AbortController().signal),
+    ];
+    assert.strictEqual(await Promise.race(waits), 'idle');
+    assert.strictEqual(f.closes(), 0);
+    assert.deepStrictEqual(await Promise.all(waits), ['idle', 'idle']);
+    assert.strictEqual(f.closes(), 1);
+    watch.dispose();
+  });
+
+  test('a stop with no wait pending closes the control session after it', async () => {
+    const f = fakeControl([]);
+    const watch = createBackgroundWatch(f.control, 1);
+    await watch.stop('ses_c');
+    assert.strictEqual(f.closes(), 1);
     watch.dispose();
   });
 });

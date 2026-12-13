@@ -146,16 +146,22 @@ suite('OpenCode2Provider', () => {
 
 class FakeServer extends EventEmitter {
   stdout = new PassThrough();
-  kill() { this.emit('exit', null); return true; }
+  killed = false;
+  kill() { this.killed = true; this.emit('exit', null); return true; }
 }
 
-function control(replyFor: (method: string, path: string) => { status: number; body?: unknown } = () => ({ status: 204 })) {
+function control(
+  replyFor: (method: string, path: string) => { status: number; body?: unknown } = () => ({ status: 204 }),
+  opts: { dead?: boolean } = {},
+) {
   const reqs: { method: string; path: string; body?: string }[] = [];
   const spawns: string[][] = [];
+  const servers: FakeServer[] = [];
   const spawn = (_bin: string, args: string[]) => {
     spawns.push(args);
     const c = new FakeServer();
-    setImmediate(() => c.stdout.write('{"url":"http://127.0.0.1:1"}\n'));
+    servers.push(c);
+    setImmediate(() => (opts.dead ? c.emit('exit', 1) : c.stdout.write('{"url":"http://127.0.0.1:1"}\n')));
     return c;
   };
   const fetchFn = (async (url: string, init?: RequestInit) => {
@@ -165,7 +171,7 @@ function control(replyFor: (method: string, path: string) => { status: number; b
     const r = replyFor(method, path);
     return { status: r.status, json: async () => r.body };
   }) as unknown as typeof fetch;
-  return { reqs, spawns, controlOpts: { spawn, fetch: fetchFn } };
+  return { reqs, spawns, servers, controlOpts: { spawn, fetch: fetchFn } };
 }
 
 suite('OpenCode2Provider move, fork, cleanup, MCP', () => {
@@ -214,7 +220,7 @@ suite('OpenCode2Provider move, fork, cleanup, MCP', () => {
     }
   });
 
-  test('the run exposes MCP status mapped from /api/mcp and reconnect', async () => {
+  test('the run reads MCP status on demand over a short-lived server and has no per-server reconnect', async () => {
     const c = control((_m, path) => (path.startsWith('/api/mcp')
       ? { status: 200, body: { data: [{ name: 'ghost', status: { status: 'failed', error: 'nope' } }] } }
       : { status: 204 }));
@@ -222,12 +228,30 @@ suite('OpenCode2Provider move, fork, cleanup, MCP', () => {
     const run = p.start({ cwd: '/w', permissionMode: 'default', sessionId: 'x' });
     const statuses = await run.mcp?.status();
     assert.deepStrictEqual(statuses?.map((s) => [s.name, s.state, s.error]), [['ghost', 'failed', 'nope']]);
-    await run.mcp?.reconnect?.('ghost');
-    assert.deepStrictEqual(c.reqs.filter((r) => r.method === 'POST').map((r) => r.path), [
-      '/api/experimental/mcp/ghost/disconnect?directory=%2Fw',
-      '/api/experimental/mcp/ghost/connect?directory=%2Fw',
-    ]);
+    assert.strictEqual(c.servers.length, 1);
+    assert.strictEqual(c.servers[0].killed, true);
+    assert.strictEqual(run.mcp?.reconnect, undefined);
     assert.strictEqual(run.mcp?.signIn, undefined);
+    await run.dispose();
+  });
+
+  test('MCP status rejects when the control server does not start', async () => {
+    const c = control(() => ({ status: 204 }), { dead: true });
+    const p = new OpenCode2Provider({ binPath: 'oc2', execVersion: v2Exec, controlOpts: c.controlOpts });
+    const run = p.start({ cwd: '/w', permissionMode: 'default', sessionId: 'x' });
+    await assert.rejects(() => run.mcp!.status(), /OpenCode 2's control server did not start/);
+    await run.dispose();
+  });
+
+  test('a session start spawns no control server', async () => {
+    const c = control();
+    const s = scripted();
+    const p = new OpenCode2Provider({ spawn: s.spawn, binPath: 'oc2', execVersion: v2Exec, controlOpts: c.controlOpts });
+    const run = p.start({ cwd: '/w', permissionMode: 'default', sessionId: 'x' });
+    run.send('hi');
+    await new Promise((r) => setTimeout(r, 200));
+    assert.strictEqual(s.seen.some((f) => f.method === 'session/new'), true);
+    assert.strictEqual(c.spawns.length, 0);
     await run.dispose();
   });
 });

@@ -101,8 +101,8 @@ router. See `docs/daemon.md`.
 | `src/providers/acp/acp-run.ts` | `AcpRun implements AgentRun` — one ACP session: prompt, cancel, model/mode switches, permission relay; also merges a vendor's auxiliary event source (`childEvents`), answers its out-of-band permission asks (`handleAuxiliaryPermission`) and delegates subagent-spawn detection to `ToolMapper.subagentSpawn` |
 | `src/providers/opencode/opencode-provider.ts` | `OpenCodeProvider implements AgentProvider`: spawns `opencode acp`, probes models, `threadScope: 'cwd'` |
 | `src/providers/opencode2/map-tools.ts`, `map-modes.ts` | OpenCode's ACP tool calls → this project's canonical `ToolCall` (v1 `task` and v2 `subagent` spawns, `background` flag) and its mode ids — shared by both OpenCode providers; the `ToolMapper` for this vendor |
-| `src/providers/opencode2/opencode2-provider.ts` | `OpenCode2Provider implements AgentProvider`: spawns `opencode2 acp`, probes models, `threadScope: 'cwd'`; `moveThread`/`forkThread` (whole thread only) and a hidden run's session delete over the control server, per-run MCP status and reconnect (no sign-in route exists), `OPENCODE2_HOME` expanded per instance |
-| `src/providers/opencode2/control-server.ts`, `control-api.ts` | `opencode2 serve --stdio --port 0` with a random basic-auth password: `withControlServer` (one call) and `ControlSession` (lazy, restarted once); the routes over it — move, fork (`{}` body), delete, interrupt, busy, `/api/mcp`, MCP disconnect+connect — replies `{ data }`-wrapped |
+| `src/providers/opencode2/opencode2-provider.ts` | `OpenCode2Provider implements AgentProvider`: spawns `opencode2 acp`, probes models, `threadScope: 'cwd'`; `moveThread`/`forkThread` (whole thread only) and a hidden run's session delete over the control server; MCP status read on demand over a short-lived control server (throws when it does not start), reconnect by restarting the session (`reconnect: 'restart'`; the ACP session's MCP clients are unreachable, no sign-in route exists); nothing starts a control server at session start; `OPENCODE2_HOME` expanded per instance |
+| `src/providers/opencode2/control-server.ts`, `control-api.ts` | `opencode2 serve --stdio --port 0` with a random basic-auth password: `withControlServer` (one call) and `ControlSession` (lazy, one shared start, restarted once, closed by the background watch whenever no wait or stop is using it); the routes over it — move, fork (`{}` body), delete, interrupt, busy, `/api/mcp` — replies `{ data }`-wrapped |
 | `src/providers/opencode2/child-session.ts`, `background-watch.ts` | v2 subagent child sessions nested under their parent's card; the run's `BackgroundWatch` polling a session's busy/idle through the control session |
 | `src/providers/opencode2/binary.ts`, `home-env.ts` | Binary resolution and the v2-vs-v1 version check; `OPENCODE2_HOME` → the four XDG roots |
 | `src/providers/opencode2/map-mcp-status.ts` | `/api/mcp` entries (`{ name, status: { status, error? } }`) → `McpServerStatus`; no sign-in, so `canSignIn` is always false |
@@ -290,7 +290,7 @@ These are not style preferences. Breaking one breaks the design.
   VS Code (`marcode.debug`, `marcode.showCacheTimer`, `marcode.agentsMdNudge.excludePaths`). A change
   takes a window reload. See `docs/config.md`.
 - **Which providers exist is a setting; whether they work is a probe.**
-  `enabledProviders` in `config.json` (default `["claude","codex","opencode"]`) decides what
+  `enabledProviders` in `config.json` (default `["claude","codex","opencode2"]`) decides what
   `activate()` registers, and a provider left out is not constructed at all — it
   appears in neither `catalog()` nor `unavailable()`, because "nobody asked for this
   backend" is not a diagnosis of it. `fake` is a legal value, never a default: a
