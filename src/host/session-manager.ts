@@ -1214,7 +1214,7 @@ export class SessionManager implements SessionSink {
    * Rebuilds the run in place so the backend re-reads its config (MCP servers),
    * keeping the conversation. A turn in flight is cut short first.
    */
-  async restart(id: SessionId): Promise<void> {
+  async restart(id: SessionId, why: 'mcp' | 'error' = 'mcp'): Promise<void> {
     const state = this.meta.get(id);
     const session = this.live.get(id);
     // A rebuild already in flight owns this session; a second would build a run nobody disposes.
@@ -1223,7 +1223,7 @@ export class SessionManager implements SessionSink {
     if (!provider) { return; }
     if (state.status !== 'idle' && state.status !== 'error') { await session.interrupt(); }
     const fresh = await this.gateRebuild(id, this.rebuildAt(id, session, state, provider, state.cwd, undefined, true));
-    await fresh?.noteRestart();
+    await fresh?.noteRestart(why);
   }
 
   // There is no live run for the whole rebuild; without this an open() landing

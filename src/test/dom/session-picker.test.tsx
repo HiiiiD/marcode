@@ -1,7 +1,7 @@
 import * as assert from 'assert';
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { catalog, layoutOf, singlePaneLayout, snapshot, summary } from '../fixtures/protocol';
+import { catalog, layoutOf, permission, singlePaneLayout, snapshot, summary } from '../fixtures/protocol';
 import { posted, renderApp, sendFromHost } from './harness';
 import { resizeTo } from './setup';
 
@@ -58,8 +58,24 @@ suite('SessionPicker', () => {
       layout: layoutOf(['a']), snapshots: [snapshot('a')], catalog: catalog(), unavailable: [], usage: {},
     });
     await userEvent.click(screen.getByRole('button', { name: '2 need you' }));
-    await userEvent.click(await screen.findByRole('menuitem', { name: 'Session b' }));
+    await userEvent.click(await screen.findByRole('menuitem', { name: /^Session b/ }));
     assert.deepStrictEqual(posted().filter((m) => m.t === 'focus-session'), [{ t: 'focus-session', id: 'b' }]);
+  });
+
+  test('each waiting session in the menu says what it asks, where, and how long it has waited', async () => {
+    renderApp();
+    const ask = permission();
+    sendFromHost({
+      t: 'hydrate',
+      sessions: [summary('a', { status: 'awaiting-approval' }), summary('b', { status: 'awaiting-approval' })],
+      layout: layoutOf(['a']),
+      snapshots: [snapshot('a', { items: [ask], pending: [{ requestId: ask.requestId, tool: ask.tool }] })],
+      catalog: catalog(), unavailable: [], usage: {},
+    });
+    await userEvent.click(screen.getByRole('button', { name: '2 need you' }));
+    const shown = (await screen.findByRole('menuitem', { name: /^Session a/ })).textContent ?? '';
+    const hidden = (await screen.findByRole('menuitem', { name: /^Session b/ })).textContent ?? '';
+    assert.deepStrictEqual([shown.includes(' · tmp · '), shown.includes('ago'), hidden.endsWith('tmp')], [true, true, true]);
   });
 
   test('the working-trees control appears once a sweep names a tree', () => {

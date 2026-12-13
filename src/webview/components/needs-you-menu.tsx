@@ -4,6 +4,7 @@ import {
   DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import { paneLabel } from '../../client-core/pane-label';
+import { needsYouDetail } from '../lib/needs-you-detail';
 import { leafSessionIds } from './layout-tree';
 import { useStore } from '../store';
 import type { SessionState } from '../../protocol/messages';
@@ -41,8 +42,9 @@ export function NeedsYouMenu({ sessions }: { sessions: SessionState[] }) {
       </DropdownMenuTrigger>
       <DropdownMenuContent align="start" className="w-auto min-w-64 max-w-(--available-width)">
         {sessions.map((s) => (
-          <DropdownMenuItem key={s.id} onClick={() => go(s.id)}>
-            <span className="truncate">{paneLabel(s)}</span>
+          <DropdownMenuItem key={s.id} onClick={() => go(s.id)} className="flex-col items-start gap-0">
+            <span className="w-full truncate">{paneLabel(s)}</span>
+            <span className="w-full truncate text-xs text-muted-foreground">{needsYouDetail(s, state.byId[s.id])}</span>
           </DropdownMenuItem>
         ))}
       </DropdownMenuContent>

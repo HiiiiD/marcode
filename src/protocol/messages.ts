@@ -679,6 +679,8 @@ export type WebviewToHost =
   | { t: 'mcp-sign-in'; id: SessionId; name: string }
   /** Rebuilds the session's run on the same resume token, so the backend re-reads its config. */
   | { t: 'restart-session'; id: SessionId }
+  /** Same rebuild as `restart-session`, offered from a failed session's error card; its transcript note says why. */
+  | { t: 'recover-session'; id: SessionId }
   /**
    * Distinct from `reveal-file`, which opens an editor-context path the host
    * itself produced. `path` here originates in a *provider's* context report,

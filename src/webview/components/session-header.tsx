@@ -9,7 +9,7 @@ import {
 import { InputGroup, InputGroupInput } from "@/components/ui/input-group";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
-import { GripVerticalIcon, Maximize2Icon, MoreHorizontalIcon, Minimize2Icon, PencilIcon, PinIcon, RefreshCwIcon, XIcon } from "lucide-react";
+import { GripVerticalIcon, Maximize2Icon, MoreHorizontalIcon, Minimize2Icon, PencilIcon, PinIcon, ArrowLeftRightIcon, XIcon } from "lucide-react";
 import { folderName, middleTruncate } from "../format";
 import { providerName } from "../lib/provider-name";
 import { usualCwd } from "../lib/usual-cwd";
@@ -258,7 +258,7 @@ export function SessionHeader({ pane, accessibleTitle }: SessionHeaderProps) {
               </DropdownMenuItem>
             )}
             <DropdownMenuItem onClick={() => setReplaceOpen(true)}>
-              <RefreshCwIcon aria-hidden />
+              <ArrowLeftRightIcon aria-hidden />
               Replace…
             </DropdownMenuItem>
             {canBringBack && (
@@ -320,7 +320,7 @@ export function SessionHeader({ pane, accessibleTitle }: SessionHeaderProps) {
           onClick={() => setReplaceOpen(true)}
           className="shrink-0"
         >
-          <RefreshCwIcon aria-hidden />
+          <ArrowLeftRightIcon aria-hidden />
         </Button>
       )}
       {/*

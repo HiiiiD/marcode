@@ -310,6 +310,10 @@ export class MessageRouter {
       // (see the comment there): sessions-changed alone only mirrors onto an
       // *existing* byId pane, so without this the fresh replacement session
       // would sit `pending` until a later set-visible round-trip found it.
+      case 'recover-session':
+        await this.manager.restart(msg.id, 'error');
+        return;
+
       case 'replace-session': {
         const fresh = await this.manager.replaceSession(msg.id);
         if (fresh) { this.emit({ t: 'session-snapshot', session: await fresh.snapshot() }); }
@@ -908,7 +912,7 @@ const KNOWN_MESSAGE_TAGS = new Set<WebviewToHost['t']>([
   'refresh-catalog', 'refresh-usage', 'open-settings', 'login-provider', 'open-external', 'open-plan', 'export-table-csv',
   'export-image',
   'file-search', 'set-favorite-models', 'run-shell', 'cancel-shell',
-  'mcp-open', 'mcp-add', 'mcp-remove', 'mcp-reconnect', 'mcp-sign-in', 'restart-session',
+  'mcp-open', 'mcp-add', 'mcp-remove', 'mcp-reconnect', 'mcp-sign-in', 'restart-session', 'recover-session',
 ]);
 
 function isLayoutNode(node: unknown, seen = new Set<object>()): boolean {

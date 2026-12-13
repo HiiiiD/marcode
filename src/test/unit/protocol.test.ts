@@ -44,6 +44,7 @@ function describeInbound(m: WebviewToHost): string {
     case 'mcp-reconnect': return 'mcp-reconnect';
     case 'mcp-sign-in': return 'mcp-sign-in';
     case 'restart-session': return 'restart-session';
+    case 'recover-session': return 'recover-session';
     case 'open-file': return 'open-file';
     case 'answer-relocation': return 'answer-relocation';
     case 'cancel-relocation': return 'cancel-relocation';

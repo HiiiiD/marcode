@@ -73,6 +73,28 @@ suite('TranscriptItemView', () => {
     assert.deepStrictEqual(posted().at(-1), { t: 'login-provider', providerId: 'claude' });
   });
 
+  test('the error a failed session is stuck on offers a restart; an older one does not', async () => {
+    renderApp();
+    hydrateWithItems(
+      [
+        { id: '1', ts: 1, role: 'error', message: 'earlier failure' },
+        { id: '2', ts: 2, role: 'user', text: 'again' },
+        { id: '3', ts: 3, role: 'error', message: 'Provider process exited unexpectedly (code 1)' },
+      ],
+      { status: 'error' },
+    );
+    const buttons = screen.getAllByRole('button', { name: 'Restart session' });
+    assert.strictEqual(buttons.length, 1);
+    await userEvent.click(buttons[0]);
+    assert.deepStrictEqual(posted().at(-1), { t: 'recover-session', id: 'a' });
+  });
+
+  test('an error on a session that has recovered offers no restart', () => {
+    renderApp();
+    hydrateWithItems([{ id: '3', ts: 3, role: 'error', message: 'boom' }], { status: 'idle' });
+    assert.strictEqual(screen.queryByRole('button', { name: 'Restart session' }) === null, true);
+  });
+
   test('a sign-in error for a loginKind "none" provider offers no login action', () => {
     renderApp();
     hydrateWithItems(
