@@ -205,23 +205,23 @@ export function toToolOutput(c: AcpToolCall, servers: readonly string[] = []): T
  * `task` under `rawOutput.metadata.sessionId`, v2's `subagent` under
  * `sessionID` — the only point the ACP wire ever names a subagent's own
  * session. Narrowed defensively: nearly every completed call carries neither
- * and must be a silent no-op. v2 runs the child in the background and says so
- * in the completed text.
+ * and must be a silent no-op. v2 has no foreground mode, so its spawn is
+ * always background whatever the completed text says.
  */
-const BACKGROUND_PREFIX = 'The subagent is working in the background';
-
 function subagentSpawn(
   update: Record<string, unknown>,
 ): { taskToolCallId: string; childSessionId: string; background: boolean } | undefined {
   if (update.sessionUpdate !== 'tool_call_update' || update.status !== 'completed') { return undefined; }
   const toolCallId = update.toolCallId;
   const metadata = (update.rawOutput as { metadata?: { sessionId?: unknown; sessionID?: unknown } } | undefined)?.metadata;
-  const childSessionId = metadata?.sessionId ?? metadata?.sessionID;
-  if (typeof toolCallId !== 'string' || typeof childSessionId !== 'string') { return undefined; }
-  const text = Array.isArray(update.content)
-    ? (update.content as ContentBlock[]).map((b) => b?.content?.text ?? '').join('')
-    : '';
-  return { taskToolCallId: toolCallId, childSessionId, background: text.startsWith(BACKGROUND_PREFIX) };
+  if (typeof toolCallId !== 'string') { return undefined; }
+  if (typeof metadata?.sessionID === 'string') {
+    return { taskToolCallId: toolCallId, childSessionId: metadata.sessionID, background: true };
+  }
+  if (typeof metadata?.sessionId === 'string') {
+    return { taskToolCallId: toolCallId, childSessionId: metadata.sessionId, background: false };
+  }
+  return undefined;
 }
 
 export const openCodeTools: ToolMapper = { call: toToolCall, output: toToolOutput, subagentSpawn };

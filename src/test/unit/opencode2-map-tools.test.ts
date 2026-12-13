@@ -323,6 +323,12 @@ suite('opencode2 subagent tool', () => {
     });
   });
 
+  test('a v2 subagent spawn is background whatever its completed text says', () => {
+    const reworded = { ...v2Completed, content: [{ content: { text: 'Subagent started (sessionID: ses_x).', type: 'text' }, type: 'content' }] };
+    assert.strictEqual(openCodeTools.subagentSpawn?.(reworded)?.background, true);
+    assert.strictEqual(openCodeTools.subagentSpawn?.({ ...v2Completed, content: [] })?.background, true);
+  });
+
   test('v1 completed task frame is not background', () => {
     assert.deepStrictEqual(openCodeTools.subagentSpawn?.(v1Completed), {
       taskToolCallId: 'call_v1', childSessionId: 'ses_v1child', background: false,
