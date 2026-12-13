@@ -1,27 +1,25 @@
 import { Button } from "@/components/ui/button";
 import { InputGroup, InputGroupAddon, InputGroupTextarea } from "@/components/ui/input-group";
 import { cn } from "@/lib/utils";
-import { Paperclip, TriangleAlert, X } from "lucide-react";
+import { Paperclip } from "lucide-react";
 import { useRef, useState } from "react";
 import type { ModelInfo } from "../../protocol/messages";
-import { fileRefsOf, type FileMentionPayload } from "../../client-core/mentions/file-mentions";
-import { parseShellCommand } from "../../client-core/shell-command";
-import { sideChatText } from "../../client-core/side-chat-command";
-import { interceptFor } from "../lib/intercepts";
+import { type FileMentionPayload } from "../../client-core/mentions/file-mentions";
 import { sortFavoritesFirst } from "../../shared/model-catalog";
 import { pruneMentions, type PendingMention } from "../../client-core/mentions/mention-menu";
 import { type SessionMentionPayload } from "../../client-core/mentions/session-mentions";
+import { useComposerAttachments } from "../lib/use-composer-attachments";
+import { useComposerSubmit } from "../lib/use-composer-submit";
 import { useComposerMenus } from "../lib/use-composer-menus";
 import { promptHistory } from "../lib/prompt-history";
 import { useDraft } from "../lib/use-draft";
 import { useDraftSync } from "../lib/use-draft-sync";
 import { usePromptHistory } from "../lib/use-prompt-history";
-import { base64Of, urisOf } from "../lib/read-attachment";
 import type { PaneState } from "../reducer";
 import { useStore } from "../store";
 import { ShellCue } from "./shell-cue";
 import { McpDialog } from "./mcp/mcp-dialog";
-import { AttachmentChips } from "./attachment-chips";
+import { ComposerAttachments } from "./composer-attachments";
 import { EditorContextToggle } from "./editor-context-toggle";
 import { InvocableMenu } from "./invocable-menu";
 import { ModeMenu } from "./mode-menu";
@@ -50,7 +48,7 @@ export function Composer({
    */
   unavailableReason?: string;
 }) {
-  const { state, post, dismissRejection, openSync } = useStore();
+  const { state, post } = useStore();
   const [text, setText] = useDraft(pane.summary.id);
   useDraftSync(pane.summary.id, text, post);
   /** The selected entry's arg hint. Presentation only; never sent. */
@@ -68,7 +66,6 @@ export function Composer({
    */
   const [contextOpen, setContextOpen] = useState(false);
   const [mcpOpen, setMcpOpen] = useState(false);
-  const [dragging, setDragging] = useState(false);
   // The control has to hand focus back to the box: every key the menu answers
   // to is bound on the textarea, so a menu opened by a click that left focus
   // on the button would be unreachable by keyboard.
@@ -107,140 +104,33 @@ export function Composer({
   const blockedReason = unavailableReason
     ?? (blockedByQuestion ? "Answer the question above to continue." : undefined);
   const disabled = blockedReason !== undefined;
-  /** The message the host has parked, if any. Host state — never local. */
-  const queued = pane.summary.queued;
   // Same session-scoping rationale again, for the `/` control's
   // disabled-over-a-draft reason.
   const invocablesReasonId = `invocables-reason-${pane.summary.id}`;
-  const rejection = state.rejectionBySession[pane.summary.id];
 
   const handoffSettings = settingsFor(state, pane.summary.id);
+
+  const openHandoff = (seed = "") => { setHandoffSeed(seed); setHandoffOpen(true); };
 
   const {
     entries, view, menuListId, menu, menuBlocked, refListId, refMenu, shellMode, openMenu,
   } = useComposerMenus({
     pane, text, setText, setGhost, caret, setCaret, refs, setRefs, box, handoffSettings,
-    openHandoff: () => { setHandoffSeed(""); setHandoffOpen(true); },
+    openHandoff: () => openHandoff(),
   });
 
-  const submit = () => {
-    const trimmed = text.trim();
-    if (!trimmed) {
-      return;
-    }
-    // A command the panel renders itself never reaches the agent: sending it
-    // would print the same numbers as a wall of transcript text under the
-    // dialog that already shows them. The box is still cleared, so the
-    // command behaves like any other submission.
-    const handoffMatch = /^@handoff(?:\s+([\s\S]*))?$/.exec(trimmed);
-    if (handoffSettings !== undefined && handoffMatch) {
-      setHandoffSeed(handoffMatch[1]?.trim() ?? "");
-      setText("");
-      setGhost("");
-      setRefs([]);
-      refMenu.reset();
-      setHandoffOpen(true);
-      return;
-    }
-    const sideQuestion = sideChatText(trimmed);
-    if (sideQuestion !== undefined) {
-      const sideFiles = fileRefsOf(pruneMentions(trimmed, refs));
-      post({
-        t: "start-side-chat", id: pane.summary.id,
-        ...(sideQuestion ? { text: sideQuestion } : {}),
-        ...(sideFiles.length > 0 ? { fileRefs: sideFiles } : {}),
-      });
-      setText("");
-      recall.reset();
-      setGhost("");
-      setRefs([]);
-      menu.reset();
-      refMenu.reset();
-      return;
-    }
-    const shellCommand = parseShellCommand(trimmed);
-    if (shellCommand !== undefined) {
-      post({ t: "run-shell", id: pane.summary.id, command: shellCommand });
-      setText("");
-      recall.reset();
-      setGhost("");
-      setRefs([]);
-      menu.reset();
-      refMenu.reset();
-      return;
-    }
-    const intercept = interceptFor(trimmed);
-    if (intercept === "context") {
-      setContextOpen(true);
-    } else if (intercept === "mcp") {
-      setMcpOpen(true);
-    } else if (intercept === "sync") {
-      openSync();
-    } else {
-      // `ghost` is presentation only — the arg hint is never part of the message.
-      const pruned = pruneMentions(trimmed, refs);
-      const fileCarried = fileRefsOf(pruned);
-      post({
-        t: "send", id: pane.summary.id, text: trimmed,
-        ...(fileCarried.length > 0 ? { fileRefs: fileCarried } : {}),
-      });
-    }
-    setText("");
-    recall.reset();
-    setGhost("");
-    setRefs([]);
-    menu.reset();
-    refMenu.reset();
-  };
+  const submit = useComposerSubmit({
+    pane, text, setText, setGhost, refs, setRefs, menu, refMenu, recall, handoffSettings,
+    openHandoff, setContextOpen, setMcpOpen,
+  });
 
-  const attachFiles = (files: FileList | File[]) => {
-    for (const file of Array.from(files)) {
-      void base64Of(file).then((base64) => {
-        post({
-          t: 'attach-paste', id: pane.summary.id,
-          // Omitted rather than defaulted: a clipboard image has no name, and
-          // the host numbers the nameless ones so two are never alike.
-          ...(file.name ? { name: file.name } : {}),
-          mediaType: file.type || undefined,
-          base64,
-        });
-      }).catch(() => {
-        // Reported, not swallowed: the bytes never reached the host, so this
-        // is the only side that knows the attach failed at all. The host
-        // still composes the sentence — see `attach-failed`.
-        post({ t: 'attach-failed', id: pane.summary.id, name: file.name || 'That image' });
-      });
-    }
-  };
+  const { dragging, attachFiles, dragHandlers } = useComposerAttachments(pane.summary.id, disabled);
 
   return (
     <div
       className="@container p-2"
       data-testid="composer-drop"
-      onDragOver={(event) => {
-        // Gated on `disabled`, not just an unavailable provider: a blocking
-        // question freezes the composer too, and a ring that lights over a
-        // composer that will discard the drop is a promise it cannot keep.
-        if (disabled) { return; }
-        event.preventDefault();
-        if (!dragging) { setDragging(true); }
-      }}
-      onDragLeave={(event) => {
-        if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
-          setDragging(false);
-        }
-      }}
-      onDrop={(event) => {
-        event.preventDefault();
-        setDragging(false);
-        if (disabled) { return; }
-        const uris = urisOf(event.dataTransfer);
-        if (uris.length > 0) {
-          post({ t: 'attach-drop', id: pane.summary.id, uris });
-          return;
-        }
-        if (event.dataTransfer.files.length > 0) { attachFiles(event.dataTransfer.files); }
-      }}
+      {...dragHandlers}
     >
       <ComposerNotices pane={pane} blockedReason={blockedReason} blockedReasonId={blockedReasonId} />
       <InputGroup className={cn("focus-within:border-ring/60 focus-within:ring-1 focus-within:ring-ring/30", dragging && 'ring-2 ring-ring')}>
@@ -268,51 +158,7 @@ export function Composer({
             />
           </InputGroupAddon>
         )}
-        {/*
-          Mounted whenever the composer is, empty or not. A live region
-          created with its text already inside it announces nothing — the same
-          reasoning status-badge.tsx sets out for the status chip — and an
-          attach that fails is the one event in this flow a screen-reader user
-          has no other way to discover, since nothing takes focus and no chip
-          appears. Only the text inside changes.
-        */}
-        <span role="status" aria-label="Attachment errors" className="sr-only">
-          {/* One node per line, matching the visible list: a single joined
-              string would read as one run-on sentence when several files
-              failed for several different reasons. */}
-          {(rejection ?? []).map((line) => <span key={line}>{line}</span>)}
-        </span>
-        {(pane.attachments.length > 0 || rejection) && (
-          <InputGroupAddon align="block-start" className="flex-col items-start gap-1 p-1">
-            <AttachmentChips pane={pane} />
-            {rejection && (
-              // The visible half. The text is `aria-hidden` because the live
-              // region above already carries these words, and announcing them
-              // twice is its own defect; the dismiss control is not, since it
-              // is a real action and nothing else offers it.
-              <div className="flex w-full items-start gap-1.5 text-xs text-muted-foreground">
-                <TriangleAlert className="mt-px size-3.5 shrink-0" aria-hidden />
-                <ul aria-hidden className="min-w-0 flex-1 space-y-0.5">
-                  {rejection.map((line) => (
-                    // One line per refused file. Wraps rather than truncates:
-                    // the reason is the whole value of the line, and a
-                    // truncated "too large (14.0 MB of…" says nothing.
-                    <li key={line} className="wrap-break-word">{line}</li>
-                  ))}
-                </ul>
-                <Button
-                  variant="ghost"
-                  size="icon-xs"
-                  className="size-4 shrink-0"
-                  aria-label="Dismiss attachment errors"
-                  onClick={() => dismissRejection(pane.summary.id)}
-                >
-                  <X />
-                </Button>
-              </div>
-            )}
-          </InputGroupAddon>
-        )}
+        <ComposerAttachments pane={pane} />
         {shellMode && (
           <InputGroupAddon align="block-start" className="p-1">
             <ShellCue />
