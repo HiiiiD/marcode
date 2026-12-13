@@ -48,8 +48,14 @@ export function MoveDialog({ id, onClose }: { id: SessionId | null; onClose(): v
     const target = (kindRef.current === 'take-over' ? closeRef : actionRef).current;
     return target && !target.disabled ? target : popupRef.current;
   };
-  // The panel can arrive after the dialog has placed its initial focus.
-  useEffect(() => { if (kind) { focusTarget()?.focus(); } }, [kind]);
+  // The panel, and the choice that enables the action, can arrive after the dialog placed its initial focus;
+  // only focus still parked on the popup (or outside it) is moved.
+  const actionDisabled = view?.action.disabled;
+  useEffect(() => {
+    const popup = popupRef.current;
+    const parked = !popup || document.activeElement === popup || !popup.contains(document.activeElement);
+    if (kind && parked) { focusTarget()?.focus(); }
+  }, [kind, actionDisabled]);
 
   const act = () => {
     if (!panel || !view || view.action.kind === 'close') { onClose(); return; }
