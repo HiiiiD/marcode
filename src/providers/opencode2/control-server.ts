@@ -118,6 +118,9 @@ export async function withControlServer<T>(
 /** One long-lived control server, started on first use and restarted once after a failure. */
 export class ControlSession {
   private running: Running | undefined;
+  // Shared by every call that finds no server, so concurrent calls spawn one.
+  private starting: Promise<Running | false> | undefined;
+  private generation = 0;
   private disposed = false;
 
   /** `bin` may still be resolving; one that resolves to nothing makes every call `false`. */
@@ -127,17 +130,7 @@ export class ControlSession {
     for (let attempt = 0; attempt < 2; attempt++) {
       if (this.disposed) {return false;}
       if (this.running?.dead()) {this.running = undefined;}
-      if (!this.running) {
-        const bin = await this.opts.bin;
-        const started = bin ? await start({ ...this.opts, bin }) : false;
-        // Disposed while starting: this server has no owner left to close it.
-        if (this.disposed) {
-          if (started) {kill(started);}
-          return false;
-        }
-        this.running ??= started || undefined;
-      }
-      const r = this.running;
+      const r = this.running ?? await this.ensureStarted();
       if (!r) {return false;}
       try {
         return await work(r.api);
@@ -148,9 +141,29 @@ export class ControlSession {
     return false;
   }
 
+  private ensureStarted(): Promise<Running | undefined> {
+    this.starting ??= this.startOnce(this.generation);
+    return this.starting.then((started) => started || undefined);
+  }
+
+  private async startOnce(generation: number): Promise<Running | false> {
+    const bin = await this.opts.bin;
+    const started = bin ? await start({ ...this.opts, bin }) : false;
+    if (this.generation === generation) {this.starting = undefined;}
+    // Closed or disposed while starting: this server has no owner left to close it.
+    if (started && (this.disposed || this.generation !== generation)) {
+      kill(started);
+      return false;
+    }
+    if (started) {this.running = started;}
+    return started;
+  }
+
   close(): void {
     const r = this.running;
     this.running = undefined;
+    this.starting = undefined;
+    this.generation += 1;
     if (r) {kill(r);}
   }
 

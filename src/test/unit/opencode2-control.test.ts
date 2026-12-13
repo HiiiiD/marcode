@@ -92,6 +92,16 @@ suite('ControlSession', () => {
     assert.strictEqual(h.children[1].killed, true);
   });
 
+  test('concurrent calls while not running share one spawn', async () => {
+    const h = harness();
+    const s = new ControlSession({ bin: Promise.resolve('oc'), env: {}, spawn: h.spawn, fetch: h.fetchFn });
+    const out = await Promise.all([s.call(async () => 1), s.call(async () => 2)]);
+    assert.deepStrictEqual(out, [1, 2]);
+    assert.strictEqual(h.children.length, 1);
+    s.close();
+    assert.strictEqual(h.children[0].killed, true);
+  });
+
   test('restarts once after a failed call', async () => {
     const h = harness();
     const s = new ControlSession({ bin: 'oc', env: {}, spawn: h.spawn, fetch: h.fetchFn });
