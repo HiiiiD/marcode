@@ -41,8 +41,11 @@ export function sessionBusy(api: ControlFetch, id: string): Promise<boolean | un
     const res = await api(sessionPath(id));
     if (!ok(res.status)) {return undefined;}
     const time = (unwrap(await res.json()) as { time?: { busy?: unknown; idle?: unknown } } | undefined)?.time;
-    if (typeof time?.busy !== 'number') {return false;}
-    return time.busy > (typeof time.idle === 'number' ? time.idle : 0);
+    const busy = typeof time?.busy === 'number' ? time.busy : undefined;
+    const idle = typeof time?.idle === 'number' ? time.idle : undefined;
+    // Neither stamp yet: the session is still starting, which is not idle.
+    if (busy === undefined) {return idle === undefined;}
+    return busy > (idle ?? 0);
   }, undefined);
 }
 

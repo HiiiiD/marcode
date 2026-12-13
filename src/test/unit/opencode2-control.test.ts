@@ -155,11 +155,13 @@ suite('opencode2 control api', () => {
     assert.strictEqual(await deleteSession(reply(404), 'ses_1'), false);
   });
 
-  test('sessionBusy compares busy to idle, unwrapping data', async () => {
+  test('sessionBusy compares busy to idle; neither yet reads as busy (still starting)', async () => {
     assert.strictEqual(await sessionBusy(reply(200, { time: { busy: 5, idle: 3 } }), 's'), true);
     assert.strictEqual(await sessionBusy(reply(200, { time: { busy: 3, idle: 5 } }), 's'), false);
     assert.strictEqual(await sessionBusy(reply(200, { data: { time: { busy: 5 } } }), 's'), true);
-    assert.strictEqual(await sessionBusy(reply(200, { data: { time: { created: 1 } } }), 's'), false);
+    assert.strictEqual(await sessionBusy(reply(200, { data: { time: { created: 1 } } }), 's'), true);
+    assert.strictEqual(await sessionBusy(reply(200, { data: {} }), 's'), true);
+    assert.strictEqual(await sessionBusy(reply(200, { time: { idle: 3 } }), 's'), false);
     assert.strictEqual(await sessionBusy(reply(500), 's'), undefined);
   });
 
