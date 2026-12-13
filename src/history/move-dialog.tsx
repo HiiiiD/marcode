@@ -1,11 +1,13 @@
-import { createContext, useEffect, useState } from 'react';
+import { createContext, useEffect, useRef, useState } from 'react';
+import { LoaderCircleIcon, TriangleAlertIcon } from 'lucide-react';
+import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group';
 import { cn } from '@/lib/utils';
 import {
-  choiceFromKey, initialChoice, moveDialogView, moveMessage, type MoveChoice,
+  choiceFromKey, initialChoice, moveDialogView, moveDoneMessage, moveMessage, type MoveChoice,
 } from '../client-core/sync/move-dialog';
 import type { SessionId } from '../protocol/messages';
 import { useStore } from './store';
@@ -24,6 +26,7 @@ export function MoveDialog({ id, onClose }: { id: SessionId | null; onClose(): v
   useEffect(() => {
     if (id && status?.state === 'done') {
       post({ t: 'focus-session', id: status.sessionId });
+      if (panel) { toast(moveDoneMessage(panel, session?.name ?? '')); }
       onClose();
     }
   }, [status]);
@@ -33,6 +36,12 @@ export function MoveDialog({ id, onClose }: { id: SessionId | null; onClose(): v
   const view = panel ? moveDialogView({ panel, status, choice, name, running }) : undefined;
 
   const locked = view?.action.disabled === true;
+  const moving = view?.progress !== undefined;
+  const closeRef = useRef<HTMLButtonElement>(null);
+  const actionRef = useRef<HTMLButtonElement>(null);
+  const kind = view?.action.kind;
+  // The panel arrives after the dialog opens, so focus follows it; a take over loses work, so Enter must not confirm it.
+  useEffect(() => { (kind === 'take-over' ? closeRef : actionRef).current?.focus(); }, [kind]);
 
   const act = () => {
     if (!panel || !view || view.action.kind === 'close') { onClose(); return; }
@@ -47,6 +56,12 @@ export function MoveDialog({ id, onClose }: { id: SessionId | null; onClose(): v
           <DialogTitle>{view?.title ?? `Move "${name}" here`}</DialogTitle>
         </DialogHeader>
         {!view && <p className="text-xs text-muted-foreground">Checking where it can go…</p>}
+        {view?.warning && (
+          <div role="note" className="flex gap-2 rounded-md border border-attention/40 bg-attention/10 px-2.5 py-2 text-xs text-foreground">
+            <TriangleAlertIcon aria-hidden className="mt-0.5 size-3.5 shrink-0 text-attention" />
+            <p>{view.warning}</p>
+          </div>
+        )}
         {view && view.options.length > 0 && (
           <RadioGroup
             className="max-h-64 scroll-pb-2 gap-1 overflow-y-auto"
@@ -77,14 +92,27 @@ export function MoveDialog({ id, onClose }: { id: SessionId | null; onClose(): v
             {view.checkbox}
           </label>
         )}
-        {view?.progress && <p className="text-xs text-muted-foreground" aria-live="polite">{view.progress}</p>}
-        {view?.error && <p className="text-xs text-destructive" role="alert">{view.error}</p>}
+        {view?.progress && (
+          <p className="flex items-center gap-2 text-xs text-muted-foreground" aria-live="polite">
+            <LoaderCircleIcon aria-hidden className="size-3.5 shrink-0 animate-spin motion-reduce:animate-none" />
+            {view.progress}
+          </p>
+        )}
+        {view?.error && (
+          <p className="rounded-md border border-destructive/40 bg-destructive/10 px-2.5 py-2 text-xs text-destructive" role="alert">{view.error}</p>
+        )}
         {/* A plain column when stacked: the shadcn footer's reversed column draws the primary above the button Tab reaches first. */}
         <DialogFooter className="flex-col sm:flex-row sm:justify-end">
           {view && view.action.kind !== 'close' && (
-            <Button variant="outline" size="sm" onClick={onClose}>Close</Button>
+            <Button ref={closeRef} variant="outline" size="sm" onClick={onClose}>{moving ? 'Hide' : 'Close'}</Button>
           )}
-          <Button size="sm" disabled={view?.action.disabled ?? true} onClick={act}>
+          <Button
+            ref={actionRef}
+            size="sm"
+            variant={view?.action.kind === 'take-over' && !moving ? 'destructive' : 'default'}
+            disabled={view?.action.disabled ?? true}
+            onClick={act}
+          >
             {view?.action.label ?? 'Move here'}
           </Button>
         </DialogFooter>

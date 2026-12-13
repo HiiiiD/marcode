@@ -1,5 +1,6 @@
 import { useContext, useState } from 'react';
 import { ChevronRightIcon, PinIcon, RefreshCwIcon } from 'lucide-react';
+import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { TableCell, TableRow } from '@/components/ui/table';
 import { cn } from '@/lib/utils';
@@ -11,6 +12,7 @@ import { MoveRequest } from './move-dialog';
 import { useStore } from './store';
 import type { SessionSummary } from '../protocol/messages';
 import { displayStatus } from '../client-core/display-status';
+import { middleTruncate } from '../client-core/sync/sync-format';
 
 export function HistoryRow({ session }: { session: SessionSummary }) {
   const { state, post } = useStore();
@@ -22,6 +24,9 @@ export function HistoryRow({ session }: { session: SessionSummary }) {
   // Another device's session: this device can only read it, so it offers no pin, re-summarize or stop.
   const local = session.remote === undefined;
   const requestMove = useContext(MoveRequest);
+  const offline = session.remote?.online === false;
+  const where = session.remote && [session.remote.branch, session.remote.relCwd !== '.' ? middleTruncate(session.remote.relCwd, 40) : undefined]
+    .filter(Boolean).join(' · ');
 
   return (
     <>
@@ -38,13 +43,17 @@ export function HistoryRow({ session }: { session: SessionSummary }) {
         </TableCell>
         <TableCell className="w-full max-w-0 align-top whitespace-normal">
           <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5">
-            <span className="truncate text-sm font-semibold">{session.name}</span>
+            <span className={cn('truncate text-sm font-semibold', offline && 'text-foreground/75')}>{session.name}</span>
             <HistoryStatus session={session} />
+            {session.remote?.gap && (
+              <Badge variant="outline" className="text-muted-foreground" title="Part of this transcript never arrived from the other device">Partial copy</Badge>
+            )}
           </div>
-          <div className="truncate text-xs text-foreground/75">{session.title.length >= TITLE_MAX ? `${session.title}…` : session.title}</div>
+          <div className={cn('truncate text-xs text-foreground/75', offline && 'text-muted-foreground')}>{session.title.length >= TITLE_MAX ? `${session.title}…` : session.title}</div>
           <div className="flex flex-wrap gap-x-3 text-xs tabular-nums text-muted-foreground">
             <span>{`${session.providerId} · ${session.model}`}</span>
             <span>{formatWhen(session.updatedAt)}</span>
+            {where && <span className="truncate">{where}</span>}
           </div>
         </TableCell>
         <TableCell className="align-top">
@@ -82,19 +91,25 @@ export function HistoryRow({ session }: { session: SessionSummary }) {
               </Button>
             )}
             {!local && (
-              <Button variant="outline" size="sm" className="text-xs" aria-label={`Move ${session.name} here`} onClick={() => { requestMove(session.id); }}>
-                Move here…
+              <Button
+                variant="outline"
+                size="sm"
+                className="text-xs"
+                aria-label={offline ? `Take over ${session.name}` : `Move ${session.name} here`}
+                onClick={() => { requestMove(session.id); }}
+              >
+                {offline ? 'Take over…' : 'Move here…'}
               </Button>
             )}
             <Button
               variant={session.open ? 'ghost' : 'outline'}
               size="sm"
               className="text-xs"
-              aria-label={`${session.open ? 'Opened' : 'Open'} ${session.name}`}
+              aria-label={`${session.open ? 'Opened' : local ? 'Open' : 'View read-only'} ${session.name}`}
               disabled={session.open === true}
               onClick={() => post({ t: 'focus-session', id: session.id })}
             >
-              {session.open ? 'Opened' : 'Open'}
+              {session.open ? 'Opened' : local ? 'Open' : 'View'}
             </Button>
           </div>
         </TableCell>

@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { Button } from '@/components/ui/button';
+import { Toaster } from '@/components/ui/sonner';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { HistoryTable } from './history-table';
 import { HistoryToolbar } from './history-toolbar';
@@ -52,6 +53,7 @@ export function HistoryApp() {
         {body}
       </div>
       <MoveDialog id={moving} onClose={() => { setMoving(null); }} />
+      <Toaster position="bottom-right" />
       </MoveRequest.Provider>
     </TooltipProvider>
   );

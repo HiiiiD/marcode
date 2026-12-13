@@ -52,6 +52,7 @@ export function MoveDialog({ sessionId, onClose, onDone }: { sessionId: SessionI
         {v?.options.slice(start, end).map((o, i) => (
           <text key={o.key} attributes={start + i === at ? 1 : 0}>{`${start + i === at ? '›' : ' '} ${o.label}`}</text>
         ))}
+        {v?.warning ? <text fg="yellow">{`! ${v.warning}`}</text> : null}
         {v?.lines.map((line) => <text key={line} fg="gray">{line}</text>)}
         {v?.checkbox ? <text>{`[${st.view.choice.cancelTurn ? 'x' : ' '}] ${v.checkbox} (space)`}</text> : null}
         {v?.progress ? <text fg="gray">{v.progress}</text> : null}
