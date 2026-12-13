@@ -158,6 +158,22 @@ suite('McpService', () => {
     assert.deepStrictEqual(notes, ['Session restarted after the error; the conversation is kept']);
   });
 
+  test('a restart after an error leaves the session idle, not failed', async () => {
+    const provider = new FakeProvider(() => { throw new Error('boom'); });
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'mar-mcp-svc-'));
+    const cwd = await fs.mkdtemp(path.join(os.tmpdir(), 'mar-mcp-cwd-'));
+    dirs.push(dir, cwd);
+    const manager = new SessionManager(new TranscriptStore(dir), new Map<string, AgentProvider>([['fake', provider]]), () => {});
+    managers.push(manager);
+    const a = await manager.create('fake', cwd);
+    await a.send('go');
+    await settle();
+    assert.strictEqual(manager.get(a.state.id)!.state.status, 'error');
+    await manager.restart(a.state.id, 'error');
+    await settle();
+    assert.strictEqual(manager.get(a.state.id)!.state.status, 'idle');
+  });
+
   test('the host refuses an invalid name even if the client did not check', async () => {
     const { manager, provider, cwd, handle } = await setup();
     const a = await manager.create('fake', cwd);

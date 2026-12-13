@@ -1518,6 +1518,8 @@ export class AgentSession {
       id: nextId('sw'), ts: Date.now(), role: 'switch', kind: 'restart',
       text: why === 'error' ? 'Session restarted after the error; the conversation is kept' : 'Session restarted to apply MCP changes',
     });
+    // The rebuilt run is ready for the next message, so the header must stop saying Failed.
+    if (why === 'error' && this._state.status === 'error') { this.setStatus('idle'); }
     await this.scheduleFlush();
   }
 

@@ -181,7 +181,7 @@ export function PermissionCard({
           </span>
         )}
         <span className="font-medium">{requestTitle(tool, name, item.meta?.displayName !== undefined)}</span>
-        <span className="truncate text-muted-foreground" title={cwd}>{folderName(cwd)}</span>
+        <span className="truncate text-foreground/80" title={cwd}>{folderName(cwd)}</span>
       </div>
       <div className="mb-2">
         <PermissionMetaDetail meta={item.meta} />

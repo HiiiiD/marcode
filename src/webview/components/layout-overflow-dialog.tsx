@@ -14,7 +14,7 @@ export function LayoutOverflowDialog({ titles, onCancel, onConfirm }: LayoutOver
     <Dialog open={titles !== null} onOpenChange={(open) => { if (!open) { onCancel(); } }}>
       <DialogContent className="gap-3 text-xs">
         <DialogHeader>
-          <DialogTitle className="text-sm">Hide {titles?.length ?? 0} sessions?</DialogTitle>
+          <DialogTitle className="text-sm">{(titles?.length ?? 0) === 1 ? 'Hide 1 session?' : `Hide ${titles?.length ?? 0} sessions?`}</DialogTitle>
           <DialogDescription>
             This layout has fewer slots than open sessions. They stay in the roster and can be shown again.
           </DialogDescription>
