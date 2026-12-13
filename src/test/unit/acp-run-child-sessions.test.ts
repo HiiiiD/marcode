@@ -89,11 +89,18 @@ function peer() {
 
 const tick = (): Promise<void> => new Promise((r) => setTimeout(r, 20));
 
+interface Timer { fn: () => void; ms: number; cleared: boolean }
+
 async function started(permissionMode: PermissionMode = 'default', tools = createOpenCode2Tools(async () => [])) {
   const p = peer();
   const events: AgentEvent[] = [];
+  const timers: Timer[] = [];
   const run = new AcpRun(p.child, {
     cwd: '/tmp/oc2cwd', permissionMode, tools, modeId: openCodeModeId, clientName: 'mar-code', sessionId: 'test-session',
+    timer: {
+      set: (fn, ms) => { const t: Timer = { fn, ms, cleared: false }; timers.push(t); return t; },
+      clear: (handle) => { (handle as Timer).cleared = true; },
+    },
   });
   void (async () => { for await (const e of run.events) { events.push(e); } })();
   const init = await p.waitFor('initialize');
@@ -106,7 +113,7 @@ async function started(permissionMode: PermissionMode = 'default', tools = creat
   const update = (u: unknown): void => {
     p.emit({ jsonrpc: '2.0', method: 'session/update', params: { sessionId: PARENT, update: u } });
   };
-  return { p, run, events, update };
+  return { p, run, events, update, timers };
 }
 
 const toolEvents = (events: AgentEvent[]) =>
@@ -246,6 +253,51 @@ suite('AcpRun child sessions', () => {
       assert.strictEqual(events.some((e) => e.kind === 'permission'), false);
       assert.deepStrictEqual(p.sent.find((f) => f.id === 913 && f.result !== undefined)?.result,
         { outcome: { outcome: 'selected', optionId: 'always' } });
+    } finally { await run.dispose(); }
+  });
+
+  test("a child's permission ask is never dropped by the pending cap", async () => {
+    const { p, run, events, update } = await started();
+    try {
+      for (let i = 0; i < 205; i++) {
+        update({ ...childToolCall, toolCallId: `${PERM_CHILD}:call_${i}`, _meta: childPermission.toolCall._meta });
+      }
+      await tick();
+      p.emit({ jsonrpc: '2.0', id: 915, method: 'session/request_permission', params: childPermission });
+      await tick();
+      update(permSpawnCompleted);
+      await tick();
+      const ask = events.find((e) => e.kind === 'permission');
+      assert.strictEqual((ask as { parentId?: string } | undefined)?.parentId, PERM_SPAWN);
+    } finally { await run.dispose(); }
+  });
+
+  test('a child buffer whose spawn never shows flushes top-level after 60 s, so its ask is answerable', async () => {
+    const { p, run, events, timers } = await started();
+    try {
+      p.emit({ jsonrpc: '2.0', id: 916, method: 'session/request_permission', params: childPermission });
+      await tick();
+      const expiry = timers.filter((t) => !t.cleared && t.ms === 60_000);
+      assert.strictEqual(expiry.length, 1);
+      expiry[0].fn();
+      await tick();
+      const ask = events.find((e) => e.kind === 'permission');
+      assert.strictEqual(ask?.kind === 'permission' ? `${ask.id}|${ask.parentId ?? '-'}` : undefined, `${PERM_CALL}|-`);
+      run.respondToTool(PERM_CALL, { allow: true });
+      await tick();
+      assert.deepStrictEqual(p.sent.find((f) => f.id === 916 && f.result !== undefined)?.result,
+        { outcome: { outcome: 'selected', optionId: 'once' } });
+    } finally { await run.dispose(); }
+  });
+
+  test('a spawn seen in time clears the child buffer expiry', async () => {
+    const { run, update, timers } = await started();
+    try {
+      update(childToolCall);
+      await tick();
+      update(spawnCompleted);
+      await tick();
+      assert.strictEqual(timers.filter((t) => !t.cleared && t.ms === 60_000).length, 0);
     } finally { await run.dispose(); }
   });
 

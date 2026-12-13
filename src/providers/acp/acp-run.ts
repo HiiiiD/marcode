@@ -45,13 +45,13 @@ export interface BackgroundWatch {
   dispose(): void;
 }
 
-/** The quiet-fallback timer, injectable so tests need not wait it out. */
-export interface QuietTimer {
+/** The run's fallback timers (unprompted-turn quiet end, child buffer expiry), injectable so tests need not wait them out. */
+export interface RunTimer {
   set(fn: () => void, ms: number): unknown;
   clear(handle: unknown): void;
 }
 
-const realQuietTimer: QuietTimer = {
+const realTimer: RunTimer = {
   set: (fn, ms) => setTimeout(fn, ms),
   clear: (handle) => { clearTimeout(handle as NodeJS.Timeout); },
 };
@@ -124,7 +124,7 @@ export interface AcpRunOptions {
    * in flight. Absent, neither is tracked.
    */
   background?: BackgroundWatch;
-  quietTimer?: QuietTimer;
+  timer?: RunTimer;
 }
 
 /**
@@ -151,8 +151,11 @@ function mcpServersFor(config: SelfControlMcpConfig | undefined, sessionId: Sess
  */
 const LOAD_IDLE_MS = 2000;
 
-/** Per child not yet tied to a spawning call; beyond it, later events are dropped. */
+/** Per child not yet tied to a spawning call; beyond it, later events are dropped (never a permission ask). */
 const MAX_PENDING_CHILD_EVENTS = 200;
+
+/** A child whose spawn is not seen by then is shown top-level, so an ask it buffered can be answered. */
+const PENDING_CHILD_EXPIRY_MS = 60_000;
 
 const CHILD_TOOL_UPDATES = new Set(['tool_call', 'tool_call_update']);
 
@@ -308,8 +311,10 @@ export class AcpRun implements AgentRun {
   private readonly calls = new ToolCallLog();
   /** A child session's id → the tool call that spawned it, from `tools.subagentSpawn`. */
   private readonly childParents = new Map<string, string>();
-  /** A child's events that arrived before its spawning call was known. */
-  private readonly pendingChild = new Map<string, AgentEvent[]>();
+  /** A child's events that arrived before its spawning call was known, with the expiry that flushes them. */
+  private readonly pendingChild = new Map<string, { events: AgentEvent[]; expiry: unknown }>();
+  /** Children whose spawn never showed in time; their events go top-level until it does. */
+  private readonly orphanChildren = new Set<string>();
   /** Background children still running, each with the abort for its idle watch. */
   private readonly backgroundChildren = new Map<string, AbortController>();
   private unprompted: UnpromptedTurn | undefined;
@@ -574,10 +579,34 @@ export class AcpRun implements AgentRun {
       this.events.push({ ...event, parentId } as AgentEvent);
       return;
     }
-    const pending = this.pendingChild.get(childSessionId) ?? [];
-    if (pending.length >= MAX_PENDING_CHILD_EVENTS) { return; }
-    pending.push(event);
-    this.pendingChild.set(childSessionId, pending);
+    if (this.orphanChildren.has(childSessionId)) {
+      this.events.push(event);
+      return;
+    }
+    let pending = this.pendingChild.get(childSessionId);
+    if (!pending) {
+      const timer = this.opts.timer ?? realTimer;
+      const expiry = timer.set(() => { this.expireChild(childSessionId); }, PENDING_CHILD_EXPIRY_MS);
+      pending = { events: [], expiry };
+      this.pendingChild.set(childSessionId, pending);
+    }
+    if (pending.events.length >= MAX_PENDING_CHILD_EVENTS && event.kind !== 'permission') { return; }
+    pending.events.push(event);
+  }
+
+  /** Removes a child's buffer, clearing its expiry, and hands back what it held. */
+  private takePending(childSessionId: string): AgentEvent[] {
+    const pending = this.pendingChild.get(childSessionId);
+    if (!pending) { return []; }
+    this.pendingChild.delete(childSessionId);
+    (this.opts.timer ?? realTimer).clear(pending.expiry);
+    return pending.events;
+  }
+
+  private expireChild(childSessionId: string): void {
+    if (this.disposed) { return; }
+    this.orphanChildren.add(childSessionId);
+    for (const event of this.takePending(childSessionId)) { this.events.push(event); }
   }
 
   /**
@@ -613,9 +642,8 @@ export class AcpRun implements AgentRun {
     if (!spawn) { return; }
     if (this.opts.tools.childSession) {
       this.childParents.set(spawn.childSessionId, spawn.taskToolCallId);
-      const pending = this.pendingChild.get(spawn.childSessionId);
-      this.pendingChild.delete(spawn.childSessionId);
-      for (const event of pending ?? []) { this.emitChild(spawn.childSessionId, event); }
+      this.orphanChildren.delete(spawn.childSessionId);
+      for (const event of this.takePending(spawn.childSessionId)) { this.emitChild(spawn.childSessionId, event); }
     }
     this.opts.onSubagentSpawned?.(spawn.taskToolCallId, spawn.childSessionId);
     if (spawn.background && this.opts.background) {
@@ -668,7 +696,7 @@ export class AcpRun implements AgentRun {
       this.watchIdle(watch, this.sessionId ?? '', opened.abort.signal)
         .then((r) => { if (r === 'idle') { this.endUnprompted(opened); } else { gaveUp(); } }, gaveUp);
     }
-    const timer = this.opts.quietTimer ?? realQuietTimer;
+    const timer = this.opts.timer ?? realTimer;
     if (turn.timer !== undefined) { timer.clear(turn.timer); }
     turn.quietPassed = false;
     const armed = turn;
@@ -691,7 +719,7 @@ export class AcpRun implements AgentRun {
     if (!turn) { return; }
     this.unprompted = undefined;
     turn.abort.abort();
-    if (turn.timer !== undefined) { (this.opts.quietTimer ?? realQuietTimer).clear(turn.timer); }
+    if (turn.timer !== undefined) { (this.opts.timer ?? realTimer).clear(turn.timer); }
   }
 
   /** Stops every background child, best effort and never awaited, and empties the set. */
@@ -892,8 +920,8 @@ export class AcpRun implements AgentRun {
    */
   private cancelParked(): void {
     // A buffered ask flushed after this would be a card for a dead request.
-    for (const [childId, pending] of this.pendingChild) {
-      this.pendingChild.set(childId, pending.filter((e) => e.kind !== 'permission' || !this.parked.has(e.id)));
+    for (const pending of this.pendingChild.values()) {
+      pending.events = pending.events.filter((e) => e.kind !== 'permission' || !this.parked.has(e.id));
     }
     // Snapshot first: each resolver deletes its own entry as it unwinds.
     for (const [id, resolve] of [...this.parked.entries()]) {
@@ -1061,8 +1089,8 @@ export class AcpRun implements AgentRun {
     // unwinds rather than holding a 2s timer on a session that is gone.
     this.clearLoadTimer();
     this.loadIdle?.();
-    this.pendingChild.clear();
     this.cancelParked();
+    for (const childId of [...this.pendingChild.keys()]) { this.takePending(childId); }
     const conn = this.conn;
     const sessionId = this.sessionId;
     if (conn && sessionId) {

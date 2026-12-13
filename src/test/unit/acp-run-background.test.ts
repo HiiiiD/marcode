@@ -64,7 +64,7 @@ async function started(opts: { background?: boolean; keepOpen?: boolean } = {}) 
     cwd: '/tmp/oc2cwd', permissionMode: 'default', tools: createOpenCode2Tools(async () => []),
     modeId: openCodeModeId, clientName: 'mar-code', sessionId: 'test-session', queuesNatively: true,
     ...(opts.background === false ? {} : { background: w.watch }),
-    quietTimer: {
+    timer: {
       set: (fn, ms) => { const t: Timer = { fn, ms, cleared: false }; timers.push(t); return t; },
       clear: (handle) => { (handle as Timer).cleared = true; },
     },
