@@ -1,4 +1,4 @@
-import { createContext, useEffect, useRef, useState } from 'react';
+import { createContext, useEffect, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
@@ -32,7 +32,6 @@ export function MoveDialog({ id, onClose }: { id: SessionId | null; onClose(): v
   const running = session?.status === 'running' || session?.status === 'awaiting-approval';
   const view = panel ? moveDialogView({ panel, status, choice, name, running }) : undefined;
 
-  const action = useRef<HTMLButtonElement>(null);
   const locked = view?.action.disabled === true;
 
   const act = () => {
@@ -43,7 +42,7 @@ export function MoveDialog({ id, onClose }: { id: SessionId | null; onClose(): v
 
   return (
     <Dialog open={id !== null} onOpenChange={(open) => { if (!open) { onClose(); } }}>
-      <DialogContent initialFocus={action} className="flex max-h-[calc(100dvh-4rem)] flex-col gap-3 text-sm sm:max-w-md">
+      <DialogContent className="flex max-h-[calc(100dvh-4rem)] flex-col gap-3 text-sm sm:max-w-md">
         <DialogHeader>
           <DialogTitle>{view?.title ?? `Move "${name}" here`}</DialogTitle>
         </DialogHeader>
@@ -85,7 +84,7 @@ export function MoveDialog({ id, onClose }: { id: SessionId | null; onClose(): v
           {view && view.action.kind !== 'close' && (
             <Button variant="outline" size="sm" onClick={onClose}>Close</Button>
           )}
-          <Button ref={action} size="sm" disabled={view?.action.disabled ?? true} onClick={act}>
+          <Button size="sm" disabled={view?.action.disabled ?? true} onClick={act}>
             {view?.action.label ?? 'Move here'}
           </Button>
         </DialogFooter>
