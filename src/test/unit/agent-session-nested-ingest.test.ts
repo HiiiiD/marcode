@@ -125,4 +125,15 @@ suite('AgentSession nested ingest', () => {
     session.ingestNested({ kind: 'tool-start', id: 'c1', tool: READ, parentId: 'card' });
     assert.deepStrictEqual(seen, ['tool-start']);
   });
+  test("a hosted subagent keeps its children across the parent's turn end", async () => {
+    session.ingestNested({ kind: 'tool-start', id: 'card', tool: { ...CARD, childSessionId: 'child' } });
+    session.ingestNested({ kind: 'tool-start', id: 'c1', tool: READ, parentId: 'card' });
+    session.ingestNested({ kind: 'tool-end', id: 'c1', ok: true, output: { kind: 'text', text: '' } });
+    session.ingestNested({ kind: 'turn-end', reason: 'done' });
+    session.ingestNested({ kind: 'tool-start', id: 'c2', tool: BASH, parentId: 'card' });
+    session.ingestNested({ kind: 'tool-end', id: 'card', ok: true, output: { kind: 'text', text: 'done' } });
+    const card = (await session.snapshot()).items.find((i) => i.role === 'tool' && i.toolId === 'card');
+    const ids = card?.role === 'tool' ? (card.children ?? []).map((c) => (c.role === 'tool' ? c.toolId : c.id)) : [];
+    assert.deepStrictEqual(ids, ['c1', 'c2']);
+  });
 });
