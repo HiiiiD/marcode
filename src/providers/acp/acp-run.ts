@@ -34,6 +34,28 @@ interface AcpConnection {
 
 interface PromptUsage { inputTokens: number; outputTokens: number }
 
+/**
+ * A vendor's own reading of whether an agent session is still working, for
+ * what ACP never marks: a background child's end, and the end of a turn the
+ * agent started by itself. `'unknown'` means it could not tell.
+ */
+export interface BackgroundWatch {
+  waitIdle(agentSessionId: string, signal: AbortSignal): Promise<'idle' | 'unknown'>;
+  stop(agentSessionId: string): Promise<void>;
+  dispose(): void;
+}
+
+/** The quiet-fallback timer, injectable so tests need not wait it out. */
+export interface QuietTimer {
+  set(fn: () => void, ms: number): unknown;
+  clear(handle: unknown): void;
+}
+
+const realQuietTimer: QuietTimer = {
+  set: (fn, ms) => setTimeout(fn, ms),
+  clear: (handle) => { clearTimeout(handle as NodeJS.Timeout); },
+};
+
 export interface AcpRunOptions {
   cwd: string;
   model?: string;
@@ -96,6 +118,13 @@ export interface AcpRunOptions {
    * for the same correlation may treat this as a fallback.
    */
   onSubagentSpawned?: (taskToolCallId: string, childSessionId: string) => void;
+  /**
+   * Turns on tracking of background children (a spawn whose `subagentSpawn`
+   * says `background`) and of unprompted turns: parent output with no prompt
+   * in flight. Absent, neither is tracked.
+   */
+  background?: BackgroundWatch;
+  quietTimer?: QuietTimer;
 }
 
 /**
@@ -126,6 +155,19 @@ const LOAD_IDLE_MS = 2000;
 const MAX_PENDING_CHILD_EVENTS = 200;
 
 const CHILD_TOOL_UPDATES = new Set(['tool_call', 'tool_call_update']);
+
+/** Parent updates that are a turn's output; only these open an unprompted turn. */
+const TURN_UPDATES = new Set(['agent_message_chunk', 'agent_thought_chunk', 'tool_call', 'tool_call_update', 'plan']);
+
+/** With no idle reading, an unprompted turn ends after this long without parent output. */
+const QUIET_END_MS = 5000;
+
+interface UnpromptedTurn {
+  abort: AbortController;
+  timer: unknown;
+  quietPassed: boolean;
+  watchGaveUp: boolean;
+}
 
 function withoutTitlePrefix<T extends { title?: unknown }>(update: T, child: ChildSessionRef): T {
   const prefix = child.titlePrefix;
@@ -268,6 +310,9 @@ export class AcpRun implements AgentRun {
   private readonly childParents = new Map<string, string>();
   /** A child's events that arrived before its spawning call was known. */
   private readonly pendingChild = new Map<string, AgentEvent[]>();
+  /** Background children still running, each with the abort for its idle watch. */
+  private readonly backgroundChildren = new Map<string, AbortController>();
+  private unprompted: UnpromptedTurn | undefined;
 
   async contextBreakdown(): Promise<ContextBreakdown> {
     if (this.opts.contextBreakdown) {
@@ -497,6 +542,10 @@ export class AcpRun implements AgentRun {
     }
     // Replay is transcript history, but its usage snapshot is still current.
     if (this.loading) { return; }
+    const watch = this.opts.background;
+    if (watch && this.inflight === 0 && TURN_UPDATES.has(p.update.sessionUpdate as string)) {
+      this.noteUnprompted(watch);
+    }
     for (const event of toAgentEvents(p.update, this.opts.tools, this.calls)) {
       if (event.kind === 'invocables') { this.classifyCommands(event.entries); }
       this.events.push(event);
@@ -568,6 +617,92 @@ export class AcpRun implements AgentRun {
       for (const event of pending ?? []) { this.emitChild(spawn.childSessionId, event); }
     }
     this.opts.onSubagentSpawned?.(spawn.taskToolCallId, spawn.childSessionId);
+    if (spawn.background && this.opts.background) {
+      this.trackBackground(spawn.childSessionId, this.opts.background);
+    }
+  }
+
+  // ------------------------------------------- background children, unprompted turns
+
+  private trackBackground(childId: string, watch: BackgroundWatch): void {
+    if (this.backgroundChildren.has(childId)) { return; }
+    const abort = new AbortController();
+    this.backgroundChildren.set(childId, abort);
+    this.pushBackgroundSet();
+    // Any answer settles it, `'unknown'` included: a child nobody can read must not hold Stop forever.
+    const settle = (): void => {
+      if (this.backgroundChildren.get(childId) !== abort) { return; }
+      this.backgroundChildren.delete(childId);
+      this.events.push({ kind: 'task-settled', taskId: childId });
+      this.pushBackgroundSet();
+    };
+    this.watchIdle(watch, childId, abort.signal).then(settle, settle);
+  }
+
+  private pushBackgroundSet(): void {
+    this.events.push({ kind: 'background-tasks-changed', taskIds: [...this.backgroundChildren.keys()] });
+  }
+
+  /** A synchronous throw from the vendor's watch becomes a rejection like any other. */
+  private watchIdle(watch: BackgroundWatch, id: string, signal: AbortSignal): Promise<'idle' | 'unknown'> {
+    try { return watch.waitIdle(id, signal); } catch (err) { return Promise.reject(err); }
+  }
+
+  /**
+   * The agent woke by itself (OpenCode 2 does after a background child
+   * reports) and ACP sends nothing that ends what follows. The vendor's idle
+   * reading ends it; failing that, a quiet period with no parent output does.
+   */
+  private noteUnprompted(watch: BackgroundWatch): void {
+    let turn = this.unprompted;
+    if (!turn) {
+      const opened: UnpromptedTurn = { abort: new AbortController(), timer: undefined, quietPassed: false, watchGaveUp: false };
+      turn = opened;
+      this.unprompted = opened;
+      this.events.push({ kind: 'turn-start' });
+      const gaveUp = (): void => {
+        opened.watchGaveUp = true;
+        if (opened.quietPassed) { this.endUnprompted(opened); }
+      };
+      this.watchIdle(watch, this.sessionId ?? '', opened.abort.signal)
+        .then((r) => { if (r === 'idle') { this.endUnprompted(opened); } else { gaveUp(); } }, gaveUp);
+    }
+    const timer = this.opts.quietTimer ?? realQuietTimer;
+    if (turn.timer !== undefined) { timer.clear(turn.timer); }
+    turn.quietPassed = false;
+    const armed = turn;
+    armed.timer = timer.set(() => {
+      armed.timer = undefined;
+      armed.quietPassed = true;
+      if (armed.watchGaveUp) { this.endUnprompted(armed); }
+    }, QUIET_END_MS);
+  }
+
+  private endUnprompted(turn: UnpromptedTurn): void {
+    if (this.unprompted !== turn) { return; }
+    this.closeUnprompted();
+    this.events.push({ kind: 'turn-end', reason: 'done' });
+  }
+
+  /** Drops the open unprompted turn without a `turn-end`; the caller owns the one that follows. */
+  private closeUnprompted(): void {
+    const turn = this.unprompted;
+    if (!turn) { return; }
+    this.unprompted = undefined;
+    turn.abort.abort();
+    if (turn.timer !== undefined) { (this.opts.quietTimer ?? realQuietTimer).clear(turn.timer); }
+  }
+
+  /** Stops every background child, best effort and never awaited, and empties the set. */
+  private stopBackground(): void {
+    const watch = this.opts.background;
+    if (!watch || this.backgroundChildren.size === 0) { return; }
+    for (const [childId, abort] of this.backgroundChildren) {
+      abort.abort();
+      try { void watch.stop(childId).catch(() => undefined); } catch { /* best effort */ }
+    }
+    this.backgroundChildren.clear();
+    this.pushBackgroundSet();
   }
 
   /**
@@ -679,6 +814,8 @@ export class AcpRun implements AgentRun {
     const named = attachmentLines(attachments).trim();
     if (named) { blocks.push({ type: 'text', text: named }); }
     this.interrupted = false;
+    // Folds an open unprompted turn into this prompt's, so one turn-end closes both.
+    this.closeUnprompted();
     void this.runPrompt(blocks);
   }
 
@@ -878,6 +1015,8 @@ export class AcpRun implements AgentRun {
     // pins the session at `awaiting-approval` for a turn that no longer
     // exists.
     this.cancelParked();
+    this.closeUnprompted();
+    this.stopBackground();
     const conn = this.conn;
     const sessionId = this.sessionId;
     if (conn && sessionId) {
@@ -907,6 +1046,11 @@ export class AcpRun implements AgentRun {
   async dispose(): Promise<void> {
     if (this.disposed) { return; }
     this.disposed = true;
+    // Before `onDispose`, which may close what the watch polls through.
+    this.closeUnprompted();
+    for (const abort of this.backgroundChildren.values()) { abort.abort(); }
+    this.backgroundChildren.clear();
+    try { this.opts.background?.dispose(); } catch { /* teardown is best-effort */ }
     // Wrapped: a vendor callback that throws must not skip `child.kill()`
     // below and leak the process for the rest of the window's life.
     if (this.opts.onDispose) {

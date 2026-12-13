@@ -118,13 +118,25 @@ export async function withControlServer<T>(
 /** One long-lived control server, started on first use and restarted once after a failure. */
 export class ControlSession {
   private running: Running | undefined;
+  private disposed = false;
 
-  constructor(private readonly opts: ControlOpts) {}
+  /** `bin` may still be resolving; one that resolves to nothing makes every call `false`. */
+  constructor(private readonly opts: Omit<ControlOpts, 'bin'> & { bin: string | Promise<string | undefined> }) {}
 
   async call<T>(work: (api: ControlFetch) => Promise<T | false>): Promise<T | false> {
     for (let attempt = 0; attempt < 2; attempt++) {
+      if (this.disposed) {return false;}
       if (this.running?.dead()) {this.running = undefined;}
-      this.running ??= (await start(this.opts)) || undefined;
+      if (!this.running) {
+        const bin = await this.opts.bin;
+        const started = bin ? await start({ ...this.opts, bin }) : false;
+        // Disposed while starting: this server has no owner left to close it.
+        if (this.disposed) {
+          if (started) {kill(started);}
+          return false;
+        }
+        this.running ??= started || undefined;
+      }
       const r = this.running;
       if (!r) {return false;}
       try {
@@ -140,5 +152,11 @@ export class ControlSession {
     const r = this.running;
     this.running = undefined;
     if (r) {kill(r);}
+  }
+
+  /** Closes for good: a later call never starts another server. */
+  dispose(): void {
+    this.disposed = true;
+    this.close();
   }
 }

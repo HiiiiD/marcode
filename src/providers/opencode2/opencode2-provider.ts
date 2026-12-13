@@ -7,7 +7,8 @@ import { openCodeModeId } from './map-modes';
 import { createOpenCode2Tools } from './map-tools';
 import { parseOpenCodeVersion, resolveOpenCode2Binary } from './binary';
 import { expandOpenCode2Home } from './home-env';
-import { withControlServer } from './control-server';
+import { ControlSession, withControlServer } from './control-server';
+import { createBackgroundWatch } from './background-watch';
 import {
   localVersion, npmLatestVersion, type ExecVersionFn, type FetchFn, type UpdateInfo,
 } from '../update-check';
@@ -208,14 +209,14 @@ export class OpenCode2Provider implements AgentProvider {
    * `start()` is synchronous but the binary lookup is not, so `AcpRun` gets
    * buffering streams that are piped to the real child once it exists.
    */
-  private spawnLazily(env: NodeJS.ProcessEnv): AcpChild {
+  private spawnLazily(env: NodeJS.ProcessEnv, binReady: Promise<string | undefined>): AcpChild {
     const stdin = new PassThrough();
     const stdout = new PassThrough();
     let killed = false;
     let real: AcpChild | undefined;
     let notify: (reason: string) => void = () => {};
     void (async () => {
-      const bin = await this.resolveBin();
+      const bin = await binReady;
       if (killed) { return; }
       if (!bin) { notify(NOT_FOUND); return; }
       try {
@@ -238,7 +239,10 @@ export class OpenCode2Provider implements AgentProvider {
   start(opts: StartOptions): AgentRun {
     const tools = createOpenCode2Tools(async () => []);
     const env = this.childEnv();
-    const child = this.spawnLazily(env);
+    const bin = this.resolveBin().catch(() => undefined);
+    const child = this.spawnLazily(env, bin);
+    // Started on the watch's first poll, never here.
+    const control = new ControlSession({ bin, env });
     return new AcpRun(child, {
       cwd: opts.cwd,
       model: opts.model,
@@ -250,6 +254,8 @@ export class OpenCode2Provider implements AgentProvider {
       modeId: openCodeModeId,
       clientName: 'mar-code',
       queuesNatively: true,
+      background: createBackgroundWatch(control),
+      onDispose: () => { control.dispose(); },
       selfControlMcp: opts.withoutSelfControl ? undefined : this.selfControlMcp,
     });
   }
