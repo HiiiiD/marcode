@@ -88,4 +88,15 @@ suite('queryHistory', () => {
     const filtered = queryHistory(list, { ...DEFAULT_QUERY, text: 'needle' });
     assert.deepStrictEqual(filtered.devices.map((g) => ids(g.sessions)), [['l2']]);
   });
+
+  test("a remote row is found by its device, branch or folder", () => {
+    const remote = (deviceId: string, deviceName: string) => ({ deviceId, deviceName, online: true, lastSeenAt: 5, relCwd: '.' });
+    const list = [
+      summary('mine', { title: 'local work' }),
+      summary('r1', { remote: { ...remote('d1', 'Laptop'), branch: 'feat/auth', relCwd: 'packages/api' } }),
+      summary('r2', { remote: remote('d2', 'Tower') }),
+    ];
+    const find = (text: string) => queryHistory(list, { ...DEFAULT_QUERY, text }).devices.flatMap((g) => ids(g.sessions));
+    assert.deepStrictEqual([find('laptop'), find('feat/auth'), find('packages/api'), find('tower')], [['r1'], ['r1'], ['r1'], ['r2']]);
+  });
 });

@@ -1513,11 +1513,13 @@ export class AgentSession {
   }
 
   /** Flushed eagerly: the manager has just rebuilt the run, and this item explains the gap. */
-  async noteRestart(): Promise<void> {
+  async noteRestart(why: 'mcp' | 'error' = 'mcp'): Promise<void> {
     this.appendItem({
       id: nextId('sw'), ts: Date.now(), role: 'switch', kind: 'restart',
-      text: 'Session restarted to apply MCP changes',
+      text: why === 'error' ? 'Session restarted after the error; the conversation is kept' : 'Session restarted to apply MCP changes',
     });
+    // The rebuilt run is ready for the next message, so the header must stop saying Failed.
+    if (why === 'error' && this._state.status === 'error') { this.setStatus('idle'); }
     await this.scheduleFlush();
   }
 

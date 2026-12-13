@@ -1,6 +1,6 @@
 import * as assert from 'node:assert';
 import { suite, test } from 'mocha';
-import { initialChoice, moveDialogView, moveMessage, reduceMove } from '../../client-core/sync/move-dialog';
+import { initialChoice, moveDialogView, moveDoneMessage, moveMessage, reduceMove } from '../../client-core/sync/move-dialog';
 import type { MovePanel } from '../../protocol/messages';
 import { initialHistoryState, reduceHistory } from '../../history/reducer';
 import { initialState, reduce } from '../../client-core/reducer';
@@ -39,13 +39,20 @@ suite('move dialog view', () => {
     assert.deepStrictEqual(initialChoice(p), { createWorktree: 'feat/y', cancelTurn: false });
   });
 
-  test('a take over says when the owner was last seen and what is lost', () => {
+  test('a take over warns apart from the neutral lines: when the owner was last seen and what is lost', () => {
     const v = view(panel({ mode: 'take-over' }));
     assert.strictEqual(v.title, 'Take over "fixer"');
-    assert.strictEqual(v.lines[1], "PC-desk was last seen 14:32. A turn it was running is lost, and code it didn't push isn't here.");
-    assert.deepStrictEqual(v.action, { label: 'Take over', disabled: false, kind: 'take-over' });
+    assert.deepStrictEqual(v.lines, ['The agent thread comes along.']);
+    assert.strictEqual(v.warning, "PC-desk was last seen 14:32 (3 h ago). A turn it was running is lost, and code it didn't push isn't here.");
+    assert.deepStrictEqual(v.action, { label: 'Take over anyway', disabled: false, kind: 'take-over' });
     const older = view(panel({ mode: 'take-over', lastSeenAt: new Date(2026, 10, 25, 9, 5).getTime() }));
-    assert.strictEqual(older.lines[1].startsWith('PC-desk was last seen 2026-11-25 09:05.'), true);
+    assert.strictEqual(older.warning?.startsWith('PC-desk was last seen 2026-11-25 09:05 (2 days ago).'), true);
+    assert.strictEqual(view(panel()).warning, undefined);
+  });
+
+  test('done names what happened and where from', () => {
+    assert.strictEqual(moveDoneMessage(panel(), 'fixer'), 'Moved "fixer" here from PC-desk');
+    assert.strictEqual(moveDoneMessage(panel({ mode: 'take-over' }), 'fixer'), 'Took over "fixer" from PC-desk');
   });
 
   test('an unavailable move shows only its reason and Close', () => {
@@ -53,14 +60,17 @@ suite('move dialog view', () => {
     assert.deepStrictEqual([v.title, v.lines, v.options.length, v.action.kind], ['Can\'t move "fixer"', ['PC-desk is offline.'], 0, 'close']);
   });
 
-  test('progress replaces the action, and a failure shows the reason', () => {
+  test('progress counts the steps and replaces the action, and a failure offers to try again', () => {
     const p = panel();
-    const steps = { reply: 'Waiting for PC-desk to hand it over…', transcript: 'Copying the transcript…', thread: 'Restoring the agent…', claim: 'Claiming the session…' } as const;
+    const steps = { reply: 'Step 1 of 4 · Waiting for PC-desk to hand it over…', transcript: 'Step 2 of 4 · Copying the transcript…', thread: 'Step 3 of 4 · Restoring the agent…', claim: 'Step 4 of 4 · Claiming the session…' } as const;
     for (const [step, text] of Object.entries(steps)) {
       const v = view(p, { status: { state: 'waiting', step: step as keyof typeof steps } });
       assert.deepStrictEqual([v.progress, v.action], [text, { label: 'Moving…', disabled: true, kind: 'move' }]);
     }
-    assert.strictEqual(view(p, { status: { state: 'failed', reason: 'nope' } }).error, 'nope');
+    const take = view(panel({ mode: 'take-over' }), { status: { state: 'waiting', step: 'claim' } });
+    assert.deepStrictEqual([take.progress, take.action.label], ['Step 2 of 2 · Claiming the session…', 'Taking over…']);
+    const failed = view(p, { status: { state: 'failed', reason: 'nope' } });
+    assert.deepStrictEqual([failed.error, failed.action], ['nope', { label: 'Try again', disabled: false, kind: 'move' }]);
   });
 
   test('the message follows the choice, and unavailable sends nothing', () => {

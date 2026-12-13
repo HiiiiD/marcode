@@ -1,10 +1,13 @@
 import type { HostToWebview, MovePanel, MoveStatus, SessionId, WebviewToHost } from '../../protocol/messages';
 import { seenAt } from '../device-label';
+import { lastSeen } from './sync-format';
 
 export interface MoveChoice { root?: string; createWorktree?: string; cancelTurn: boolean }
 export interface MoveSlice { id: SessionId; panel: MovePanel; status?: MoveStatus }
 export interface MoveDialogView {
   title: string; lines: string[]; options: Array<{ key: string; label: string; detail?: string }>; selected?: string;
+  /** What a take over loses; rendered as a callout, never as one of the neutral `lines`. */
+  warning?: string;
   checkbox?: string; progress?: string; error?: string;
   action: { label: string; disabled: boolean; kind: 'move' | 'take-over' | 'close' };
 }
@@ -37,7 +40,9 @@ export function choiceFromKey(key: string, cancelTurn: boolean): MoveChoice {
   return key.startsWith('worktree:') ? { createWorktree: key.slice('worktree:'.length), cancelTurn } : { root: key.slice('root:'.length), cancelTurn };
 }
 
-const STEP: Record<Extract<MoveStatus, { state: 'waiting' }>['step'], (owner: string) => string> = {
+type Step = Extract<MoveStatus, { state: 'waiting' }>['step'];
+const STEPS: Record<'move' | 'take-over', Step[]> = { move: ['reply', 'transcript', 'thread', 'claim'], 'take-over': ['thread', 'claim'] };
+const STEP: Record<Step, (owner: string) => string> = {
   reply: (owner) => `Waiting for ${owner} to hand it over…`,
   transcript: () => 'Copying the transcript…',
   thread: () => 'Restoring the agent…',
@@ -53,24 +58,36 @@ export function moveDialogView(input: { panel: MovePanel; status?: MoveStatus; c
   const lines = [panel.thread === 'restored'
     ? 'The agent thread comes along.'
     : 'The agent restarts from the transcript; earlier tool output is not in its context.'];
-  if (takeOver) {
-    lines.push(`${panel.ownerName} was last seen ${seenAt(panel.lastSeenAt, input.now)}. A turn it was running is lost, and code it didn't push isn't here.`);
-  }
+  const warning = takeOver
+    ? `${panel.ownerName} was last seen ${seenAt(panel.lastSeenAt, input.now)} (${lastSeen(panel.lastSeenAt, input.now ?? Date.now())}). A turn it was running is lost, and code it didn't push isn't here.`
+    : undefined;
   const options: MoveDialogView['options'] = panel.checkouts.map((c) => ({ key: `root:${c.root}`, label: c.branch ? `${folder(c.root)} · ${c.branch}` : folder(c.root), detail: c.root }));
   if (worktreeOffered(panel)) { options.push({ key: `worktree:${panel.branch!}`, label: `New worktree for ${panel.branch!}` }); }
   const kind = takeOver ? 'take-over' as const : 'move' as const;
   const moving = status?.state === 'waiting';
   const selected = choiceKey(choice);
+  const steps = STEPS[kind];
+  const idle = status?.state === 'failed' ? 'Try again' : takeOver ? 'Take over anyway' : 'Move here';
   return {
     title: takeOver ? `Take over "${name}"` : `Move "${name}" here`,
-    lines, options, ...(selected ? { selected } : {}),
+    lines, options, ...(selected ? { selected } : {}), ...(warning ? { warning } : {}),
     ...(!takeOver && input.running ? { checkbox: `Stop the running turn on ${panel.ownerName}` } : {}),
-    ...(moving ? { progress: STEP[status.step](panel.ownerName) } : {}),
+    ...(moving ? { progress: `Step ${steps.indexOf(status.step) + 1} of ${steps.length} · ${STEP[status.step](panel.ownerName)}` } : {}),
     ...(status?.state === 'failed' ? { error: status.reason } : {}),
     action: moving
-      ? { label: 'Moving…', disabled: true, kind }
-      : { label: takeOver ? 'Take over' : 'Move here', disabled: selected === undefined, kind },
+      ? { label: takeOver ? 'Taking over…' : 'Moving…', disabled: true, kind }
+      : { label: idle, disabled: selected === undefined, kind },
   };
+}
+
+/** The confirmation once a move or take over lands; the session itself opens in the sidebar. */
+export function moveDoneMessage(panel: MovePanel, name: string): string {
+  return panel.mode === 'take-over' ? `Took over "${name}" from ${panel.ownerName}` : `Moved "${name}" here from ${panel.ownerName}`;
+}
+
+/** Shown only when the dialog was hidden mid-move; an open dialog shows the reason itself. */
+export function moveFailedMessage(panel: MovePanel, name: string, reason: string): string {
+  return panel.mode === 'take-over' ? `Couldn't take over "${name}": ${reason}` : `Couldn't move "${name}" here: ${reason}`;
 }
 
 export function moveMessage(panel: MovePanel, choice: MoveChoice): WebviewToHost | undefined {

@@ -1,4 +1,5 @@
-import { createContext, useEffect, useState } from 'react';
+import { createContext, useEffect, useRef, useState } from 'react';
+import { LoaderCircleIcon, TriangleAlertIcon } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
@@ -21,18 +22,38 @@ export function MoveDialog({ id, onClose }: { id: SessionId | null; onClose(): v
   const panel = slice?.panel;
   useEffect(() => { if (panel) { setChoice(initialChoice(panel)); } }, [panel]);
   const status = slice?.status;
-  useEffect(() => {
-    if (id && status?.state === 'done') {
-      post({ t: 'focus-session', id: status.sessionId });
-      onClose();
-    }
-  }, [status]);
+  useEffect(() => { if (id && status?.state === 'done') { onClose(); } }, [status]);
 
   const name = session?.name ?? '';
   const running = session?.status === 'running' || session?.status === 'awaiting-approval';
   const view = panel ? moveDialogView({ panel, status, choice, name, running }) : undefined;
 
   const locked = view?.action.disabled === true;
+  const moving = view?.progress !== undefined;
+  const closeRef = useRef<HTMLButtonElement>(null);
+  const actionRef = useRef<HTMLButtonElement>(null);
+  const popupRef = useRef<HTMLDivElement>(null);
+  const kind = view?.action.kind;
+  const kindRef = useRef(kind);
+  kindRef.current = kind;
+  const movingRef = useRef(moving);
+  movingRef.current = moving;
+  // A take over loses work, so Enter must not confirm it: Close takes focus there, the action everywhere else.
+  const focusTarget = (): HTMLElement | null => {
+    const target = (kindRef.current === 'take-over' ? closeRef : actionRef).current;
+    // While moving the action is disabled, so focus waits on Hide rather than falling to the popup.
+    if (target && !target.disabled) { return target; }
+    return (movingRef.current ? closeRef.current : null) ?? popupRef.current;
+  };
+  // The panel, and the choice that enables the action, can arrive after the dialog placed its initial focus;
+  // only focus still parked on the popup, outside it, or on a control that just disabled is moved.
+  const actionDisabled = view?.action.disabled;
+  useEffect(() => {
+    const popup = popupRef.current;
+    const active = document.activeElement;
+    const parked = !popup || active === popup || !popup.contains(active) || (active instanceof HTMLButtonElement && active.disabled);
+    if (kind && parked) { focusTarget()?.focus(); }
+  }, [kind, actionDisabled]);
 
   const act = () => {
     if (!panel || !view || view.action.kind === 'close') { onClose(); return; }
@@ -42,11 +63,17 @@ export function MoveDialog({ id, onClose }: { id: SessionId | null; onClose(): v
 
   return (
     <Dialog open={id !== null} onOpenChange={(open) => { if (!open) { onClose(); } }}>
-      <DialogContent className="flex max-h-[calc(100dvh-4rem)] flex-col gap-3 text-sm sm:max-w-md">
+      <DialogContent ref={popupRef} initialFocus={focusTarget} className="flex max-h-[calc(100dvh-4rem)] flex-col gap-3 text-sm sm:max-w-md">
         <DialogHeader>
           <DialogTitle>{view?.title ?? `Move "${name}" here`}</DialogTitle>
         </DialogHeader>
         {!view && <p className="text-xs text-muted-foreground">Checking where it can go…</p>}
+        {view?.warning && (
+          <div role="note" className="flex gap-2 rounded-md border border-attention/40 bg-attention/10 px-2.5 py-2 text-xs text-foreground">
+            <TriangleAlertIcon aria-hidden className="mt-0.5 size-3.5 shrink-0 text-attention" />
+            <p>{view.warning}</p>
+          </div>
+        )}
         {view && view.options.length > 0 && (
           <RadioGroup
             className="max-h-64 scroll-pb-2 gap-1 overflow-y-auto"
@@ -77,14 +104,27 @@ export function MoveDialog({ id, onClose }: { id: SessionId | null; onClose(): v
             {view.checkbox}
           </label>
         )}
-        {view?.progress && <p className="text-xs text-muted-foreground" aria-live="polite">{view.progress}</p>}
-        {view?.error && <p className="text-xs text-destructive" role="alert">{view.error}</p>}
+        {view?.progress && (
+          <p className="flex items-center gap-2 text-xs text-muted-foreground" aria-live="polite">
+            <LoaderCircleIcon aria-hidden className="size-3.5 shrink-0 animate-spin motion-reduce:animate-none" />
+            {view.progress}
+          </p>
+        )}
+        {view?.error && (
+          <p className="rounded-md border border-destructive/40 bg-destructive/10 px-2.5 py-2 text-xs text-destructive" role="alert">{view.error}</p>
+        )}
         {/* A plain column when stacked: the shadcn footer's reversed column draws the primary above the button Tab reaches first. */}
         <DialogFooter className="flex-col sm:flex-row sm:justify-end">
           {view && view.action.kind !== 'close' && (
-            <Button variant="outline" size="sm" onClick={onClose}>Close</Button>
+            <Button ref={closeRef} variant="outline" size="sm" onClick={onClose}>{moving ? 'Hide' : 'Close'}</Button>
           )}
-          <Button size="sm" disabled={view?.action.disabled ?? true} onClick={act}>
+          <Button
+            ref={actionRef}
+            size="sm"
+            variant={view?.action.kind === 'take-over' && !moving ? 'destructive' : 'default'}
+            disabled={view?.action.disabled ?? true}
+            onClick={act}
+          >
             {view?.action.label ?? 'Move here'}
           </Button>
         </DialogFooter>

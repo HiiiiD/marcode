@@ -311,8 +311,26 @@ suite('history memory actions', () => {
     assert.strictEqual(screen.getByText('PC-desk · online').textContent, 'PC-desk · online1');
     assert.strictEqual(screen.queryByRole('button', { name: 'Pin remote-name' }) === null, true);
     assert.strictEqual(screen.queryByRole('button', { name: 'Stop remote-name' }) === null, true);
-    await userEvent.click(screen.getByRole('button', { name: 'Open remote-name' }));
+    await userEvent.click(screen.getByRole('button', { name: 'View read-only remote-name' }));
     assert.deepStrictEqual(posted().filter((m) => m.t === 'focus-session').map((m) => (m as { id: string }).id), ['r']);
+  });
+
+  test('a remote row names its branch and folder, and marks a partial copy', () => {
+    renderHistory();
+    const remote = { deviceId: 'd1', deviceName: 'PC-desk', online: true, lastSeenAt: 1, relCwd: 'packages/api', branch: 'feat/auth', gap: true as const };
+    hydrate([summary('r', { title: 'Remote work', name: 'remote-name', remote })]);
+    assert.strictEqual(screen.getByText('feat/auth · packages/api').textContent, 'feat/auth · packages/api');
+    assert.strictEqual(screen.getByText('Partial copy').textContent, 'Partial copy');
+  });
+
+  test("an offline device's rows offer Take over…, an online one's Move here…", () => {
+    renderHistory();
+    hydrate([
+      summary('on', { name: 'on-name', remote: { deviceId: 'd1', deviceName: 'PC-desk', online: true, lastSeenAt: 1, relCwd: '.' } }),
+      summary('off', { name: 'off-name', remote: { deviceId: 'd2', deviceName: 'Laptop', online: false, lastSeenAt: 1, relCwd: '.' } }),
+    ]);
+    assert.strictEqual(screen.getByRole('button', { name: 'Move on-name here' }).textContent, 'Move here…');
+    assert.strictEqual(screen.getByRole('button', { name: 'Take over off-name' }).textContent, 'Take over…');
   });
 
   test("a window whose only sessions are another device's still lists them", () => {

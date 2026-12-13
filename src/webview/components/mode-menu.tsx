@@ -72,7 +72,7 @@ export function ModeMenu({
             size="sm"
             disabled={disabled}
             className={cn(
-              "min-w-0",
+              "shrink-0",
               // The one place in the composer where color carries meaning:
               // bypass is the only mode that can run a destructive tool
               // without a prompt, so the trigger stops reading as neutral
@@ -84,8 +84,8 @@ export function ModeMenu({
         }
       >
         <mode.icon className={cn(!bypassing && "text-muted-foreground")} />
-        {/* Icon only in a small container; the title and menu still name the mode. */}
-        <span className={cn("truncate", !bypassing && "hidden @[24rem]:inline")}>{mode.label}</span>
+        {/* Whole word or icon only, never a cut word: the title and menu still name the mode. */}
+        <span className={cn("whitespace-nowrap", !bypassing && "hidden @[28rem]:inline")}>{mode.label}</span>
       </DropdownMenuTrigger>
       {/* The popup defaults to the trigger's width, and this trigger is two
           words wide — the descriptions need the room the pane has instead,

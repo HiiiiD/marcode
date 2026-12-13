@@ -15,6 +15,8 @@ interface StoreActions {
    * posted, because the host has no use for which pane has focus.
    */
   focus: (id: SessionId) => void;
+  /** Move keyboard focus into `id`'s pane, the same request a host pane command makes. */
+  jumpTo: (id: SessionId) => void;
   /**
    * Close `id`'s composer rejection line. Client-local for the same reason as
    * `focus`: the host emits a rejection and keeps nothing, so there is no
@@ -110,6 +112,10 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     focus: (id) => {
       dispatch({ t: 'local-focus', id });
       vscodeTransport.post({ t: 'focus-pane', sessionId: id });
+    },
+    jumpTo: (id) => {
+      dispatch({ t: 'focus-pane', id });
+      dispatch({ t: 'local-focus', id });
     },
     dismissRejection: (id) => dispatch({ t: 'local-dismiss-rejection', id }),
     setPendingSlot: (path) => dispatch({ t: 'local-pending-slot', path }),

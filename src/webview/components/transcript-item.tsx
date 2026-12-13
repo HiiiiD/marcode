@@ -1,4 +1,4 @@
-import { LogInIcon } from 'lucide-react';
+import { LogInIcon, RotateCcwIcon } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { memo, useState } from 'react';
 import { Button } from '@/components/ui/button';
@@ -113,21 +113,30 @@ function ErrorItem({
   const providerId = state.byId[sessionId]?.summary.providerId;
   const loginKind = state.catalog.find((p) => p.id === providerId)?.loginKind
     ?? state.unavailable.find((p) => p.id === providerId)?.loginKind;
+  const pane = state.byId[sessionId];
+  // Only the error the session is still stuck on offers a restart; older ones in the transcript are history.
+  const current = pane?.summary.status === 'error' && pane.summary.remote === undefined && pane.summary.owner === undefined && pane.items.at(-1)?.id === item.id;
+  const offerLogin = shouldOfferLogin(item.message, loginKind) && providerId !== undefined;
   return (
     <TranscriptItemShell role="error" label="Error" ts={item.ts}>
       <div className="max-h-48 overflow-auto rounded border border-destructive px-2 py-1 text-xs wrap-break-word whitespace-pre-wrap text-destructive">
         {item.message}
       </div>
-      {shouldOfferLogin(item.message, loginKind) && providerId !== undefined && (
-        <Button
-          size="sm"
-          variant="outline"
-          className="mt-1.5"
-          onClick={() => post({ t: 'login-provider', providerId })}
-        >
-          <LogInIcon aria-hidden />
-          Log in
-        </Button>
+      {(offerLogin || current) && (
+        <div className="mt-1.5 flex flex-wrap gap-2">
+          {offerLogin && (
+            <Button size="sm" variant="outline" onClick={() => post({ t: 'login-provider', providerId })}>
+              <LogInIcon aria-hidden />
+              Log in
+            </Button>
+          )}
+          {current && (
+            <Button size="sm" variant="outline" onClick={() => post({ t: 'recover-session', id: sessionId })}>
+              <RotateCcwIcon aria-hidden />
+              Restart session
+            </Button>
+          )}
+        </div>
       )}
     </TranscriptItemShell>
   );

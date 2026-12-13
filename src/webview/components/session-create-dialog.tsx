@@ -173,7 +173,7 @@ function CreateForm({
                 )}
               >
                 <span className={i === step ? "font-medium" : undefined}>{i + 1} {label}</span>
-                <span className="truncate text-[0.65rem] opacity-80">{summaries[i] || " "}</span>
+                <span className="truncate text-[0.65rem]">{summaries[i] || " "}</span>
               </Button>
             </li>
           ))}

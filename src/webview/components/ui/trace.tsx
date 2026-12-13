@@ -30,7 +30,7 @@ function TraceLine({
       data-slot="trace-line"
       data-status={status}
       className={cn(
-        "flex min-w-0 flex-1 items-center gap-2 text-xs text-muted-foreground transition-colors data-[status=error]:text-destructive data-[status=pending]:opacity-60",
+        "flex min-w-0 flex-1 items-center gap-2 text-xs text-muted-foreground transition-colors data-[status=error]:text-destructive",
         className
       )}
       {...props}

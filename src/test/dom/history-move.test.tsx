@@ -44,13 +44,17 @@ suite('history: moving a session here', () => {
     sendFromHost({ t: 'move-panel', panel: panel() });
     await screen.findByText('Move "fixer" here');
     sendFromHost({ t: 'move-status', id: 'r', status: { state: 'waiting', step: 'reply' } });
-    assert.strictEqual(screen.getByText('Waiting for PC-desk to hand it over…').textContent !== '', true);
+    assert.strictEqual(screen.getByText('Step 1 of 4 · Waiting for PC-desk to hand it over…').textContent !== '', true);
     assert.strictEqual((screen.getByRole('button', { name: 'Moving…' }) as HTMLButtonElement).disabled, true);
+    assert.strictEqual(screen.getByRole('button', { name: 'Hide' }).textContent, 'Hide');
     sendFromHost({ t: 'move-status', id: 'r', status: { state: 'failed', reason: 'Push your changes on PC-desk first: this branch has no upstream.' } });
     assert.strictEqual(screen.getByText('Push your changes on PC-desk first: this branch has no upstream.').textContent !== '', true);
+    await userEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    assert.strictEqual(posted().filter((m) => m.t === 'move-session').length, 1);
     sendFromHost({ t: 'move-status', id: 'r', status: { state: 'done', sessionId: 'r', thread: 'restored' } });
     await waitFor(() => { assert.strictEqual(screen.queryByText('Move "fixer" here') === null, true); });
     assert.deepStrictEqual(posted().filter((m) => m.t === 'focus-session'), [{ t: 'focus-session', id: 'r' }]);
+    await screen.findByText('Moved "fixer" here from PC-desk');
   });
 
   test('twenty long checkouts are labelled by folder and branch only', async () => {
@@ -73,6 +77,40 @@ suite('history: moving a session here', () => {
     assert.strictEqual(screen.getByText('PC-desk is offline.').textContent, 'PC-desk is offline.');
     assert.strictEqual(screen.queryByRole('button', { name: 'Move here' }) === null, true);
     assert.strictEqual(screen.getAllByRole('button', { name: 'Close' }).length >= 1, true);
+  });
+
+  test('a take over shows its warning as a callout and focuses Close, not the action', async () => {
+    open();
+    await userEvent.click(screen.getByRole('button', { name: 'Move fixer here' }));
+    sendFromHost({ t: 'move-panel', panel: panel({ mode: 'take-over' }) });
+    await screen.findByText('Take over "fixer"');
+    assert.strictEqual(screen.getByRole('note').textContent?.includes('A turn it was running is lost'), true);
+    await waitFor(() => { assert.strictEqual(document.activeElement?.textContent, 'Close'); });
+    assert.strictEqual(screen.getByRole('button', { name: 'Take over anyway' }).textContent, 'Take over anyway');
+  });
+
+  test('hiding a move still reports how it ended', async () => {
+    open();
+    await userEvent.click(screen.getByRole('button', { name: 'Move fixer here' }));
+    sendFromHost({ t: 'move-panel', panel: panel() });
+    await screen.findByText('Move "fixer" here');
+    sendFromHost({ t: 'move-status', id: 'r', status: { state: 'waiting', step: 'transcript' } });
+    await waitFor(() => { assert.strictEqual(document.activeElement?.textContent, 'Hide'); });
+    await userEvent.click(screen.getByRole('button', { name: 'Hide' }));
+    await waitFor(() => { assert.strictEqual(screen.queryByText('Move "fixer" here') === null, true); });
+    sendFromHost({ t: 'move-status', id: 'r', status: { state: 'failed', reason: 'PC-desk refused.' } });
+    await screen.findByText('Couldn\'t move "fixer" here: PC-desk refused.');
+    sendFromHost({ t: 'move-status', id: 'r', status: { state: 'done', sessionId: 'r', thread: 'restored' } });
+    await screen.findByText('Moved "fixer" here from PC-desk');
+    assert.deepStrictEqual(posted().filter((m) => m.t === 'focus-session'), [{ t: 'focus-session', id: 'r' }]);
+  });
+
+  test('a plain move focuses its action, not the header close', async () => {
+    open();
+    await userEvent.click(screen.getByRole('button', { name: 'Move fixer here' }));
+    sendFromHost({ t: 'move-panel', panel: panel() });
+    await screen.findByText('Move "fixer" here');
+    await waitFor(() => { assert.strictEqual(document.activeElement?.textContent, 'Move here'); });
   });
 
   test('focus moves into the dialog once the panel arrives', async () => {

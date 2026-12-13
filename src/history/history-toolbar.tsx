@@ -56,7 +56,7 @@ export function HistoryToolbar({ query, attentionCount, onChange }: Props) {
         <span className="hidden min-[480px]:inline">Needs attention</span>
         <span className="min-[480px]:hidden">Attention</span>
         {attentionCount > 0 && (
-          <span className="rounded-full bg-attention/20 px-2 text-xs tabular-nums text-attention">
+          <span className="rounded-full bg-attention/25 px-2 text-xs font-medium tabular-nums text-foreground">
             {attentionCount}
           </span>
         )}
