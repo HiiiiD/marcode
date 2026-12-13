@@ -1,7 +1,7 @@
 import * as assert from 'assert';
 import { PassThrough } from 'node:stream';
 import * as frames from '../fixtures/opencode-acp-frames.json';
-import { DEFAULT_PROVIDER_IDS } from '../../shared/settings';
+import { DEFAULT_PROVIDER_IDS, KNOWN_PROVIDER_IDS } from '../../shared/settings';
 import { OpenCodeProvider } from '../../providers/opencode/opencode-provider';
 import type { AgentEvent } from '../../providers/types';
 
@@ -294,8 +294,9 @@ suite('OpenCodeProvider', () => {
     assert.strictEqual(provider.fetchUsage, undefined);
   });
 
-  test('the default provider set includes opencode', () => {
-    assert.strictEqual(DEFAULT_PROVIDER_IDS.includes('opencode'), true);
+  test('opencode stays a known provider id but is no longer a default', () => {
+    assert.strictEqual(DEFAULT_PROVIDER_IDS.includes('opencode'), false);
+    assert.strictEqual((KNOWN_PROVIDER_IDS as readonly string[]).includes('opencode'), true);
   });
 
   test('start() passes the self-control MCP config through to the AcpRun it builds', async () => {

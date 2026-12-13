@@ -25,11 +25,11 @@ export const PROVIDER_INSTANCES_SETTING = 'marcode.providerInstances';
 export const SYSTEM_PROMPTS_SETTING = 'marcode.systemPrompts';
 
 /** The provider ids that setting accepts, and the ones enabled by default. */
-export const KNOWN_PROVIDER_IDS = ['claude', 'codex', 'opencode', 'fake'] as const;
+export const KNOWN_PROVIDER_IDS = ['claude', 'codex', 'opencode', 'opencode2', 'fake'] as const;
 
 /**
  * `fake` is deliberately absent: it is a scripted stand-in for tests and the
  * dev host, and a shipped panel offering it would be offering a backend that
  * answers "ok" to everything. It stays a legal value anyone can add.
  */
-export const DEFAULT_PROVIDER_IDS: string[] = ['claude', 'codex', 'opencode'];
+export const DEFAULT_PROVIDER_IDS: string[] = ['claude', 'codex', 'opencode2'];

@@ -7,6 +7,15 @@ import {
 
 suite('shared/provider-instances', () => {
   suite('validateProviderInstances', () => {
+    test('accepts an opencode2 entry', () => {
+      const result = validateProviderInstances(
+        [{ id: 'oc2-work', kind: 'opencode2', displayName: 'OpenCode 2 (work)' }],
+        ['claude', 'codex', 'opencode2', 'fake'],
+      );
+      assert.deepStrictEqual(result.valid.map((v) => v.kind), ['opencode2']);
+      assert.deepStrictEqual(result.warnings, []);
+    });
+
     test('accepts a well-formed entry', () => {
       const result = validateProviderInstances(
         [{ id: 'claude-work', kind: 'claude', displayName: 'Claude (work)' }],
@@ -163,6 +172,10 @@ suite('shared/provider-instances', () => {
   });
 
   suite('computeLoginKind', () => {
+    test('opencode2 offers an oauth login flow', () => {
+      assert.strictEqual(computeLoginKind('opencode2', {}), 'oauth');
+    });
+
     test('opencode never offers a login flow', () => {
       assert.strictEqual(computeLoginKind('opencode', {}), 'none');
     });

@@ -58,9 +58,9 @@ export function validateSystemPrompts(
       warnings.push(`marcode.systemPrompts["${id}"]: unknown provider id; skipping it.`);
       continue;
     }
-    if (kind === 'opencode') {
+    if (kind === 'opencode' || kind === 'opencode2') {
       warnings.push(
-        `marcode.systemPrompts["${id}"]: OpenCode has no system-prompt override; skipping it.`,
+        `marcode.systemPrompts["${id}"]: ${kind === 'opencode' ? 'OpenCode' : 'OpenCode 2'} has no system-prompt override; skipping it.`,
       );
       continue;
     }

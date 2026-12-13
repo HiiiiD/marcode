@@ -65,6 +65,13 @@ suite('shared/account-setup', () => {
     test('codex envMap keys match package.json\'s schema list', () => {
       assert.deepStrictEqual(ENV_MAP_KEYS.codex, ['OPENAI_API_KEY', 'CODEX_HOME']);
     });
+    test('opencode2 envMap keys and secrets', () => {
+      assert.deepStrictEqual(
+        ENV_MAP_KEYS.opencode2,
+        ['OPENCODE2_HOME', 'OPENCODE_CONFIG', 'OPENCODE_CONFIG_DIR', 'OPENCODE_CONFIG_CONTENT'],
+      );
+      assert.deepStrictEqual(SECRET_ENV_MAP_KEYS.opencode2, ['OPENCODE_CONFIG_CONTENT']);
+    });
     test('config-dir env key names', () => {
       assert.deepStrictEqual(CONFIG_DIR_ENV_KEY, { claude: 'CLAUDE_CONFIG_DIR', codex: 'CODEX_HOME' });
     });

@@ -6,9 +6,9 @@
  * docs/superpowers/specs/2026-08-31-provider-instances-design.md.
  */
 
-export type ProviderInstanceKind = 'claude' | 'codex' | 'opencode';
+export type ProviderInstanceKind = 'claude' | 'codex' | 'opencode' | 'opencode2';
 
-export const PROVIDER_INSTANCE_KINDS: readonly ProviderInstanceKind[] = ['claude', 'codex', 'opencode'];
+export const PROVIDER_INSTANCE_KINDS: readonly ProviderInstanceKind[] = ['claude', 'codex', 'opencode', 'opencode2'];
 
 /**
  * One `envMap` value: either a literal, non-secret value (`plain`) written

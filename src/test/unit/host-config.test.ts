@@ -21,7 +21,7 @@ suite('host-config', () => {
   });
 
   test('the default provider list matches the extension default', () => {
-    assert.deepStrictEqual(defaultHostConfig().enabledProviders, ['claude', 'codex', 'opencode']);
+    assert.deepStrictEqual(defaultHostConfig().enabledProviders, ['claude', 'codex', 'opencode2']);
   });
 
   test('a non-object file is the defaults plus one warning', () => {
@@ -46,6 +46,11 @@ suite('host-config', () => {
     const { config, warnings } = parseHostConfig({ enabledProviders: ['claude', 'cluade'] });
     assert.deepStrictEqual(config.enabledProviders, ['claude']);
     assert.strictEqual(warnings.some((w) => w.includes('cluade')), true);
+  });
+
+  test('opencode2Path is read like the other binary paths', () => {
+    assert.strictEqual(parseHostConfig({ opencode2Path: '/x' }).config.opencode2Path, '/x');
+    assert.strictEqual(parseHostConfig({ opencode2Path: '' }).config.opencode2Path, undefined);
   });
 
   test('empty binary paths mean "from PATH"', () => {

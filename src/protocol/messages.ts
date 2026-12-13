@@ -407,7 +407,7 @@ export interface ProviderInfo {
   /** A configured instance's own mark (`providerInstances[].icon`); absent means the kind's logo. */
   icon?: { text: string; color?: string };
   /** The base backend (`claude`, `codex`, `opencode`) behind this id; absent for the scripted fake. */
-  kind?: 'claude' | 'codex' | 'opencode';
+  kind?: 'claude' | 'codex' | 'opencode' | 'opencode2';
 }
 
 /**

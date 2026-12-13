@@ -20,6 +20,7 @@ export const ENV_MAP_KEYS: Record<ProviderInstanceKind, readonly string[]> = {
   claude: ['ANTHROPIC_API_KEY', 'ANTHROPIC_BASE_URL', 'ANTHROPIC_AUTH_TOKEN', 'CLAUDE_CONFIG_DIR'],
   codex: ['OPENAI_API_KEY', 'CODEX_HOME'],
   opencode: ['OPENCODE_CONFIG', 'OPENCODE_CONFIG_DIR', 'OPENCODE_CONFIG_CONTENT'],
+  opencode2: ['OPENCODE2_HOME', 'OPENCODE_CONFIG', 'OPENCODE_CONFIG_DIR', 'OPENCODE_CONFIG_CONTENT'],
 };
 
 /**
@@ -33,6 +34,7 @@ export const SECRET_ENV_MAP_KEYS: Record<ProviderInstanceKind, readonly string[]
   claude: ['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN'],
   codex: ['OPENAI_API_KEY'],
   opencode: ['OPENCODE_CONFIG_CONTENT'],
+  opencode2: ['OPENCODE_CONFIG_CONTENT'],
 };
 
 /**

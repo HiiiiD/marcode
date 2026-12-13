@@ -17,6 +17,7 @@ export interface HostConfig {
   systemPrompts: unknown;
   codexPath?: string;
   opencodePath?: string;
+  opencode2Path?: string;
   /** Terminal client only: the command a pending plan is opened with, given the plan file as its last argument. */
   planEditor?: string;
   usageMirrors: UsageMirror[];
@@ -90,6 +91,7 @@ export function parseHostConfig(raw: unknown): { config: HostConfig; warnings: s
   config.systemPrompts = raw.systemPrompts;
   if (typeof raw.codexPath === 'string' && raw.codexPath !== '') { config.codexPath = raw.codexPath; }
   if (typeof raw.opencodePath === 'string' && raw.opencodePath !== '') { config.opencodePath = raw.opencodePath; }
+  if (typeof raw.opencode2Path === 'string' && raw.opencode2Path !== '') { config.opencode2Path = raw.opencode2Path; }
   if (typeof raw.planEditor === 'string' && raw.planEditor.trim() !== '') { config.planEditor = raw.planEditor.trim(); }
 
   if (Array.isArray(raw.usageMirrors)) {
