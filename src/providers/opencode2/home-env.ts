@@ -8,8 +8,6 @@ export function expandOpenCode2Home(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
     XDG_CONFIG_HOME: 'config', XDG_DATA_HOME: 'data', XDG_STATE_HOME: 'state', XDG_CACHE_HOME: 'cache',
   } as const;
   const out: NodeJS.ProcessEnv = { ...rest };
-  for (const [key, dir] of Object.entries(dirs)) {
-    if (out[key] === undefined) { out[key] = path.join(root, dir); }
-  }
+  for (const [key, dir] of Object.entries(dirs)) { out[key] = path.join(root, dir); }
   return out;
 }

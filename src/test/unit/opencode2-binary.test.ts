@@ -43,10 +43,14 @@ suite('opencode2 binary and home env', () => {
     assert.strictEqual(out.PATH, '/bin');
   });
 
-  test('an explicit XDG var is kept', () => {
-    const out = expandOpenCode2Home({ OPENCODE2_HOME: '/r', XDG_DATA_HOME: '/mine' });
-    assert.strictEqual(out.XDG_DATA_HOME, '/mine');
+  test('OPENCODE2_HOME overrides every inherited XDG var', () => {
+    const out = expandOpenCode2Home({
+      OPENCODE2_HOME: '/r', XDG_CONFIG_HOME: '/c', XDG_DATA_HOME: '/mine', XDG_STATE_HOME: '/s', XDG_CACHE_HOME: '/k',
+    });
     assert.strictEqual(out.XDG_CONFIG_HOME, path.join('/r', 'config'));
+    assert.strictEqual(out.XDG_DATA_HOME, path.join('/r', 'data'));
+    assert.strictEqual(out.XDG_STATE_HOME, path.join('/r', 'state'));
+    assert.strictEqual(out.XDG_CACHE_HOME, path.join('/r', 'cache'));
   });
 
   test('without OPENCODE2_HOME the env is untouched', () => {
