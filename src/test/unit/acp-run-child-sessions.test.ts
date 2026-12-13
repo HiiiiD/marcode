@@ -256,6 +256,60 @@ suite('AcpRun child sessions', () => {
     } finally { await run.dispose(); }
   });
 
+  test('a live child write (tool_call, ask, in_progress, completed) nests every frame under its spawn', async () => {
+    // Captured from opencode2 1.x with opencode/big-pickle: the ask reuses the prefixed toolCallId of the updates.
+    const LIVE_CHILD = 'ses_d8efd90c5ffezLImhXTG8Q1Fxk';
+    const LIVE_SPAWN = 'call_f0e47a4d6ec24f03bfe6ca14';
+    const LIVE_CALL = `${LIVE_CHILD}:call_6863cb6c9dda4984af17e0df`;
+    const meta = { 'opencode/child-session': { id: LIVE_CHILD, parentID: PARENT, depth: 1, title: 'Create d3.txt containing y' } };
+    const { p, run, events, update } = await started();
+    try {
+      update({
+        sessionUpdate: 'tool_call_update', toolCallId: LIVE_SPAWN, status: 'completed', locations: [],
+        content: [{ type: 'content', content: { type: 'text', text: `The subagent is working in the background (sessionID: ${LIVE_CHILD}).` } }],
+        rawOutput: { metadata: { sessionID: LIVE_CHILD, status: 'running', truncated: false } },
+      });
+      update({
+        sessionUpdate: 'tool_call', toolCallId: LIVE_CALL, name: 'write', title: 'Create d3.txt containing y: write',
+        kind: 'edit', status: 'pending', locations: [], rawInput: {}, _meta: meta,
+      });
+      update({
+        sessionUpdate: 'tool_call_update', toolCallId: LIVE_CALL, status: 'in_progress', kind: 'edit',
+        title: 'Create d3.txt containing y: write', locations: [{ path: '/tmp/oc2cwd/d3.txt' }],
+        rawInput: { path: '/tmp/oc2cwd/d3.txt', content: 'y' }, _meta: meta,
+      });
+      p.emit({
+        jsonrpc: '2.0', id: 920, method: 'session/request_permission', params: {
+          sessionId: PARENT,
+          toolCall: {
+            toolCallId: LIVE_CALL, name: 'write', title: 'Create d3.txt containing y: /tmp/oc2cwd/d3.txt', kind: 'edit',
+            status: 'pending', locations: [{ path: '/tmp/oc2cwd/d3.txt' }], rawInput: { path: '/tmp/oc2cwd/d3.txt', content: 'y' },
+            content: [{ type: 'diff', path: '/tmp/oc2cwd/d3.txt', oldText: null, newText: 'y' }], _meta: meta,
+          },
+          options: [
+            { optionId: 'once', kind: 'allow_once', name: 'Allow once' },
+            { optionId: 'reject', kind: 'reject_once', name: 'Reject' },
+          ],
+        },
+      });
+      await tick();
+      const ask = events.find((e) => e.kind === 'permission');
+      assert.strictEqual(ask?.kind === 'permission' ? `${ask.id}|${ask.parentId}` : undefined, `${LIVE_CALL}|${LIVE_SPAWN}`);
+      run.respondToTool(LIVE_CALL, { allow: true });
+      update({
+        sessionUpdate: 'tool_call_update', toolCallId: LIVE_CALL, status: 'completed', locations: [{ path: '/tmp/oc2cwd/d3.txt' }],
+        content: [{ type: 'content', content: { type: 'text', text: 'Created file successfully: d3.txt' } }],
+        rawOutput: { metadata: { truncated: false } }, _meta: meta,
+      });
+      await tick();
+      const nested = toolEvents(events).filter((e) => e.id === LIVE_CALL);
+      assert.deepStrictEqual(nested.map((e) => `${e.kind}:${(e as { parentId?: string }).parentId}`),
+        [`tool-start:${LIVE_SPAWN}`, `tool-update:${LIVE_SPAWN}`, `tool-end:${LIVE_SPAWN}`]);
+      const end = nested[2];
+      assert.strictEqual(end.kind === 'tool-end' ? `${end.ok}|${end.tool?.kind}` : undefined, 'true|file-edit');
+    } finally { await run.dispose(); }
+  });
+
   test("a child's permission ask is never dropped by the pending cap", async () => {
     const { p, run, events, update } = await started();
     try {
