@@ -5,6 +5,7 @@ import { useEffect, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { LayoutMenu } from './layout-menu';
+import { NeedsYouMenu } from './needs-you-menu';
 import { SessionCreateMenu } from './session-create-menu';
 import { StaleTreesDialog } from './stale-trees';
 import { useStore } from '../store';
@@ -27,7 +28,7 @@ export function SessionPicker({ narrow, onReview, onFleet, onHistory }: SessionP
   const root = state.layout.root;
   const horizontal = root.kind === 'split' && root.orientation === 'horizontal';
   // Another device's waiting session cannot be answered from here.
-  const needing = state.sessions.filter((s) => s.remote === undefined && statusView(displayStatus(s)).needsUser).length;
+  const needing = state.sessions.filter((s) => s.remote === undefined && statusView(displayStatus(s)).needsUser);
 
   // One string for both `aria-label` and the tooltip below — a sighted
   // hover and a screen reader hear the same thing, rather than the tooltip
@@ -50,30 +51,25 @@ export function SessionPicker({ narrow, onReview, onFleet, onHistory }: SessionP
 
   return (
     <div className="flex items-center justify-between gap-2 border-b border-border px-2 py-1 text-xs">
+      <div className="flex min-w-0 items-center gap-2">
       <Tooltip>
         <TooltipTrigger
           render={(
             <Button
               variant="outline"
-              size="sm"
-              className="min-w-0 shrink-0"
+              size="icon-sm"
+              className="shrink-0"
               aria-label={historyLabel}
               onClick={onHistory}
             />
           )}
         >
           <HistoryIcon aria-hidden />
-          {/* The count survives the move off the old roster trigger: whether
-              anything needs the user is the one fact this row must keep
-              surfacing, and it is what widens the control. */}
-          {needing > 0 && (
-            <span className="text-primary">
-              {needing} needs you
-            </span>
-          )}
         </TooltipTrigger>
         <TooltipContent>{historyLabel}</TooltipContent>
       </Tooltip>
+      <NeedsYouMenu sessions={needing} />
+      </div>
 
       {/*
         Everything past the roster trigger groups on the row's other edge:

@@ -37,17 +37,29 @@ suite('SessionPicker', () => {
       sessions: [summary('a'), summary('r', { status: 'awaiting-approval', remote })],
       layout: layoutOf(['a']), snapshots: [snapshot('a')], catalog: catalog(), unavailable: [], usage: {},
     });
-    const button = screen.getByRole('button', { name: /Browse session history/ });
-    assert.strictEqual((button.textContent ?? '').includes('needs you'), false);
+    assert.strictEqual(screen.queryByRole('button', { name: /needs you/ }) === null, true);
   });
 
-  test('the history button carries the count of sessions that need the user', () => {
+  test('one waiting session is named, and the control takes focus into its pane', async () => {
     renderApp();
     hydrateAOpen();
     sendFromHost({ t: 'session-status', id: 'a', status: 'awaiting-approval' });
 
-    const button = screen.getByRole('button', { name: /Browse session history/ });
-    assert.strictEqual((button.textContent ?? '').includes('1 needs you'), true);
+    const button = screen.getByRole('button', { name: /needs you: go to it/ });
+    await userEvent.click(button);
+    assert.strictEqual(document.activeElement?.closest('[data-session-id="a"]') !== null, true);
+  });
+
+  test('several waiting sessions are listed by name, and a hidden one is brought into the split', async () => {
+    renderApp();
+    sendFromHost({
+      t: 'hydrate',
+      sessions: [summary('a', { status: 'awaiting-approval', title: 'Fix login' }), summary('b', { status: 'awaiting-approval', title: 'Add tests' })],
+      layout: layoutOf(['a']), snapshots: [snapshot('a')], catalog: catalog(), unavailable: [], usage: {},
+    });
+    await userEvent.click(screen.getByRole('button', { name: '2 need you' }));
+    await userEvent.click(await screen.findByRole('menuitem', { name: 'Session b' }));
+    assert.deepStrictEqual(posted().filter((m) => m.t === 'focus-session'), [{ t: 'focus-session', id: 'b' }]);
   });
 
   test('the working-trees control appears once a sweep names a tree', () => {

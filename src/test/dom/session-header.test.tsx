@@ -52,7 +52,7 @@ suite("SessionHeader status", () => {
     hydrate();
     sendFromHost({ t: "session-status", id: "a", status: "awaiting-approval" });
 
-    screen.getByText(/1 needs you/i);
+    screen.getByRole("button", { name: /needs you: go to it/ });
   });
 
   test("only the header badge is a live region, not the roster count", () => {
@@ -63,7 +63,7 @@ suite("SessionHeader status", () => {
     const badge = screen.getByText("Needs you");
     assert.strictEqual(badge.closest("[aria-live]")?.getAttribute("aria-live"), "polite");
 
-    const rosterCount = screen.getByText(/1 needs you/i);
+    const rosterCount = screen.getByRole("button", { name: /needs you: go to it/ });
     assert.strictEqual(rosterCount.closest("[aria-live]") === null, true);
   });
 
@@ -83,7 +83,7 @@ suite("SessionHeader status", () => {
     renderApp();
     hydrate();
     sendFromHost({ t: "sessions-changed", sessions: [summary("a", { subagents: { running: 1, awaitingApproval: 1 } })] });
-    screen.getByText(/1 needs you/i);
+    screen.getByRole("button", { name: /needs you: go to it/ });
   });
 
   test("the bypass badge is a live region mounted before it has anything to say", () => {

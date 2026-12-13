@@ -115,8 +115,8 @@ export function PermissionCard({
           <ToolBody blocks={request} fullPaths />
         </div>
         <div className="flex gap-2">
-          <Button size="sm" disabled aria-label={`Deny ${name} (unavailable)`}>Deny</Button>
-          <Button variant="outline" size="sm" disabled aria-label={`Allow ${name} (unavailable)`}>Allow</Button>
+          <Button variant="outline" size="sm" disabled aria-label={`Deny ${name} (unavailable)`}>Deny</Button>
+          <Button size="sm" disabled aria-label={`Allow ${name} (unavailable)`}>Allow</Button>
         </div>
       </div>
     );
@@ -187,13 +187,11 @@ export function PermissionCard({
         <PermissionMetaDetail meta={item.meta} />
         <ToolBody blocks={tool.kind === "mcp" ? request.filter((b) => !(b.kind === "field" && (b.label === "server" || b.label === "tool"))) : request} clamp={{ head: 4, tail: 2 }} fullPaths />
       </div>
-      {/* Deny is the safe, reversible-feeling choice: it comes first in DOM
-          and tab order, and Allow — the consequential, irreversible-feeling
-          action — is deliberately not styled with solid-primary emphasis,
-          so it isn't both the most prominent control and the first tab
-          stop. Neither button autofocuses. */}
+      {/* Allow is what the user answers most, so it carries the fill; Deny stays first in tab
+          order so the first stop is the safe one. Neither button autofocuses. */}
       <div className="flex gap-2">
         <Button
+          variant="outline"
           size="sm"
           disabled={answered}
           onClick={() => decide(false)}
@@ -202,7 +200,6 @@ export function PermissionCard({
           Deny
         </Button>
         <Button
-          variant="outline"
           size="sm"
           disabled={answered}
           onClick={() => decide(true)}
