@@ -27,9 +27,11 @@ export interface ToolMapper {
    * which child session it got — opencode's own convention
    * (`rawOutput.metadata.sessionId` on the `task` tool's completed frame).
    * Optional: a vendor with no subagent concept, or no ACP-visible way to
-   * name one, omits it.
+   * name one, omits it. `background` marks a child that keeps running after
+   * the tool call completes.
    */
-  subagentSpawn?(update: Record<string, unknown>): { taskToolCallId: string; childSessionId: string } | undefined;
+  subagentSpawn?(update: Record<string, unknown>):
+    { taskToolCallId: string; childSessionId: string; background?: boolean } | undefined;
 }
 
 const textOf = (content: unknown): string | undefined => {

@@ -1,6 +1,6 @@
 import type { AcpToolCall } from '../acp/map-updates';
 import type { ToolCall } from '../types';
-import { openCodeTools } from './map-tools';
+import { openCodeTools } from '../opencode2/map-tools';
 
 /**
  * The four `ToolPart`/`ToolState` shapes opencode's own SDK publishes on its

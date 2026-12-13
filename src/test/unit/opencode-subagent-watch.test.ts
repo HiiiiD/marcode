@@ -2,7 +2,7 @@ import * as assert from 'node:assert/strict';
 import { suite, test } from 'mocha';
 import { SubagentWatch, type SubagentSdk } from '../../providers/opencode/subagent-watch';
 import type { AgentEvent } from '../../providers/types';
-import { createOpenCodeTools } from '../../providers/opencode/map-tools';
+import { createOpenCodeTools } from '../../providers/opencode2/map-tools';
 
 /** A scripted `SubagentSdk` — feeds a fixed event list, records `permission.reply` calls. */
 function fakeSdk(payloads: unknown[]): { sdk: SubagentSdk; replies: unknown[] } {

@@ -4,15 +4,15 @@ import { PassThrough } from 'node:stream';
 import { connectAcp, CLIENT_CAPABILITIES, PROTOCOL_VERSION, type AcpChild } from '../acp/acp-client';
 import { modelConfigId, toEffort, toModels, type ConfigOption } from '../acp/config-options';
 import { AcpRun } from '../acp/acp-run';
-import { openCodeModeId } from './map-modes';
+import { openCodeModeId } from '../opencode2/map-modes';
 import { postForkSession } from './fork-session';
 import { postMoveSession, waitForServer, type MoveFetch } from './move-session';
-import { createOpenCodeTools } from './map-tools';
+import { createOpenCodeTools } from '../opencode2/map-tools';
 import { reserveLoopbackPort } from './reserve-port';
 import { listOpenCodeSkillNames } from './skill-names';
 import { SubagentWatch } from './subagent-watch';
 import { toOpenCodeStatuses } from './map-mcp-status';
-import { findRepoRoot, OpenCodeMcpConfig } from './mcp-config';
+import { findRepoRoot, OpenCodeMcpConfig } from '../opencode2/mcp-config';
 import { withTimeout } from '../../shared/with-timeout';
 import {
   localVersion, githubLatestVersion, type ExecVersionFn, type FetchFn, type UpdateInfo,

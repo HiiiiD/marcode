@@ -200,21 +200,27 @@ export function toToolOutput(c: AcpToolCall, servers: readonly string[] = []): T
 }
 
 /**
- * OpenCode's `task` tool answers with the child session it ran in, under
- * `rawOutput.metadata.sessionId` — the only point the ACP wire ever names a
- * subagent's own session. Narrowed defensively rather than cast: the
- * overwhelming majority of completed calls carry no `metadata.sessionId` at
- * all and must be a silent no-op.
+ * OpenCode's subagent tool answers with the child session it ran in — v1's
+ * `task` under `rawOutput.metadata.sessionId`, v2's `subagent` under
+ * `sessionID` — the only point the ACP wire ever names a subagent's own
+ * session. Narrowed defensively: nearly every completed call carries neither
+ * and must be a silent no-op. v2 runs the child in the background and says so
+ * in the completed text.
  */
-function subagentSpawn(update: Record<string, unknown>): { taskToolCallId: string; childSessionId: string } | undefined {
+const BACKGROUND_PREFIX = 'The subagent is working in the background';
+
+function subagentSpawn(
+  update: Record<string, unknown>,
+): { taskToolCallId: string; childSessionId: string; background: boolean } | undefined {
   if (update.sessionUpdate !== 'tool_call_update' || update.status !== 'completed') { return undefined; }
   const toolCallId = update.toolCallId;
-  const rawOutput = update.rawOutput as { metadata?: { sessionId?: unknown } } | undefined;
-  const childSessionId = rawOutput?.metadata?.sessionId;
-  if (typeof toolCallId === 'string' && typeof childSessionId === 'string') {
-    return { taskToolCallId: toolCallId, childSessionId };
-  }
-  return undefined;
+  const metadata = (update.rawOutput as { metadata?: { sessionId?: unknown; sessionID?: unknown } } | undefined)?.metadata;
+  const childSessionId = metadata?.sessionId ?? metadata?.sessionID;
+  if (typeof toolCallId !== 'string' || typeof childSessionId !== 'string') { return undefined; }
+  const text = Array.isArray(update.content)
+    ? (update.content as ContentBlock[]).map((b) => b?.content?.text ?? '').join('')
+    : '';
+  return { taskToolCallId: toolCallId, childSessionId, background: text.startsWith(BACKGROUND_PREFIX) };
 }
 
 export const openCodeTools: ToolMapper = { call: toToolCall, output: toToolOutput, subagentSpawn };

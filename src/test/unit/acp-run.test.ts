@@ -2,8 +2,8 @@ import * as assert from 'assert';
 import { PassThrough } from 'node:stream';
 import * as frames from '../fixtures/opencode-acp-frames.json';
 import { AcpRun } from '../../providers/acp/acp-run';
-import { openCodeModeId } from '../../providers/opencode/map-modes';
-import { createOpenCodeTools, openCodeTools } from '../../providers/opencode/map-tools';
+import { openCodeModeId } from '../../providers/opencode2/map-modes';
+import { createOpenCodeTools, openCodeTools } from '../../providers/opencode2/map-tools';
 import type { AgentEvent } from '../../providers/types';
 
 /** A scripted ACP agent. `sent` records what the run wrote; `emit` pushes a

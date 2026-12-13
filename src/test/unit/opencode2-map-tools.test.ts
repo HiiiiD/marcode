@@ -1,6 +1,6 @@
 import * as assert from 'assert';
 import * as frames from '../fixtures/opencode-acp-frames.json';
-import { createOpenCodeTools, toToolCall, toToolOutput } from '../../providers/opencode/map-tools';
+import { createOpenCodeTools, openCodeTools, toToolCall, toToolOutput } from '../../providers/opencode2/map-tools';
 import type { AcpToolCall } from '../../providers/acp/map-updates';
 
 suite('opencode toToolCall', () => {
@@ -308,5 +308,35 @@ suite('opencode toToolOutput', () => {
       content: [{ type: 'content', content: { type: 'text', text: '[{"content":"Ship it"}]' } }],
     } as unknown as AcpToolCall;
     assert.deepStrictEqual(toToolOutput(call), { kind: 'none' });
+  });
+});
+
+suite('opencode2 subagent tool', () => {
+  const id = 'call_10137e52b1dc48eb8893e3fcbb2a7ba7';
+  const v2InProgress = {"toolCallId":id,"kind":"think","status":"in_progress","title":"subagent","locations":[],"rawInput":{"agent":"general","description":"Read a.txt","prompt":"Read the file a.txt in the current working directory and report its complete contents back to me. Do not modify any files."},"sessionUpdate":"tool_call_update"};
+  const v2Completed = {"toolCallId":id,"status":"completed","content":[{"content":{"text":"The subagent is working in the background (sessionID: ses_d8f781692ffeUeVP7VCLzGchhS). You will receive a <background-result kind=\"subagent\"> message when it goes idle, and again after each later round of work.","type":"text"},"type":"content"}],"locations":[],"rawOutput":{"metadata":{"sessionID":"ses_d8f781692ffeUeVP7VCLzGchhS"}},"sessionUpdate":"tool_call_update"};
+  const v1Completed = {"toolCallId":"call_v1","status":"completed","content":[{"content":{"text":"done","type":"text"},"type":"content"}],"locations":[],"rawOutput":{"metadata":{"sessionId":"ses_v1child"}},"sessionUpdate":"tool_call_update"};
+
+  test('v2 completed subagent frame names the child and is background', () => {
+    assert.deepStrictEqual(openCodeTools.subagentSpawn?.(v2Completed), {
+      taskToolCallId: id, childSessionId: 'ses_d8f781692ffeUeVP7VCLzGchhS', background: true,
+    });
+  });
+
+  test('v1 completed task frame is not background', () => {
+    assert.deepStrictEqual(openCodeTools.subagentSpawn?.(v1Completed), {
+      taskToolCallId: 'call_v1', childSessionId: 'ses_v1child', background: false,
+    });
+  });
+
+  test('a completed frame with no metadata is no spawn', () => {
+    assert.strictEqual(openCodeTools.subagentSpawn?.({ ...v2Completed, rawOutput: {} }), undefined);
+  });
+
+  test('v2 subagent in_progress classifies like v1 task', () => {
+    const v1 = toToolCall({ ...v2InProgress, title: 'task' } as AcpToolCall);
+    const v2 = toToolCall(v2InProgress as AcpToolCall);
+    assert.strictEqual(v2.kind, v1.kind);
+    assert.strictEqual(v2.label, 'subagent');
   });
 });
