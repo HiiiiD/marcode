@@ -256,9 +256,15 @@ export class OpenCode2Provider implements AgentProvider {
         notify(`opencode2 acp failed to start (${err instanceof Error ? err.message : String(err)})`);
         return;
       }
-      real.onFailure?.((reason) => { notify(reason); });
-      real.stdout.pipe(stdout);
-      stdin.pipe(real.stdin);
+      const child = real;
+      // A child that died mid-write raises EPIPE on its stdin; its exit is what reports the failure.
+      child.stdin.on('error', () => {});
+      child.onFailure?.((reason) => {
+        stdin.unpipe(child.stdin);
+        notify(reason);
+      });
+      child.stdout.pipe(stdout);
+      stdin.pipe(child.stdin);
     })();
     return {
       stdin, stdout,

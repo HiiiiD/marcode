@@ -112,6 +112,25 @@ suite('OpenCode2Provider', () => {
     assert.deepStrictEqual(p.listModels(), []);
   });
 
+  test('an EPIPE on the real child stdin is swallowed, and a failed child is unpiped', async () => {
+    const realStdin = new PassThrough();
+    let fail: (reason: string) => void = () => {};
+    const p = new OpenCode2Provider({
+      binPath: 'oc2',
+      spawn: () => ({
+        stdin: realStdin, stdout: new PassThrough(), kill: () => {},
+        onFailure: (cb: (reason: string) => void) => { fail = cb; },
+      }),
+    });
+    const run = p.start({ cwd: '/w', permissionMode: 'default', sessionId: 'x' });
+    for (let i = 0; i < 100 && realStdin.listenerCount('unpipe') === 0; i++) { await new Promise((r) => setTimeout(r, 5)); }
+    assert.strictEqual(realStdin.listenerCount('unpipe') > 0, true);
+    assert.doesNotThrow(() => realStdin.emit('error', Object.assign(new Error('write EPIPE'), { code: 'EPIPE' })));
+    fail('opencode2 acp exited (code 1)');
+    assert.strictEqual(realStdin.listenerCount('unpipe'), 0);
+    await run.dispose();
+  });
+
   test('start() spawns with OPENCODE2_HOME expanded to XDG vars', async () => {
     const s = scripted();
     const p = new OpenCode2Provider({
