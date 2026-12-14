@@ -16,6 +16,7 @@ import { ToolCard } from './tool-card';
 import { TranscriptItemShell } from './transcript-item-shell';
 import { shouldOfferLogin } from '../lib/provider-login';
 import { usePost, useStore } from '../store';
+import type { FoldedApproval } from '../../client-core/fold-approvals';
 import type { FileRef, SessionId, SessionRef, TranscriptItem } from '../../protocol/messages';
 
 /**
@@ -23,9 +24,11 @@ import type { FileRef, SessionId, SessionRef, TranscriptItem } from '../../proto
  * any re-render here re-parses every Markdown block in every pane.
  */
 export const TranscriptItemView = memo(function TranscriptItemView({
-  item, more, sessionId,
+  item, more, approval, sessionId,
 }: {
   item: TranscriptItem;
+  /** An answered permission folded into this tool row. */
+  approval?: FoldedApproval;
   /** Identical consecutive tool calls folded into this row. */
   more?: Extract<TranscriptItem, { role: 'tool' }>[];
   sessionId: SessionId;
@@ -56,7 +59,7 @@ export const TranscriptItemView = memo(function TranscriptItemView({
       return (item.tool.kind === 'subagent' && item.tool.action !== 'message')
         || (item.children && item.children.length > 0)
         ? <SubagentCard item={item} sessionId={sessionId} />
-        : <ToolCard item={item} more={more} />;
+        : <ToolCard item={item} more={more} approval={approval?.state} approvalNotes={approval?.notes} />;
 
     case 'error':
       return <ErrorItem item={item} sessionId={sessionId} />;

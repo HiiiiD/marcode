@@ -31,13 +31,15 @@ const GLYPHS: Record<ToolGlyph, typeof TerminalIcon> = {
 };
 
 export function ToolCard({
-  item, more, defaultOpen = false, streaming = false, approval,
+  item, more, defaultOpen = false, streaming = false, approval, approvalNotes,
 }: {
   item: ToolItem;
   /** Further calls folded into this row: identical consecutive calls read as one line with a count. */
   more?: ToolItem[];
   /** Set when this row is the record of an approval: the row is the tool's own, plus a check (allowed) or a cross (denied). */
   approval?: 'allowed' | 'denied';
+  /** The decision's reason and the backend's notes on it, shown under the call's own result. */
+  approvalNotes?: readonly string[];
   /** Starts expanded: a command the user ran themselves wants its output in view. */
   defaultOpen?: boolean;
   /** Shows text output while the call is still running (a live shell command). */
@@ -113,6 +115,7 @@ export function ToolCard({
 
       <TraceCollapsibleContent inset className="flex flex-col gap-3">
         {all.map((call, i) => <ToolDetail key={call.id} item={call} streaming={streaming} nth={all.length > 1 ? i : undefined} />)}
+        {approvalNotes && approvalNotes.length > 0 && <ToolBody blocks={approvalNotes.map((text) => ({ kind: 'note' as const, text }))} />}
       </TraceCollapsibleContent>
     </TraceCollapsible>
   );

@@ -28,7 +28,7 @@ export function groupSubagents(items: TranscriptItem[]): TranscriptEntry[] {
   return out.map((e) => (e.kind === 'group' && e.items.length === 1 ? { kind: 'item', item: e.items[0] } : e));
 }
 
-const isPlainTool = (item: TranscriptItem): item is ToolItem =>
+export const isPlainTool = (item: TranscriptItem): item is ToolItem =>
   item.role === 'tool' && !(item.tool.kind === 'subagent' && item.tool.action !== 'message') && !(item.children && item.children.length > 0);
 
 const runKey = (item: ToolItem) => {
@@ -38,15 +38,16 @@ const runKey = (item: ToolItem) => {
 
 /**
  * Folds consecutive identical tool calls (three edits to one file, five reads of one path) into a single entry, so a
- * run of repetition reads as one line with a count instead of a stack of identical rows.
+ * run of repetition reads as one line with a count instead of a stack of identical rows. Ids in `apart` never fold:
+ * a row carrying an approval mark would hide its neighbours' decisions.
  */
-export function mergeToolRuns(entries: TranscriptEntry[]): TranscriptEntry[] {
+export function mergeToolRuns(entries: TranscriptEntry[], apart: ReadonlySet<string> = new Set()): TranscriptEntry[] {
   const out: TranscriptEntry[] = [];
   for (const entry of entries) {
     const prev = out[out.length - 1];
     if (
       entry.kind === 'item' && isPlainTool(entry.item) && prev?.kind === 'item' && isPlainTool(prev.item)
-      && runKey(prev.item) === runKey(entry.item)
+      && !apart.has(entry.item.id) && !apart.has(prev.item.id) && runKey(prev.item) === runKey(entry.item)
     ) {
       prev.more = [...(prev.more ?? []), entry.item];
     } else {

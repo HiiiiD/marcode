@@ -5,6 +5,7 @@ import { useStore } from '../store';
 import { folderName } from '../format';
 import type { PermissionMeta, SessionId, TranscriptItem } from '../../protocol/messages';
 import { requestTitle } from '../lib/permission-copy';
+import { approvalNotes } from '../../client-core/fold-approvals';
 import { Markdown } from './markdown';
 import { ToolBody } from './tool-body';
 import { ToolCard } from './tool-card';
@@ -75,8 +76,7 @@ export function PermissionCard({
 
   if (item.state !== 'pending') {
     // What the backend and the user said about it rides along as the row's expandable result.
-    const m = item.meta;
-    const settledNotes = [item.reason, m?.title, m?.description, m?.decisionReason, m?.blockedPath].filter(Boolean).join('\n');
+    const settledNotes = approvalNotes(item).join('\n');
     // The tool's own row, unchanged, with a check (or a cross) on it: an approved call reads exactly as the call does.
     return (
       <ToolCard

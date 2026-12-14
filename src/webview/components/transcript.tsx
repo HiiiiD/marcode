@@ -12,6 +12,7 @@ import type { PaneState } from '../reducer';
 import { isLivePrompt } from '../lib/pending-prompts';
 import { splitNestedMessages } from '../lib/nested-messages';
 import { groupSubagents, mergeToolRuns } from '../../client-core/subagent-groups';
+import { foldApprovals } from '../../client-core/fold-approvals';
 import { beatOf, gapAbove } from '../lib/rhythm';
 
 export function Transcript({
@@ -67,7 +68,9 @@ export function Transcript({
               </Button>
             )}
             {(() => {
-              const entries = mergeToolRuns(groupSubagents(nested.main.filter((item) => !isLivePrompt(item, pane))));
+              const shown = nested.main.filter((item) => !isLivePrompt(item, pane));
+              const { approvals, folded } = foldApprovals(shown);
+              const entries = mergeToolRuns(groupSubagents(shown.filter((item) => !folded.has(item.id))), new Set(approvals.keys()));
               const beatAt = (i: number, edge: 'first' | 'last' = 'first') => {
                 const e = entries[i];
                 return e === undefined ? undefined : e.kind === 'group' ? 'machine' as const : beatOf(e.item, edge);
@@ -80,7 +83,7 @@ export function Transcript({
                   </MessageScrollerItem>
                 ) : (
                   <MessageScrollerItem key={entry.item.id} messageId={entry.item.id} className={gap}>
-                    <TranscriptItemView item={entry.item} more={entry.more} sessionId={pane.summary.id} />
+                    <TranscriptItemView item={entry.item} more={entry.more} approval={approvals.get(entry.item.id)} sessionId={pane.summary.id} />
                   </MessageScrollerItem>
                 );
               });

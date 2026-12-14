@@ -20,4 +20,9 @@ suite('mergeToolRuns', () => {
     ]));
     assert.deepStrictEqual(out.map((e) => (e.kind === 'item' ? e.item.id : e.id)), ['1', '2', 'x', '3']);
   });
+
+  test('never folds a row that carries an approval mark', () => {
+    const out = mergeToolRuns(groupSubagents([edit('1', '/a.ts'), edit('2', '/a.ts'), edit('3', '/a.ts')]), new Set(['2']));
+    assert.deepStrictEqual(out.map((e) => (e.kind === 'item' ? e.item.id : e.id)), ['1', '2', '3']);
+  });
 });

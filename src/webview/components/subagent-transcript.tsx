@@ -6,6 +6,7 @@ import { ChevronLeftIcon } from 'lucide-react';
 import { PermissionCard } from './permission-card';
 import { ToolCard } from './tool-card';
 import { subagentLabel } from '../../client-core/subagent-window';
+import { foldApprovals } from '../../client-core/fold-approvals';
 import type { SessionId, TranscriptItem } from '../../protocol/messages';
 
 type ToolItem = Extract<TranscriptItem, { role: 'tool' }>;
@@ -44,6 +45,7 @@ export function SubagentTranscript({
   title: string;
 }) {
   const children = item.children ?? [];
+  const { approvals, folded } = foldApprovals(children);
   const model = item.tool.kind === 'subagent' ? item.tool.model : undefined;
   return (
     <div className="flex h-full flex-col">
@@ -67,12 +69,12 @@ export function SubagentTranscript({
         <MessageScroller className="h-full">
           <MessageScrollerViewport className="px-2">
             <MessageScrollerContent className="justify-end gap-2">
-              {children.map((child) => (
+              {children.filter((child) => !folded.has(child.id)).map((child) => (
                 <MessageScrollerItem key={child.id} messageId={child.id}>
                   {child.role === 'permission' ? (
                     <PermissionCard item={child} sessionId={sessionId} />
                   ) : child.role === 'tool' ? (
-                    <ToolCard item={child} />
+                    <ToolCard item={child} approval={approvals.get(child.id)?.state} approvalNotes={approvals.get(child.id)?.notes} />
                   ) : null}
                 </MessageScrollerItem>
               ))}
