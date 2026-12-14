@@ -1,18 +1,18 @@
 # Marcode host settings
 
-These settings live in `~/.marcode/config.json` (override the directory with `MARCODE_HOME`). Run **Marcode: Open Config File** to edit it. A change takes a window reload. Keys are nested by the dotted id, minus the `marcode.` prefix (for example `memory.enabled` is `{ "memory": { "enabled": true } }`); `codex.path` and `opencode.path` are `codexPath` and `opencodePath`.
+These settings live in `~/.marcode/config.json` (override the directory with `MARCODE_HOME`). Run **Marcode: Open Config File** to edit it. A change takes a window reload. Keys are nested by the dotted id, minus the `marcode.` prefix (for example `memory.enabled` is `{ "memory": { "enabled": true } }`); `codex.path`, `opencode.path` and `opencode2.path` are `codexPath`, `opencodePath` and `opencode2Path`.
 
 ## `enabledProviders`
 
 Which agent providers this window registers. A provider left out is not probed and does not appear in the panel. Takes effect after a window reload.
 
-Default: `["claude","codex","opencode"]`
+Default: `["claude","codex","opencode2"]`
 
 ## `providerInstances`
 
 Extra named instances of an existing provider kind — e.g. a second Claude account, or an OpenCode instance pointed at a different config/provider. Non-secret only; secrets stay in OS env vars referenced by `envMap`. Takes effect after a window reload.
 
-Each entry takes `id`, `kind` (`claude`, `codex` or `opencode`), `displayName`, and optionally `binPath` and `envMap`. Two optional keys give an instance its own mark, so it is not drawn with the same logo as every other instance of its kind: `icon` (one or two characters, such as an emoji or a letter) and `color` (`#rrggbb`, the mark's colour; it needs `icon`). The mark shows before a pane's name whenever more than one provider is configured, and on subagent cards.
+Each entry takes `id`, `kind` (`claude`, `codex`, `opencode` or `opencode2`), `displayName`, and optionally `binPath` and `envMap`. Two optional keys give an instance its own mark, so it is not drawn with the same logo as every other instance of its kind: `icon` (one or two characters, such as an emoji or a letter) and `color` (`#rrggbb`, the mark's colour; it needs `icon`). The mark shows before a pane's name whenever more than one provider is configured, and on subagent cards. An `opencode2` instance may also set `OPENCODE2_HOME` in its `envMap` to point at a separate OpenCode 2 data directory.
 
 ```json
 { "providerInstances": [{ "id": "claude-work", "kind": "claude", "displayName": "Claude (work)", "icon": "W", "color": "#2f81f7" }] }
@@ -41,6 +41,12 @@ Default: `""`
 ## `opencode.path`
 
 Path to the opencode binary. Empty means use opencode from PATH.
+
+Default: `""`
+
+## `opencode2.path`
+
+Path to the OpenCode 2 binary. Empty means use `opencode2` from PATH.
 
 Default: `""`
 

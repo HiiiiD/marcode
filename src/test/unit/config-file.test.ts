@@ -12,7 +12,7 @@ suite('config-file', () => {
 
   test('a missing file loads as the defaults without a warning', async () => {
     const { config, warnings } = await loadConfig(file);
-    assert.deepStrictEqual(config.enabledProviders, ['claude', 'codex', 'opencode']);
+    assert.deepStrictEqual(config.enabledProviders, ['claude', 'codex', 'opencode2']);
     assert.deepStrictEqual(warnings, []);
   });
 
@@ -51,17 +51,17 @@ suite('config-file', () => {
     await fs.writeFile(file, '{ "enabledProviders": [');
     const { config, warnings } = await loadConfig(file);
     assert.strictEqual(warnings.length, 1);
-    assert.deepStrictEqual(config.enabledProviders, ['claude', 'codex', 'opencode']);
+    assert.deepStrictEqual(config.enabledProviders, ['claude', 'codex', 'opencode2']);
   });
 
   test('seeding writes only explicit legacy values, and never overwrites', async () => {
     const wrote = await seedConfigFile(file, {
-      enabledProviders: ['claude'], 'codex.path': '', 'opencode.path': '/o', 'memory.enabled': false, 'review.fileCap': 700,
+      enabledProviders: ['claude'], 'codex.path': '', 'opencode.path': '/o', 'opencode2.path': '/o2', 'memory.enabled': false, 'review.fileCap': 700,
     });
     assert.strictEqual(wrote, true);
     const raw = JSON.parse(await fs.readFile(file, 'utf8')) as Record<string, unknown>;
     assert.deepStrictEqual(raw, {
-      enabledProviders: ['claude'], opencodePath: '/o', memory: { enabled: false }, review: { fileCap: 700 },
+      enabledProviders: ['claude'], opencodePath: '/o', opencode2Path: '/o2', memory: { enabled: false }, review: { fileCap: 700 },
     });
     assert.strictEqual(await seedConfigFile(file, { enabledProviders: ['codex'] }), false);
     assert.deepStrictEqual((await loadConfig(file)).config.enabledProviders, ['claude']);

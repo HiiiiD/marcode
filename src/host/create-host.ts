@@ -8,6 +8,8 @@ import { ClaudeProvider } from '../providers/claude/claude-provider';
 import { CodexProvider } from '../providers/codex/codex-provider';
 import { FakeProvider } from '../providers/fake/fake-provider';
 import { OpenCodeProvider } from '../providers/opencode/opencode-provider';
+import { OpenCode2Provider } from '../providers/opencode2/opencode2-provider';
+import { expandOpenCode2Home } from '../providers/opencode2/home-env';
 import type { AgentProvider, SelfControlMcpConfig } from '../providers/types';
 import { validateSummarizer, type SummarizerTarget } from '../shared/memory-settings';
 import {
@@ -251,7 +253,7 @@ export async function createHost(opts: CreateHostOptions): Promise<HostHandle> {
     config.providerInstances, KNOWN_PROVIDER_IDS,
   );
   for (const warning of instanceWarnings) { notify.warn(warning); }
-  const kindOf: Record<string, ProviderInstanceKind> = { claude: 'claude', codex: 'codex', opencode: 'opencode' };
+  const kindOf: Record<string, ProviderInstanceKind> = { claude: 'claude', codex: 'codex', opencode: 'opencode', opencode2: 'opencode2' };
   for (const cfg of instanceConfigs) { kindOf[cfg.id] = cfg.kind; }
   const { prompts: systemPrompts, warnings: systemPromptWarnings } = validateSystemPrompts(config.systemPrompts, kindOf);
   for (const warning of systemPromptWarnings) { notify.warn(warning); }
@@ -269,6 +271,10 @@ export async function createHost(opts: CreateHostOptions): Promise<HostHandle> {
     ? new OpenCodeProvider({ binPath: config.opencodePath, selfControlMcp: selfControlConfig })
     : undefined;
   if (openCodeProvider) { providers.set('opencode', openCodeProvider); }
+  const openCode2Provider = enabled.has('opencode2')
+    ? new OpenCode2Provider({ binPath: config.opencode2Path, selfControlMcp: selfControlConfig, loginKind: 'oauth' })
+    : undefined;
+  if (openCode2Provider) { providers.set('opencode2', openCode2Provider); }
   if (enabled.has('fake')) { providers.set('fake', new FakeProvider(
     (text) => (text.includes('permission fixture')
       ? [{
@@ -317,6 +323,12 @@ export async function createHost(opts: CreateHostOptions): Promise<HostHandle> {
     loginRecipes.set('codex', { terminalName: 'Codex login', command: 'codex login', env: process.env });
   }
 
+  if (openCode2Provider) {
+    loginRecipes.set('opencode2', {
+      terminalName: 'OpenCode 2 login', command: `${config.opencode2Path ?? 'opencode2'} auth login`, env: process.env,
+    });
+  }
+
   for (const cfg of instanceConfigs) {
     const resolvedEnv = resolveEnvMap(cfg.envMap, process.env);
     // resolveEnvMap silently omits any subprocess var whose named OS var is unset;
@@ -352,6 +364,18 @@ export async function createHost(opts: CreateHostOptions): Promise<HostHandle> {
         command: codexLoginCommand(cfg.binPath, resolvedEnv),
         env: mergedEnv,
       });
+    } else if (cfg.kind === 'opencode2') {
+      providers.set(cfg.id, new OpenCode2Provider({
+        id: cfg.id, displayName: cfg.displayName, binPath: cfg.binPath,
+        env: mergedEnv, selfControlMcp: selfControlConfig, loginKind,
+      }));
+      if (loginKind === 'oauth') {
+        loginRecipes.set(cfg.id, {
+          terminalName: `${cfg.displayName} login`,
+          command: `${cfg.binPath ?? 'opencode2'} auth login`,
+          env: expandOpenCode2Home(mergedEnv),
+        });
+      }
     } else {
       providers.set(cfg.id, new OpenCodeProvider({
         id: cfg.id, displayName: cfg.displayName, binPath: cfg.binPath,

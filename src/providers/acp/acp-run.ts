@@ -11,7 +11,7 @@ import { CLIENT_CAPABILITIES, connectAcp, PROTOCOL_VERSION, type AcpChild } from
 import { currentModelId, effortConfigId, modelConfigId, toModeIds, type ConfigOption } from './config-options';
 import {
   ToolCallLog, toAgentEvents, toContextBreakdown,
-  type AcpToolCall, type ToolMapper,
+  type AcpToolCall, type ChildSessionRef, type ToolMapper,
 } from './map-updates';
 import { autoDecision, chooseOption, type PermissionOption, type PermissionOutcome } from './permissions';
 
@@ -33,6 +33,28 @@ interface AcpConnection {
 }
 
 interface PromptUsage { inputTokens: number; outputTokens: number }
+
+/**
+ * A vendor's own reading of whether an agent session is still working, for
+ * what ACP never marks: a background child's end, and the end of a turn the
+ * agent started by itself. `'unknown'` means it could not tell.
+ */
+export interface BackgroundWatch {
+  waitIdle(agentSessionId: string, signal: AbortSignal): Promise<'idle' | 'unknown'>;
+  stop(agentSessionId: string): Promise<void>;
+  dispose(): void;
+}
+
+/** The run's fallback timers (unprompted-turn quiet end, child buffer expiry), injectable so tests need not wait them out. */
+export interface RunTimer {
+  set(fn: () => void, ms: number): unknown;
+  clear(handle: unknown): void;
+}
+
+const realTimer: RunTimer = {
+  set: (fn, ms) => setTimeout(fn, ms),
+  clear: (handle) => { clearTimeout(handle as NodeJS.Timeout); },
+};
 
 export interface AcpRunOptions {
   cwd: string;
@@ -96,6 +118,13 @@ export interface AcpRunOptions {
    * for the same correlation may treat this as a fallback.
    */
   onSubagentSpawned?: (taskToolCallId: string, childSessionId: string) => void;
+  /**
+   * Turns on tracking of background children (a spawn whose `subagentSpawn`
+   * says `background`) and of unprompted turns: parent output with no prompt
+   * in flight. Absent, neither is tracked.
+   */
+  background?: BackgroundWatch;
+  timer?: RunTimer;
 }
 
 /**
@@ -121,6 +150,33 @@ function mcpServersFor(config: SelfControlMcpConfig | undefined, sessionId: Sess
  * an unconditional `await` on the reply is a session that never comes up.
  */
 const LOAD_IDLE_MS = 2000;
+
+/** Per child not yet tied to a spawning call; beyond it, later events are dropped (never a permission ask). */
+const MAX_PENDING_CHILD_EVENTS = 200;
+
+/** A child whose spawn is not seen by then is shown top-level, so an ask it buffered can be answered. */
+const PENDING_CHILD_EXPIRY_MS = 60_000;
+
+const CHILD_TOOL_UPDATES = new Set(['tool_call', 'tool_call_update']);
+
+/** Parent updates that are a turn's output; only these open an unprompted turn. */
+const TURN_UPDATES = new Set(['agent_message_chunk', 'agent_thought_chunk', 'tool_call', 'tool_call_update', 'plan']);
+
+/** With no idle reading, an unprompted turn ends after this long without parent output. */
+const QUIET_END_MS = 5000;
+
+interface UnpromptedTurn {
+  abort: AbortController;
+  timer: unknown;
+  quietPassed: boolean;
+  watchGaveUp: boolean;
+}
+
+function withoutTitlePrefix<T extends { title?: unknown }>(update: T, child: ChildSessionRef): T {
+  const prefix = child.titlePrefix;
+  if (!prefix || typeof update.title !== 'string' || !update.title.startsWith(prefix)) { return update; }
+  return { ...update, title: update.title.slice(prefix.length) };
+}
 
 /** Same async-iterable pattern as `CodexRun`'s — the house idiom for an `AgentRun.events`. */
 class EventChannel implements AsyncIterable<AgentEvent> {
@@ -253,6 +309,18 @@ export class AcpRun implements AgentRun {
 
   /** One session's tool calls, folded across the partial frames that describe them. */
   private readonly calls = new ToolCallLog();
+  /** A child session's id → the tool call that spawned it, from `tools.subagentSpawn`. */
+  private readonly childParents = new Map<string, string>();
+  /** A child's events that arrived before its spawning call was known, with the expiry that flushes them. */
+  private readonly pendingChild = new Map<string, { events: AgentEvent[]; expiry: unknown }>();
+  /** Children whose spawn never showed in time; their events go top-level until it does. */
+  private readonly orphanChildren = new Set<string>();
+  /** Children stopped by `interrupt()`; their asks are refused until the next prompt. */
+  private readonly stoppedChildren = new Set<string>();
+  /** Background children still running, each with the abort for its idle watch. */
+  private readonly backgroundChildren = new Map<string, AbortController>();
+  private unprompted: UnpromptedTurn | undefined;
+
   async contextBreakdown(): Promise<ContextBreakdown> {
     if (this.opts.contextBreakdown) {
       await this.startup;
@@ -464,23 +532,83 @@ export class AcpRun implements AgentRun {
   // ------------------------------------------------------------- incoming
 
   private onSessionUpdate(params: unknown): void {
+    if (this.disposed) { return; }
     if (this.loading) { this.armLoadTimer(); }
     const p = (params ?? {}) as { sessionId?: string; update?: Record<string, unknown> };
     if (!p.update) { return; }
     // One connection serves one session here, but a stray id is still not ours.
     if (p.sessionId !== this.sessionId) { return; }
 
+    const child = this.opts.tools.childSession?.(p.update);
+    if (child) {
+      this.onChildUpdate(p.update, child);
+      return;
+    }
     if (p.update.sessionUpdate === 'usage_update') {
       this.captureUsage(p.update as { used?: unknown; size?: unknown });
       return;
     }
     // Replay is transcript history, but its usage snapshot is still current.
     if (this.loading) { return; }
+    const watch = this.opts.background;
+    if (watch && this.inflight === 0 && TURN_UPDATES.has(p.update.sessionUpdate as string)) {
+      this.noteUnprompted(watch);
+    }
     for (const event of toAgentEvents(p.update, this.opts.tools, this.calls)) {
       if (event.kind === 'invocables') { this.classifyCommands(event.entries); }
       this.events.push(event);
     }
     this.detectSubagentSpawn(p.update);
+  }
+
+  /**
+   * Only a child's tool calls surface, nested under the call that spawned it.
+   * Its text, thoughts and usage are not this session's reply or context.
+   */
+  private onChildUpdate(raw: Record<string, unknown>, child: ChildSessionRef): void {
+    if (this.loading || !CHILD_TOOL_UPDATES.has(raw.sessionUpdate as string)) { return; }
+    const update = withoutTitlePrefix(raw, child);
+    for (const event of toAgentEvents(update, this.opts.tools, this.calls)) {
+      this.emitChild(child.childSessionId, event);
+    }
+    // A child can spawn its own child; that one nests under this call.
+    this.detectSubagentSpawn(update);
+  }
+
+  private emitChild(childSessionId: string, event: AgentEvent): void {
+    const parentId = this.childParents.get(childSessionId);
+    if (parentId) {
+      this.events.push({ ...event, parentId } as AgentEvent);
+      return;
+    }
+    if (this.orphanChildren.has(childSessionId)) {
+      this.events.push(event);
+      return;
+    }
+    let pending = this.pendingChild.get(childSessionId);
+    if (!pending) {
+      const timer = this.opts.timer ?? realTimer;
+      const expiry = timer.set(() => { this.expireChild(childSessionId); }, PENDING_CHILD_EXPIRY_MS);
+      pending = { events: [], expiry };
+      this.pendingChild.set(childSessionId, pending);
+    }
+    if (pending.events.length >= MAX_PENDING_CHILD_EVENTS && event.kind !== 'permission') { return; }
+    pending.events.push(event);
+  }
+
+  /** Removes a child's buffer, clearing its expiry, and hands back what it held. */
+  private takePending(childSessionId: string): AgentEvent[] {
+    const pending = this.pendingChild.get(childSessionId);
+    if (!pending) { return []; }
+    this.pendingChild.delete(childSessionId);
+    (this.opts.timer ?? realTimer).clear(pending.expiry);
+    return pending.events;
+  }
+
+  private expireChild(childSessionId: string): void {
+    if (this.disposed) { return; }
+    this.orphanChildren.add(childSessionId);
+    for (const event of this.takePending(childSessionId)) { this.events.push(event); }
   }
 
   /**
@@ -512,9 +640,110 @@ export class AcpRun implements AgentRun {
    * no-op.
    */
   private detectSubagentSpawn(update: Record<string, unknown>): void {
-    if (!this.opts.onSubagentSpawned) { return; }
     const spawn = this.opts.tools.subagentSpawn?.(update);
-    if (spawn) { this.opts.onSubagentSpawned(spawn.taskToolCallId, spawn.childSessionId); }
+    if (!spawn) { return; }
+    if (this.opts.tools.childSession) {
+      this.childParents.set(spawn.childSessionId, spawn.taskToolCallId);
+      this.orphanChildren.delete(spawn.childSessionId);
+      for (const event of this.takePending(spawn.childSessionId)) { this.emitChild(spawn.childSessionId, event); }
+    }
+    this.opts.onSubagentSpawned?.(spawn.taskToolCallId, spawn.childSessionId);
+    if (spawn.background && this.opts.background) {
+      this.trackBackground(spawn.childSessionId, this.opts.background);
+    }
+  }
+
+  // ------------------------------------------- background children, unprompted turns
+
+  private trackBackground(childId: string, watch: BackgroundWatch): void {
+    if (this.backgroundChildren.has(childId)) { return; }
+    const abort = new AbortController();
+    this.backgroundChildren.set(childId, abort);
+    this.pushBackgroundSet();
+    // Any answer settles it, `'unknown'` included: a child nobody can read must not hold Stop forever.
+    const settle = (): void => {
+      if (this.backgroundChildren.get(childId) !== abort) { return; }
+      this.backgroundChildren.delete(childId);
+      this.events.push({ kind: 'task-settled', taskId: childId });
+      this.pushBackgroundSet();
+    };
+    this.watchIdle(watch, childId, abort.signal).then(settle, settle);
+  }
+
+  private pushBackgroundSet(): void {
+    this.events.push({ kind: 'background-tasks-changed', taskIds: [...this.backgroundChildren.keys()] });
+  }
+
+  /** A synchronous throw from the vendor's watch becomes a rejection like any other. */
+  private watchIdle(watch: BackgroundWatch, id: string, signal: AbortSignal): Promise<'idle' | 'unknown'> {
+    try { return watch.waitIdle(id, signal); } catch (err) { return Promise.reject(err); }
+  }
+
+  /**
+   * The agent woke by itself (OpenCode 2 does after a background child
+   * reports) and ACP sends nothing that ends what follows. The vendor's idle
+   * reading ends it; failing that, a quiet period with no parent output does.
+   */
+  private noteUnprompted(watch: BackgroundWatch): void {
+    let turn = this.unprompted;
+    if (!turn) {
+      const opened: UnpromptedTurn = { abort: new AbortController(), timer: undefined, quietPassed: false, watchGaveUp: false };
+      turn = opened;
+      this.unprompted = opened;
+      this.events.push({ kind: 'turn-start' });
+      const gaveUp = (): void => {
+        opened.watchGaveUp = true;
+        if (opened.quietPassed) { this.endUnprompted(opened); }
+      };
+      this.watchIdle(watch, this.sessionId ?? '', opened.abort.signal)
+        .then((r) => { if (r === 'idle') { this.endUnprompted(opened); } else { gaveUp(); } }, gaveUp);
+    }
+    const timer = this.opts.timer ?? realTimer;
+    if (turn.timer !== undefined) { timer.clear(turn.timer); }
+    turn.quietPassed = false;
+    const armed = turn;
+    armed.timer = timer.set(() => {
+      armed.timer = undefined;
+      armed.quietPassed = true;
+      if (armed.watchGaveUp) { this.endUnprompted(armed); }
+    }, QUIET_END_MS);
+  }
+
+  private endUnprompted(turn: UnpromptedTurn): void {
+    if (this.unprompted !== turn) { return; }
+    this.closeUnprompted();
+    this.events.push({ kind: 'turn-end', reason: 'done' });
+  }
+
+  /** Drops the open unprompted turn without a `turn-end`; the caller owns the one that follows. */
+  private closeUnprompted(): void {
+    const turn = this.unprompted;
+    if (!turn) { return; }
+    this.unprompted = undefined;
+    turn.abort.abort();
+    if (turn.timer !== undefined) { (this.opts.timer ?? realTimer).clear(turn.timer); }
+  }
+
+  /**
+   * Stops every background child, best effort and never awaited, and empties
+   * the set. With no prompt in flight the parent is stopped too: it may be in
+   * a turn it started by itself, which `session/cancel` does not reach.
+   */
+  private stopBackground(): void {
+    const watch = this.opts.background;
+    if (!watch) { return; }
+    const stop = (id: string): void => {
+      try { void watch.stop(id).catch(() => undefined); } catch { /* best effort */ }
+    };
+    const hadChildren = this.backgroundChildren.size > 0;
+    for (const [childId, abort] of this.backgroundChildren) {
+      abort.abort();
+      this.stoppedChildren.add(childId);
+      stop(childId);
+    }
+    this.backgroundChildren.clear();
+    if (this.inflight === 0 && this.sessionId) { stop(this.sessionId); }
+    if (hadChildren) { this.pushBackgroundSet(); }
   }
 
   /**
@@ -536,8 +765,11 @@ export class AcpRun implements AgentRun {
       return chooseOption(options, auto, { preferAlways: true });
     }
 
-    const call = p.toolCall;
-    if (!call?.toolCallId) { return { outcome: { outcome: 'cancelled' } }; }
+    if (!p.toolCall?.toolCallId) { return { outcome: { outcome: 'cancelled' } }; }
+    const child = this.opts.tools.childSession?.(p.toolCall as unknown as Record<string, unknown>);
+    // A child the user already stopped is still unwinding; its ask would be a card for a dead request.
+    if (child && this.stoppedChildren.has(child.childSessionId)) { return { outcome: { outcome: 'cancelled' } }; }
+    const call = child ? withoutTitlePrefix(p.toolCall, child) : p.toolCall;
     const id = call.toolCallId;
     let own: ((decision: ToolDecision | undefined) => void) | undefined;
     const decision = await new Promise<ToolDecision | undefined>((resolve) => {
@@ -562,13 +794,14 @@ export class AcpRun implements AgentRun {
       // yet (a permission gate firing before any `tool_call` at all).
       const known = this.calls.peek(id) ?? this.calls.merge(call);
       const title = call.title;
-      this.events.push({
+      const event: AgentEvent = {
         kind: 'permission', id, tool: this.opts.tools.call(known),
         // OpenCode's synthetic outside-cwd gate puts a raw filesystem path in
         // `title`. The card already renders that path as an actionable row;
         // repeating it as wrapped prose obscures the actual request.
         ...(title && !/^(?:[A-Za-z]:[\\/]|[\\/])/.test(title) ? { meta: { title } } : {}),
-      });
+      };
+      if (child) { this.emitChild(child.childSessionId, event); } else { this.events.push(event); }
     });
     // Only if this call still owns the slot: an orphaned predecessor unwinding
     // here must not delete its successor's entry.
@@ -624,6 +857,9 @@ export class AcpRun implements AgentRun {
     const named = attachmentLines(attachments).trim();
     if (named) { blocks.push({ type: 'text', text: named }); }
     this.interrupted = false;
+    this.stoppedChildren.clear();
+    // Folds an open unprompted turn into this prompt's, so one turn-end closes both.
+    this.closeUnprompted();
     void this.runPrompt(blocks);
   }
 
@@ -698,10 +934,20 @@ export class AcpRun implements AgentRun {
    * providers emit it here for the same reason.
    */
   private cancelParked(): void {
+    // A buffered ask flushed after this would be a card for a dead request,
+    // and one never shown needs no `request-cancelled` either.
+    const unshown = new Set<string>();
+    for (const pending of this.pendingChild.values()) {
+      pending.events = pending.events.filter((e) => {
+        if (e.kind !== 'permission' || !this.parked.has(e.id)) { return true; }
+        unshown.add(e.id);
+        return false;
+      });
+    }
     // Snapshot first: each resolver deletes its own entry as it unwinds.
     for (const [id, resolve] of [...this.parked.entries()]) {
       resolve(undefined);
-      this.events.push({ kind: 'request-cancelled', id });
+      if (!unshown.has(id)) { this.events.push({ kind: 'request-cancelled', id }); }
     }
     this.parked.clear();
   }
@@ -819,6 +1065,8 @@ export class AcpRun implements AgentRun {
     // pins the session at `awaiting-approval` for a turn that no longer
     // exists.
     this.cancelParked();
+    this.closeUnprompted();
+    this.stopBackground();
     const conn = this.conn;
     const sessionId = this.sessionId;
     if (conn && sessionId) {
@@ -848,6 +1096,11 @@ export class AcpRun implements AgentRun {
   async dispose(): Promise<void> {
     if (this.disposed) { return; }
     this.disposed = true;
+    // Before `onDispose`, which may close what the watch polls through.
+    this.closeUnprompted();
+    for (const abort of this.backgroundChildren.values()) { abort.abort(); }
+    this.backgroundChildren.clear();
+    try { this.opts.background?.dispose(); } catch { /* teardown is best-effort */ }
     // Wrapped: a vendor callback that throws must not skip `child.kill()`
     // below and leak the process for the rest of the window's life.
     if (this.opts.onDispose) {
@@ -858,6 +1111,7 @@ export class AcpRun implements AgentRun {
     this.clearLoadTimer();
     this.loadIdle?.();
     this.cancelParked();
+    for (const childId of [...this.pendingChild.keys()]) { this.takePending(childId); }
     const conn = this.conn;
     const sessionId = this.sessionId;
     if (conn && sessionId) {

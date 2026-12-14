@@ -100,7 +100,13 @@ router. See `docs/daemon.md`.
 | `src/providers/acp/permissions.ts` | Permission-option selection off the request's real `optionId`/`kind`, plus `bypass`/`dontAsk` auto-answer policy |
 | `src/providers/acp/acp-run.ts` | `AcpRun implements AgentRun` — one ACP session: prompt, cancel, model/mode switches, permission relay; also merges a vendor's auxiliary event source (`childEvents`), answers its out-of-band permission asks (`handleAuxiliaryPermission`) and delegates subagent-spawn detection to `ToolMapper.subagentSpawn` |
 | `src/providers/opencode/opencode-provider.ts` | `OpenCodeProvider implements AgentProvider`: spawns `opencode acp`, probes models, `threadScope: 'cwd'` |
-| `src/providers/opencode/map-tools.ts` | OpenCode's ACP tool calls → this project's canonical `ToolCall` — the `ToolMapper` for this vendor |
+| `src/providers/opencode2/map-tools.ts`, `map-modes.ts` | OpenCode's ACP tool calls → this project's canonical `ToolCall` (v1 `task` and v2 `subagent` spawns, `background` flag) and its mode ids — shared by both OpenCode providers; the `ToolMapper` for this vendor |
+| `src/providers/opencode2/opencode2-provider.ts` | `OpenCode2Provider implements AgentProvider`: spawns `opencode2 acp`, probes models, `threadScope: 'cwd'`; `moveThread`/`forkThread` (whole thread only) and a hidden run's session delete over the control server; MCP status read on demand over a short-lived control server (throws when it does not start), reconnect by restarting the session (`reconnect: 'restart'`; the ACP session's MCP clients are unreachable, no sign-in route exists); nothing starts a control server at session start; the catalog sweep runs under `probe-lock.ts` and awaits its restore write; the resolved binary is cached until a spawn fails (never a not-found); `OPENCODE2_HOME` expanded per instance |
+| `src/providers/opencode2/control-server.ts`, `control-api.ts` | `opencode2 serve --stdio --port 0` with a random basic-auth password: `withControlServer` (one call) and `ControlSession` (lazy, one shared start, restarted once, closed by the background watch whenever no wait or stop is using it); the routes over it — move, fork (`{}` body), delete, interrupt, busy, `/api/mcp` — replies `{ data }`-wrapped |
+| `src/providers/opencode2/child-session.ts`, `background-watch.ts` | v2 subagent child sessions nested under their parent's card; the run's `BackgroundWatch` polling a session's busy/idle through the control session |
+| `src/providers/opencode2/probe-lock.ts` | The machine-wide catalog-sweep lock (`$XDG_STATE_HOME/opencode/marcode-probe.lock`, `O_EXCL`, stale after 60s or a dead pid): a sweep switches the instance's remembered model, so two at once could restore each other's switch |
+| `src/providers/opencode2/binary.ts`, `home-env.ts` | Binary resolution and the v2-vs-v1 version check; `OPENCODE2_HOME` → the four XDG roots |
+| `src/providers/opencode2/map-mcp-status.ts` | `/api/mcp` entries (`{ name, status: { status, error? } }`) → `McpServerStatus`; no sign-in, so `canSignIn` is always false |
 | `src/providers/opencode/reserve-port.ts` | Binds an OS-assigned loopback port, reads it back, closes — `opencode acp` never prints the port it chose, so one has to be handed to it via `--port`. Inherently racy; the spawn retry in `opencode-provider.ts` is the safety net |
 | `src/providers/opencode/subagent-watch.ts` | A second `@opencode-ai/sdk` connection to the same `opencode acp` server, watching for task-tool child sessions ACP itself never forwards; republishes their tool calls and permission asks as nested `AgentEvent`s |
 | `src/providers/opencode/map-subagent-tools.ts` | Raw `ToolPart` → the same `AcpToolCall` shape the ACP bridge already produces, so classification stays in `map-tools.ts` alone |
@@ -110,7 +116,7 @@ router. See `docs/daemon.md`.
 | `src/webview/components/mcp/`, `src/tui/ui/mcp/`, `src/tui/view/mcp-keys.ts` | The `/mcp` dialog (list ⇄ add form) in the sidebar and the terminal |
 | `src/providers/claude/mcp-status.ts`, `mcp-config.ts` | SDK status → `McpServerStatus` (drops `claudeai` by `source`, never forwards `config`); Claude config edits — `.mcp.json` directly, `~/.claude.json` through Claude's own CLI |
 | `src/providers/codex/mcp-control.ts`, `mcp-config.ts` | Codex status (`mcpServerStatus/list` + `config/read` layers) and sign-in; user config via `config/batchWrite`, repo `.codex/config.toml` via `src/shared/toml-mcp.ts` (the app-server refuses project files) |
-| `src/providers/opencode/map-mcp-status.ts`, `mcp-config.ts` | OpenCode `GET /mcp` → statuses over the run's own server; `opencode.json(c)` edits and the instance's global-config rule |
+| `src/providers/opencode/map-mcp-status.ts`, `src/providers/opencode2/mcp-config.ts` | OpenCode `GET /mcp` → statuses over the run's own server; `opencode.json(c)` edits and the instance's global-config rule |
 | `src/shared/jsonc-config.ts`, `toml-mcp.ts`, `atomic-file.ts`, `with-timeout.ts` | Comment-preserving JSON member edits (hand-spliced: jsonc-parser's formatter re-flows siblings); `[mcp_servers.<name>]` table-block edits; atomic writes; a cleared-timer race |
 | `src/shared/file-cap.ts` | `FILE_CAP`/`MAX_FILE_CAP` — shared so the host and the review webview agree on the default and ceiling without importing across the host/webview boundary |
 | `src/shared/project-id.ts`, `src/host/project/project-resolver.ts` | A git remote → project id (`local:<root>` for an `own` override); a cwd → `{ projectId, root }` via `rev-parse --show-toplevel`, `projects.overrides` and `origin`, walking up past a deleted worktree, cached per cwd |
@@ -285,7 +291,7 @@ These are not style preferences. Breaking one breaks the design.
   VS Code (`marcode.debug`, `marcode.showCacheTimer`, `marcode.agentsMdNudge.excludePaths`). A change
   takes a window reload. See `docs/config.md`.
 - **Which providers exist is a setting; whether they work is a probe.**
-  `enabledProviders` in `config.json` (default `["claude","codex","opencode"]`) decides what
+  `enabledProviders` in `config.json` (default `["claude","codex","opencode2"]`) decides what
   `activate()` registers, and a provider left out is not constructed at all — it
   appears in neither `catalog()` nor `unavailable()`, because "nobody asked for this
   backend" is not a diagnosis of it. `fake` is a legal value, never a default: a

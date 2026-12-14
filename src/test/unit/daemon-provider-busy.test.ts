@@ -12,8 +12,8 @@ import { AcpRun } from '../../providers/acp/acp-run';
 import { ClaudeProvider } from '../../providers/claude/claude-provider';
 import { AppServer } from '../../providers/codex/app-server';
 import { CodexRun } from '../../providers/codex/codex-run';
-import { openCodeModeId } from '../../providers/opencode/map-modes';
-import { openCodeTools } from '../../providers/opencode/map-tools';
+import { openCodeModeId } from '../../providers/opencode2/map-modes';
+import { openCodeTools } from '../../providers/opencode2/map-tools';
 import type { AgentProvider, AgentRun } from '../../providers/types';
 
 const sink: SessionSink = {

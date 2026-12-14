@@ -28,7 +28,7 @@ export async function loadConfig(file: string): Promise<{ config: HostConfig; wa
 
 const LEGACY_TOP: Record<string, string> = {
   enabledProviders: 'enabledProviders', providerInstances: 'providerInstances', systemPrompts: 'systemPrompts',
-  usageMirrors: 'usageMirrors', favoriteModels: 'favoriteModels', 'codex.path': 'codexPath', 'opencode.path': 'opencodePath',
+  usageMirrors: 'usageMirrors', favoriteModels: 'favoriteModels', 'codex.path': 'codexPath', 'opencode.path': 'opencodePath', 'opencode2.path': 'opencode2Path',
 };
 
 export async function seedConfigFile(file: string, legacy: Record<string, unknown>): Promise<boolean> {

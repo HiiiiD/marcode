@@ -4,15 +4,16 @@ import { PassThrough } from 'node:stream';
 import { connectAcp, CLIENT_CAPABILITIES, PROTOCOL_VERSION, type AcpChild } from '../acp/acp-client';
 import { modelConfigId, toEffort, toModels, type ConfigOption } from '../acp/config-options';
 import { AcpRun } from '../acp/acp-run';
-import { openCodeModeId } from './map-modes';
+import { parseOpenCodeVersion } from '../opencode2/binary';
+import { openCodeModeId } from '../opencode2/map-modes';
 import { postForkSession } from './fork-session';
 import { postMoveSession, waitForServer, type MoveFetch } from './move-session';
-import { createOpenCodeTools } from './map-tools';
+import { createOpenCodeTools } from '../opencode2/map-tools';
 import { reserveLoopbackPort } from './reserve-port';
 import { listOpenCodeSkillNames } from './skill-names';
 import { SubagentWatch } from './subagent-watch';
 import { toOpenCodeStatuses } from './map-mcp-status';
-import { findRepoRoot, OpenCodeMcpConfig } from './mcp-config';
+import { findRepoRoot, OpenCodeMcpConfig } from '../opencode2/mcp-config';
 import { withTimeout } from '../../shared/with-timeout';
 import {
   localVersion, githubLatestVersion, type ExecVersionFn, type FetchFn, type UpdateInfo,
@@ -278,9 +279,16 @@ export class OpenCodeProvider implements AgentProvider {
    * `"ACP connection closed"`, which names neither the binary nor a fix.
    */
   async fetchModels(cwd: string): Promise<ModelInfo[]> {
+    const bin = this.binPath ?? 'opencode';
+    const version = await localVersion(bin, ['--version'], this.execVersion);
+    const parsed = version ? parseOpenCodeVersion(version) : undefined;
+    if (parsed && parsed.major >= 2) {
+      this.models = [];
+      throw new Error('This is OpenCode 2. Enable the opencode2 provider instead.');
+    }
     let child: AcpChild;
     try {
-      child = this.spawn(this.binPath ?? 'opencode', this.mergedEnv());
+      child = this.spawn(bin, this.mergedEnv());
     } catch {
       this.models = [];
       throw new Error('opencode not found. Install it, or set marcode.opencode.path.');

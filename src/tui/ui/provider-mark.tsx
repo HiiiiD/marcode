@@ -1,11 +1,12 @@
 import { useTuiStore } from './store';
 import { useTheme } from './termcn/hooks/use-theme';
 
-// One cell each, never emoji: a double-width glyph would push every row off the label column.
+// One cell each (OpenCode 2 is two), never emoji: a double-width glyph would push every row off the label column.
 const KIND_MARKS: Record<string, { text: string; color?: string }> = {
   claude: { text: '✻', color: '#D97757' },
   codex: { text: '◎', color: '#7A9DFF' },
   opencode: { text: '▣' },
+  opencode2: { text: '▣2' },
 };
 
 /** A provider's mark: the instance's own icon when `providerInstances` configures one, else its kind's glyph. */

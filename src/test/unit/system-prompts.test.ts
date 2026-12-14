@@ -3,7 +3,7 @@ import { test, suite } from 'mocha';
 import { validateSystemPrompts } from '../../shared/system-prompts';
 
 const KINDS = {
-  claude: 'claude', codex: 'codex', opencode: 'opencode',
+  claude: 'claude', codex: 'codex', opencode: 'opencode', opencode2: 'opencode2',
   'claude-work': 'claude', 'codex-work': 'codex',
 } as const;
 
@@ -78,6 +78,13 @@ suite('shared/system-prompts', () => {
     const result = validateSystemPrompts({ nope: 'Be terse.' }, KINDS);
     assert.deepStrictEqual(result.prompts, {});
     assert.strictEqual(result.warnings.length, 1);
+  });
+
+  test('drops an opencode2 id, with a warning explaining why', () => {
+    const result = validateSystemPrompts({ opencode2: 'x' }, KINDS);
+    assert.deepStrictEqual(result.prompts, {});
+    assert.strictEqual(result.warnings.length, 1);
+    assert.match(result.warnings[0], /OpenCode 2 has no system-prompt override/);
   });
 
   test('drops an opencode id, with a warning explaining why', () => {

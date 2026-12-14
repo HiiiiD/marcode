@@ -3,7 +3,7 @@ import * as fs from 'fs/promises';
 import * as os from 'os';
 import * as path from 'path';
 import { toOpenCodeStatuses } from '../../providers/opencode/map-mcp-status';
-import { OpenCodeMcpConfig } from '../../providers/opencode/mcp-config';
+import { OpenCodeMcpConfig } from '../../providers/opencode2/mcp-config';
 
 suite('OpenCode MCP status mapping', () => {
   test('maps states, needs_client_registration to needs-auth, and origins', () => {

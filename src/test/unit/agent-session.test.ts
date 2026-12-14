@@ -1242,6 +1242,25 @@ suite('AgentSession background tasks', () => {
     await session.dispose();
   });
 
+  test('a natively queuing run goes running on an unprompted turn-start and idle on its turn-end', async () => {
+    const provider = new FakeProvider(() => [], { queuesNatively: true });
+    const session = new AgentSession(baseState(), provider, store, sink);
+    session.send('hi');
+    await settle();
+    provider.runs[0].emit({ kind: 'turn-end', reason: 'done' });
+    await settle();
+    assert.strictEqual(session.state.status, 'idle');
+
+    provider.runs[0].emit({ kind: 'turn-start' });
+    await settle();
+    assert.strictEqual(session.state.status, 'running');
+
+    provider.runs[0].emit({ kind: 'turn-end', reason: 'done' });
+    await settle();
+    assert.strictEqual(session.state.status, 'idle');
+    await session.dispose();
+  });
+
   test('the session goes idle once the background-tasks-changed event reports the set drained', async () => {
     const provider = new FakeProvider(() => [
       { kind: 'background-tasks-changed', taskIds: ['bg-1'] },
