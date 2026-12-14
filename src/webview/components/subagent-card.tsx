@@ -15,6 +15,7 @@ import {
   windowChildren,
 } from '../../client-core/subagent-window';
 import { useStore } from '../store';
+import { foldApprovals } from '../../client-core/fold-approvals';
 import { useNestedMessages } from './nested-messages-context';
 import { WorkerMessageRow } from './worker-message-row';
 import { quietFor, STATUS_TONE, statusWords, WorkerActions, WorkerNotes, workerState, WorkerMessageBox } from './worker-controls';
@@ -55,7 +56,8 @@ export function SubagentCard({
   }, [item.state]);
 
   const summary = summarizeSubagent(item, now);
-  const children = item.children ?? [];
+  const { approvals, folded } = foldApprovals(item.children ?? []);
+  const children = (item.children ?? []).filter((child) => !folded.has(child.id));
   const shown = windowChildren(children);
   const messages = useNestedMessages(hostedId);
   const timeline = [
@@ -218,7 +220,7 @@ export function SubagentCard({
                 ) : child.role === 'question' ? (
                   child.state === 'pending' ? null : <QuestionCard key={child.id} item={child} sessionId={sessionId} />
                 ) : child.role === 'tool' ? (
-                  <ToolCard key={child.id} item={child} />
+                  <ToolCard key={child.id} item={child} approval={approvals.get(child.id)?.state} approvalNotes={approvals.get(child.id)?.notes} />
                 ) : null;
               })}
             </div>
