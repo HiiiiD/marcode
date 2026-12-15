@@ -344,6 +344,6 @@
     "react-resizable-panels": "^4.27.0",
     "remark-gfm": "^4.0.1",
     "sonner": "^2.0.7",
-    "tailwind-merge": "^3.7.1"
+    "tailwind-merge": "^3.7.3"
   }
 }
