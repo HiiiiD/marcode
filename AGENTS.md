@@ -473,5 +473,7 @@ the guarded `test:unit`/`test:dom` otherwise.
 
 - Conventional-commit prefixes: `feat:`, `fix:`, `test:`, `chore:`, `docs:`. Commit after
   every task.
-- Extension host target: VS Code `^1.125.0`, Node 22.
+- Extension host target: Node 22 and the VS Code version in `engines.vscode`, the oldest one supported.
+  `@types/vscode` must match it (`yarn vscode:check`, run in CI); raise both with `yarn vscode:bump <x.y.z>`,
+  only when a newer API is needed, since users on an older VS Code stop getting updates.
 - `yarn lint`, `yarn check-types` and `yarn run compile` must all pass before a commit.

@@ -22,7 +22,7 @@ jobs:
         include:
           - name: static
             bun: false
-            commands: yarn run check-types && yarn run check-types:tui && yarn run lint
+            commands: yarn run vscode:check && yarn run check-types && yarn run check-types:tui && yarn run lint
           - name: unit
             bun: false
             commands: yarn run test:unit

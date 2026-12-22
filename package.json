@@ -278,6 +278,8 @@
     "build:tui:bin": "node scripts/build-tui.mjs --compile",
     "check-types:tui": "tsc -p tsconfig.tui.json --noEmit",
     "lint": "eslint src",
+    "vscode:check": "node scripts/vscode-version.mjs check",
+    "vscode:bump": "node scripts/vscode-version.mjs bump",
     "test": "yarn run pretest && vscode-test",
     "test:unit:raw": "mocha --ui tdd --require tsx/cjs \"src/test/unit/**/*.test.ts\"",
     "test:dom:raw": "mocha --ui tdd --require tsx/cjs --require global-jsdom/register --require src/test/dom/setup.ts \"src/test/dom/**/*.test.tsx\"",
