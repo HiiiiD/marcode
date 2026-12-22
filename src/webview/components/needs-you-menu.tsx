@@ -3,7 +3,6 @@ import { Button } from '@/components/ui/button';
 import {
   DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
-import { paneLabel } from '../../client-core/pane-label';
 import { needsYouDetail } from '../lib/needs-you-detail';
 import { leafSessionIds } from './layout-tree';
 import { useStore } from '../store';
@@ -23,7 +22,7 @@ export function NeedsYouMenu({ sessions }: { sessions: SessionState[] }) {
     jumpTo(id);
   };
   if (sessions.length === 1) {
-    const label = paneLabel(sessions[0]);
+    const label = sessions[0].name;
     return (
       <Button variant="outline" size="sm" className={TINT} aria-label={`${label} needs you: go to it`} onClick={() => go(sessions[0].id)}>
         <TriangleAlertIcon aria-hidden />
@@ -43,7 +42,7 @@ export function NeedsYouMenu({ sessions }: { sessions: SessionState[] }) {
       <DropdownMenuContent align="start" className="w-auto min-w-64 max-w-(--available-width)">
         {sessions.map((s) => (
           <DropdownMenuItem key={s.id} onClick={() => go(s.id)} className="flex-col items-start gap-0">
-            <span className="w-full truncate">{paneLabel(s)}</span>
+            <span className="w-full truncate">{s.name}</span>
             <span className="w-full truncate text-xs text-muted-foreground">{needsYouDetail(s, state.byId[s.id])}</span>
           </DropdownMenuItem>
         ))}

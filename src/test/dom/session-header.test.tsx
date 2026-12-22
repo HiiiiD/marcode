@@ -131,6 +131,14 @@ suite("SessionHeader status", () => {
     assert.ok(model.className.includes("truncate"), "the model control must be able to shrink too");
   });
 
+  test("a generated name stays visible once the session has a title, so it can be addressed", () => {
+    renderApp();
+    hydrate({ name: "claude-ab12cd34", title: "Fix the login redirect" });
+
+    assert.strictEqual(screen.getByRole("heading", { level: 2 }).textContent, "claude-ab12cd34");
+    assert.strictEqual(screen.getByTitle(/Fix the login redirect/).textContent, "claude-ab12cd34");
+  });
+
   test("the provider word is not in the header: the name and the composer already say it", () => {
     renderApp();
     sendFromHost({
