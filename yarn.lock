@@ -4511,7 +4511,7 @@ __metadata:
     mocha: "npm:^12.0.3"
     npm-run-all: "npm:^4.1.5"
     react: "npm:^19.3.1"
-    react-devtools-core: "npm:8.0.0"
+    react-devtools-core: "npm:8.0.1"
     react-dom: "npm:^19.3.1"
     react-markdown: "npm:^10.1.0"
     react-resizable-panels: "npm:^4.27.5"
@@ -5752,13 +5752,13 @@ __metadata:
   languageName: node
   linkType: hard
 
-"react-devtools-core@npm:8.0.0":
-  version: 8.0.0
-  resolution: "react-devtools-core@npm:8.0.0"
+"react-devtools-core@npm:8.0.1":
+  version: 8.0.1
+  resolution: "react-devtools-core@npm:8.0.1"
   dependencies:
-    shell-quote: "npm:^1.6.1"
-    ws: "npm:^7"
-  checksum: 10c0/37ff2c3aed5dea98d3e5d1e607979d60cfdf92baf42bffb7bbd7889ccfe5fb1a1aba7964a3f82fdb36464e961db07b095f311d77620b3726417b3a6c948d9b5f
+    shell-quote: "npm:^1.11.0"
+    ws: "npm:^7.5.11"
+  checksum: 10c0/e76d0019a2443bc445eedd672230f24e84969dcbd784710658b06bf0e029d85331b625a0222717beb0c46853d6c92f468ed2e54483c4d13e5829ecfc07139a99
   languageName: node
   linkType: hard
 
@@ -6252,7 +6252,7 @@ __metadata:
   languageName: node
   linkType: hard
 
-"shell-quote@npm:^1.6.1":
+"shell-quote@npm:^1.11.0, shell-quote@npm:^1.6.1":
   version: 1.12.0
   resolution: "shell-quote@npm:1.12.0"
   checksum: 10c0/1605a4ed6a758bf13de7cb8197a4184d8015f7a4dbdcd6cd4a717d5b30b3ae7666300cc4ae7f3155cf80ace9739e9e82061ee5aa1a648f53f5fab31a220816d0
@@ -7288,9 +7288,9 @@ __metadata:
   languageName: node
   linkType: hard
 
-"ws@npm:^7":
-  version: 7.5.13
-  resolution: "ws@npm:7.5.13"
+"ws@npm:^7.5.11":
+  version: 7.5.16
+  resolution: "ws@npm:7.5.16"
   peerDependencies:
     bufferutil: ^4.0.1
     utf-8-validate: ^5.0.2
@@ -7299,7 +7299,7 @@ __metadata:
       optional: true
     utf-8-validate:
       optional: true
-  checksum: 10c0/e223726bbda5768ed58ec9252d04eda7018ef380ea122bb94e595a4d7a02b5baeb423933936576fddb8fa51b642375f7ae814bf0f6f5d9a3ce290566578a8c5a
+  checksum: 10c0/936bdd04ea814bbcb45566fc97c344dce3bbad66c95737090b859a1880aafe2461e2372c03bd707dc6fe7cba74874c65b600778bc230e29f2217b04241cd7e5e
   languageName: node
   linkType: hard
 
