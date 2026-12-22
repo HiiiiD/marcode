@@ -23,7 +23,6 @@ import { usePaneDensity } from "./pane-density";
 import { PinButton } from "./pin-button";
 import { ProviderMark } from "./provider-stack";
 import { displayStatus } from "../../client-core/display-status";
-import { paneLabel } from "../../client-core/pane-label";
 import { StatusBadge } from "./status-badge";
 import { SubagentSummary } from "./subagent-summary";
 
@@ -44,7 +43,7 @@ export function SessionHeader({ pane, accessibleTitle }: SessionHeaderProps) {
   const maximized = state.maximizedId === pane.summary.id;
   const s = pane.summary;
   const status = displayStatus(s);
-  const label = paneLabel(s);
+  const nameTooltip = ["", "Untitled", s.name].includes(s.title) ? s.name : `${s.name}\n${s.title}`;
   const asksPermission = status === "awaiting-approval" && pendingPrompts(pane).some(({ item }) => item.role === "permission");
   // Shown only when there's more than one provider to distinguish between —
   // with a single backend configured, naming it on every pane is noise.
@@ -126,7 +125,7 @@ export function SessionHeader({ pane, accessibleTitle }: SessionHeaderProps) {
         assistive tech — so the landmark and the visible control are two
         separate elements carrying the same name.
       */}
-      <h2 className="sr-only">{label}</h2>
+      <h2 className="sr-only">{s.name}</h2>
       {editingName ? (
         // Border and background stay transparent even while editing — it
         // still reads as plain text with a cursor in it, not a form control
@@ -158,7 +157,7 @@ export function SessionHeader({ pane, accessibleTitle }: SessionHeaderProps) {
         // on every render, same principle as the roster row's own
         // hover-revealed actions trigger.
         <span className="group/name flex min-w-0 items-center gap-1">
-          <span className="min-w-[10ch] truncate text-xs font-medium" title={label === s.name ? s.name : `${label}\n${s.name}`}>{compact && label === s.name ? middleTruncate(label, 16) : label}</span>
+          <span className="min-w-[10ch] truncate text-xs font-medium" title={nameTooltip}>{compact ? middleTruncate(s.name, 16) : s.name}</span>
           {!compact && <Button
             variant="ghost"
             size="icon-xs"
