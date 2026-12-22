@@ -8,6 +8,8 @@ updates:
     ignore:
       # @opentui/core pins 0.25.10 and imports tree-sitter.wasm, renamed in 0.27
       - dependency-name: "web-tree-sitter"
+      # must equal engines.vscode, the oldest VS Code we support: yarn vscode:bump
+      - dependency-name: "@types/vscode"
     groups:
       react:
         patterns:
