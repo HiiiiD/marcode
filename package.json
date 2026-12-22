@@ -328,7 +328,7 @@
   "dependencies": {
     "@agentclientprotocol/sdk": "^1.9.0",
     "@anthropic-ai/claude-agent-sdk": "0.3.355",
-    "@base-ui/react": "^1.9.0",
+    "@base-ui/react": "^1.10.0",
     "@headless-tree/core": "1.8.1",
     "@headless-tree/react": "1.8.1",
     "@modelcontextprotocol/sdk": "^1.32.2",
