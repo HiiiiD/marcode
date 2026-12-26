@@ -78,7 +78,7 @@ router. See `docs/daemon.md`.
 | `src/daemon/protocol.ts`, `endpoint.ts`, `daemon-info.ts` | `PROTOCOL_VERSION`, NDJSON encode and capped `LineDecoder`; the pipe/socket path for a workspace dir; `daemon.json` read/write/remove and the token |
 | `src/daemon/idle-monitor.ts` | `isBusy` (any session not `idle`/`error`) and the idle-exit timer |
 | `src/daemon/client-wants.ts`, `remote-hooks.ts` | `wantsFor(clientKind)`, the bus gating per client; the router's editor, picker, file-search and config hooks proxied to the client as `ctx`/`act`/`req` |
-| `src/daemon/connection.ts` | One connection's state machine: hello, version and token checks, ask timeout, slow-client drop, `shutdown` (accepted before `hello`) |
+| `src/daemon/connection.ts` | One connection's state machine: hello, version and token checks, ask timeout, slow-client drop (a reply the client asked for never counts against it), `shutdown` (accepted before `hello`) |
 | `src/daemon/daemon-server.ts`, `probe-endpoint.ts` | `net.Server` on the endpoint: hello deadline, attached-only client count, roots union, POSIX socket-dir vetting; a POSIX socket path is unlinked only after a probe-connect finds nobody listening |
 | `src/daemon/run-daemon.ts`, `dispose-within.ts` | `runDaemon`: refuses beside a live daemon (at startup and again before listening), `createHost` + server, `daemon.json` lifecycle, idle exit; a host dispose that hangs is abandoned after 10s |
 | `src/daemon/visible-sets.ts` | Each connection's `set-visible` kept apart; the host shows their union, recomputed when a client leaves and kept when the last one does |

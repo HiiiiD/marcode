@@ -48,6 +48,7 @@ export class DaemonConnection {
   private unroots: (() => void) | undefined;
   private closed = false;
   private nextId = 1;
+  private replyBytes = 0;
   private readonly pending = new Map<number, PendingAsk>();
 
   constructor(private readonly socket: FrameSocket, private readonly deps: ConnectionDeps) {
@@ -120,16 +121,29 @@ export class DaemonConnection {
       }),
     });
     this.hooks = hooks;
-    this.router = this.deps.makeRouter((m) => this.send({ f: 'msg', m }), hooks, hello);
+    this.router = this.deps.makeRouter((m) => this.reply(m), hooks, hello);
     this.unbus = this.deps.addToBus({ wants: wantsFor(hello.clientKind), post: (m) => this.post(m) });
     this.send({ f: 'welcome', clientId: randomUUID(), loginRecipes: this.deps.loginRecipes, ...this.deps.identity });
     this.deps.onChange();
   }
 
+  /**
+   * What the client asked for never counts as being behind. A `hydrate` over the cap would
+   * otherwise get it dropped by the next broadcast, and reconnecting asks for the same hydrate.
+   */
+  private reply(m: HostToWebview): void {
+    const before = this.socket.buffered();
+    if (before === 0) { this.replyBytes = 0; }
+    this.send({ f: 'msg', m });
+    this.replyBytes += this.socket.buffered() - before;
+  }
+
   private post(m: HostToWebview): void {
     if (this.closed) { return; }
+    const buffered = this.socket.buffered();
+    if (buffered === 0) { this.replyBytes = 0; }
     // A client this far behind is dropped; it recovers by reconnecting and re-hydrating.
-    if (this.socket.buffered() > (this.deps.maxBuffered ?? DEFAULT_MAX_BUFFERED)) { this.close(); return; }
+    if (buffered > (this.deps.maxBuffered ?? DEFAULT_MAX_BUFFERED) + this.replyBytes) { this.close(); return; }
     this.send({ f: 'msg', m });
   }
 
