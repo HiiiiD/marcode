@@ -4,7 +4,7 @@ import userEvent from '@testing-library/user-event';
 import { ToolCard } from '@/components/tool-card';
 import { SAMPLE_TOOL_CALLS } from '../../providers/fake/sample-tools';
 import { tool } from '../fixtures/protocol';
-import { posted, renderWithStore } from './harness';
+import { posted, renderWithStore, sendFromHost } from './harness';
 
 const expand = () => userEvent.click(screen.getByRole('button', { expanded: false }));
 
@@ -231,6 +231,48 @@ suite('ToolCard', () => {
       posted().filter((m) => m.t === 'export-image'),
       [{ t: 'export-image', dataUri: 'data:image/png;base64,AAAA' }],
     );
+  });
+
+  suite('images inside a json result', () => {
+    const ref = { type: 'image-ref' as const, sessionId: 's1', itemId: 'i1', index: 0, mediaType: 'image/png', bytes: 2048 };
+    const card = () => <ToolCard item={tool({
+      tool: { kind: 'file-read', label: 'Read', path: '/tmp/shot.png' }, output: { kind: 'json', value: [ref] },
+    })} />;
+    const requests = () => posted().flatMap((m) => (m.t === 'request-tool-image' ? [m] : []));
+
+    test('the bytes are asked for only when the card opens, then shown', async () => {
+      renderWithStore(card());
+      assert.strictEqual(requests().length, 0);
+      await expand();
+      assert.deepStrictEqual(requests().map((m) => m.ref), [ref]);
+      screen.getByText('Loading image…');
+      sendFromHost({ t: 'tool-image', reqId: requests()[0].reqId, dataUri: 'data:image/png;base64,AAAA' });
+      assert.strictEqual(screen.getByAltText('Tool result image').getAttribute('src'), 'data:image/png;base64,AAAA');
+      screen.getByRole('button', { name: 'Copy image' });
+    });
+
+    test('an image the host cannot produce says so and can be retried', async () => {
+      renderWithStore(card());
+      await expand();
+      sendFromHost({ t: 'tool-image', reqId: requests()[0].reqId, dataUri: null });
+      screen.getByText('Could not load this image.');
+      await userEvent.click(screen.getByRole('button', { name: 'Retry' }));
+      assert.strictEqual(requests().length, 2);
+      assert.strictEqual(document.activeElement === document.body, false, 'focus stays in the card');
+      sendFromHost({ t: 'tool-image', reqId: requests()[1].reqId, dataUri: 'data:image/png;base64,BBBB' });
+      screen.getByAltText('Tool result image');
+      assert.strictEqual(document.activeElement === document.body, false, 'and after the image arrives');
+    });
+
+    test('an inline block from an older daemon is shown without asking', async () => {
+      renderWithStore(<ToolCard item={tool({
+        tool: { kind: 'file-read', label: 'Read', path: '/tmp/shot.png' },
+        output: { kind: 'json', value: [{ type: 'image', source: { type: 'base64', media_type: 'image/png', data: 'AAAA' } }] },
+      })} />);
+      await expand();
+      assert.strictEqual(document.querySelector('img')?.getAttribute('src'), 'data:image/png;base64,AAAA');
+      assert.strictEqual(requests().length, 0);
+    });
   });
 
   test('an mcp card shows the server chip and the tool alone as the primary', () => {

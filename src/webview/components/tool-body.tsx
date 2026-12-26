@@ -1,11 +1,9 @@
 import { useState } from 'react';
-import {
-  CheckIcon, CircleDotIcon, CircleIcon, CopyIcon, DownloadIcon,
-} from 'lucide-react';
-import { toast } from 'sonner';
+import { CheckIcon, CircleDotIcon, CircleIcon } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 import { usePost } from '../store';
+import { ImageBlock, LazyImageBlock } from './tool-image';
 import { clampLines, shortPath, type ToolBlock } from './tool-render';
 
 export type Clamp = { head: number; tail: number };
@@ -100,73 +98,9 @@ function Block({ block, clamp, fullPaths }: { block: ToolBlock; clamp?: Clamp; f
       // this needs no webview resource root or asWebviewUri round-trip — the
       // CSP's `img-src ... data:` already covers it.
       return <ImageBlock dataUri={block.dataUri} />;
-  }
-}
 
-/**
- * A tool-output image plus copy (system clipboard, for pasting elsewhere)
- * and download (via the host's save dialog) actions — same pairing and
- * placement as `CodeBlock`'s copy button in markdown.tsx, one file over.
- */
-function ImageBlock({ dataUri }: { dataUri: string }) {
-  const post = usePost();
-  return (
-    <div className="relative">
-      <img
-        src={dataUri}
-        alt="Generated image"
-        className="max-h-64 max-w-full rounded border border-border object-contain"
-      />
-      <div className="absolute top-1 right-1 flex gap-0.5">
-        <Button
-          variant="ghost"
-          size="icon-xs"
-          aria-label="Copy image"
-          onClick={() => { void copyImage(dataUri); }}
-          className="bg-(--vscode-editor-background)/70 text-muted-foreground"
-        >
-          <CopyIcon />
-        </Button>
-        <Button
-          variant="ghost"
-          size="icon-xs"
-          aria-label="Download image"
-          onClick={() => post({ t: 'export-image', dataUri })}
-          className="bg-(--vscode-editor-background)/70 text-muted-foreground"
-        >
-          <DownloadIcon />
-        </Button>
-      </div>
-    </div>
-  );
-}
-
-/**
- * `navigator.clipboard.write` wants a live `ClipboardItem`, not a
- * `data:` string. A self-`fetch` of the URI would be the usual way to get a
- * `Blob` back out, but the panel's CSP is `default-src 'none'` with no
- * `connect-src` — even a same-document `data:` fetch is a network request as
- * far as CSP is concerned, so it's refused. Decode the base64 payload by
- * hand instead; no network involved either way.
- */
-async function copyImage(dataUri: string): Promise<void> {
-  try {
-    const match = /^data:([^;,]+)?(;base64)?,(.*)$/s.exec(dataUri);
-    if (!match) {
-      throw new Error('not a data: URI');
-    }
-    const [, mime = 'application/octet-stream', isBase64, payload] = match;
-    const binary = isBase64 ? atob(payload) : decodeURIComponent(payload);
-    const bytes = new Uint8Array(binary.length);
-    for (let i = 0; i < binary.length; i++) {
-      bytes[i] = binary.charCodeAt(i);
-    }
-    const blob = new Blob([bytes], { type: mime });
-    await navigator.clipboard.write([new ClipboardItem({ [blob.type]: blob })]);
-    toast('Image copied');
-  } catch (err) {
-    console.error('[mar-code] could not copy image', err);
-    toast('Copy failed');
+    case 'image-ref':
+      return <LazyImageBlock imageRef={block.ref} />;
   }
 }
 

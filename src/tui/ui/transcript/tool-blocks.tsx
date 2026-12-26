@@ -32,7 +32,8 @@ function blockLines(block: ToolBlock, c: { muted: string; ok: string; bad: strin
     }));
     case 'lines': return clamped(block.text).map((text) => ({ text, fg: block.tone === 'error' ? c.bad : undefined }));
     case 'json': return clamped(block.text).map((text) => ({ text }));
-    case 'image': return [{ text: '[image]', fg: c.muted }];
+    case 'image':
+    case 'image-ref': return [{ text: '[image]', fg: c.muted }];
   }
 }
 

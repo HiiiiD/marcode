@@ -1,4 +1,5 @@
 import type { HostToWebview } from '../protocol/messages';
+import { refToolImages } from './tool-images';
 
 /**
  * One registered surface. `wants` is the whole gate: a client that does not
@@ -81,7 +82,8 @@ export class PostBus {
    * cost the others their message — errors are state, and a fan-out that
    * aborts halfway is a state nobody can reconstruct.
    */
-  post(msg: HostToWebview): void {
+  post(raw: HostToWebview): void {
+    const msg = refToolImages(raw);
     for (const client of this.clients) {
       if (!client.wants(msg)) { continue; }
       try {

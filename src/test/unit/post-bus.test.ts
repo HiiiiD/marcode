@@ -12,7 +12,7 @@ suite('PostBus', () => {
     bus.add({ post: (m) => some.push(m), wants: REVIEW_WANTS });
 
     bus.post({ t: 'session-status', id: 's1', status: 'idle' } as HostToWebview);
-    bus.post({ t: 'session-patch', id: 's1', items: [] } as unknown as HostToWebview);
+    bus.post({ t: 'session-patch', id: 's1', patch: { op: 'delta', itemId: 'i', field: 'text', delta: 'x' } });
 
     assert.strictEqual(all.length, 2);
     assert.strictEqual(some.length, 1);
