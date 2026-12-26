@@ -100,4 +100,32 @@ new PerformanceObserver((list) => {
 const longTasks = (window.__longTasks = []);
 new PerformanceObserver((list) => { for (const e of list.getEntries()) longTasks.push(e.duration); }).observe({ type: 'longtask', buffered: true });
 
+// How far each painted frame leaves a pane from its end. An observer added in the frame runs after the panel's own, so
+// it sees the scroll position that frame paints.
+window.__follow = { samples: 0, off: 0, longestMs: 0, worstPx: 0 };
+window.__watchFollow = () => {
+  const views = [...document.querySelectorAll('[data-slot="message-scroller-viewport"]')];
+  const since = new Map();
+  const probe = document.body.appendChild(document.createElement('div'));
+  probe.style.cssText = 'position:fixed;width:1px;visibility:hidden';
+  const f = window.__follow;
+  const frame = () => {
+    const ro = new ResizeObserver(() => {
+      ro.disconnect();
+      const t = performance.now();
+      for (const v of views) {
+        const px = v.scrollHeight - v.clientHeight - v.scrollTop;
+        f.samples++;
+        if (px > 2) {
+          f.off++; f.worstPx = Math.max(f.worstPx, Math.round(px));
+          if (!since.has(v)) since.set(v, t);
+        } else if (since.has(v)) { f.longestMs = Math.max(f.longestMs, Math.round(t - since.get(v))); since.delete(v); }
+      }
+    });
+    ro.observe(probe);
+    requestAnimationFrame(frame);
+  };
+  requestAnimationFrame(frame);
+};
+
 await import('/dist/webview.js');

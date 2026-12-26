@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   MessageScroller, MessageScrollerButton, MessageScrollerContent,
   MessageScrollerItem, MessageScrollerViewport, useMessageScrollerScrollable,
@@ -15,6 +15,7 @@ import { groupSubagents, mergeToolRuns } from '../../client-core/subagent-groups
 import { foldApprovals } from '../../client-core/fold-approvals';
 import { beatOf, gapAbove } from '../lib/rhythm';
 import { useRenderWindow } from '../lib/use-render-window';
+import { useStickToEnd } from '../lib/use-stick-to-end';
 
 export function Transcript({
   pane, onLoadMore,
@@ -23,6 +24,8 @@ export function Transcript({
   onLoadMore: (beforeItemId: string) => void;
 }) {
   const nested = useMemo(() => splitNestedMessages(pane.items), [pane.items]);
+  const viewport = useRef<HTMLDivElement>(null);
+  useStickToEnd(viewport);
   const first = pane.items[0];
   const idle = pane.summary.status === 'idle';
 
@@ -60,7 +63,7 @@ export function Transcript({
     <NestedMessagesContext value={nested.byChild}>
       <MessageScroller className="transcript-scope relative h-full">
         {pane.items.length === 0 && !pane.hasMore && <EmptyPane pane={pane} />}
-        <MessageScrollerViewport className="px-2" preserveScrollOnPrepend>
+        <MessageScrollerViewport ref={viewport} className="px-2" preserveScrollOnPrepend>
           {/* `justify-end` only bites while the content is shorter than the
               viewport (Content is `min-h-full`): a two-message session sits on
               the composer instead of stranding itself at the top with dead

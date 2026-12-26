@@ -41,5 +41,6 @@ node scripts/ui-harness/stream-bench.mjs --panes 6 --rate 30 --history 600 --thr
 
 Synthetic sessions stream Markdown and tool calls into the real bundle in headless Chrome while real key events type into
 one composer. Prints key-to-paint p50/p95/max, main-thread load and long tasks as one JSON line. `--dist <dir>` measures
-another build, `--throttle` slows the CPU, `--reduced-motion` turns the animations off, `--profile` lists the hottest
+another build, `--throttle` slows the CPU, `--reduced-motion` turns the animations off, `--follow` counts frames painted off the bottom,
+`--scroll-up` checks a reader who scrolled up is left alone, `--profile` lists the hottest
 functions, `--trace` the browser work (style, layout, paint). Uses Playwright's cached headless shell, or `CHROME=/path/to/chrome`.

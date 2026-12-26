@@ -11,7 +11,7 @@ const { values: opt } = parseArgs({
   options: {
     dist: { type: 'string', default: 'dist' }, panes: { type: 'string', default: '6' }, rate: { type: 'string', default: '30' },
     history: { type: 'string', default: '60' }, seconds: { type: 'string', default: '10' }, throttle: { type: 'string', default: '1' },
-    'tool-every': { type: 'string', default: '40' }, 'reduced-motion': { type: 'boolean', default: false },
+    'tool-every': { type: 'string', default: '40' }, 'reduced-motion': { type: 'boolean', default: false }, follow: { type: 'boolean', default: false }, 'scroll-up': { type: 'boolean', default: false },
     profile: { type: 'boolean', default: false }, trace: { type: 'boolean', default: false },
   },
 });
@@ -87,6 +87,7 @@ try {
   await evaluate(`${box}.focus()`);
   await cdp('Emulation.setCPUThrottlingRate', { rate: Number(opt.throttle) });
   await evaluate('window.__events.length = 0; window.__longTasks.length = 0;');
+  if (opt.follow) await evaluate('window.__watchFollow()');
   if (opt.profile) { await cdp('Profiler.enable'); await cdp('Profiler.start'); }
   if (opt.trace) await cdp('Tracing.start', { categories: 'devtools.timeline', transferMode: 'ReportEvents' });
 
@@ -94,6 +95,20 @@ try {
   const seconds = Number(opt.seconds);
   let streaming = true;
   const stream = evaluate(`window.__stream(${seconds * 1000})`, true).then((ms) => { streaming = false; return ms; });
+  // The last pane is scrolled up mid-stream: it must stay where the reader put it, then follow again once back at the end.
+  const lastView = `[...document.querySelectorAll('[data-slot="message-scroller-viewport"]')].at(-1)`;
+  const wheel = async (deltaY) => {
+    const at = await evaluate(`(() => { const r = ${lastView}.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`);
+    await cdp('Input.dispatchMouseEvent', { type: 'mouseWheel', ...at, deltaX: 0, deltaY });
+  };
+  // The top visible row and its offset, since a cut above the reader may change scrollTop itself.
+  const anchor = `(() => { const v = ${lastView}; const top = v.getBoundingClientRect().top; const row = [...v.querySelectorAll('[data-slot="message-scroller-item"]')].find((r) => r.getBoundingClientRect().bottom > top); return row.dataset.messageId + '@' + Math.round(row.getBoundingClientRect().top - top); })()`;
+  const reader = opt['scroll-up'] ? (async () => {
+    await sleep(seconds * 300); await wheel(-400); await sleep(700);
+    const from = await evaluate(anchor); await sleep(seconds * 300); const to = await evaluate(anchor);
+    await wheel(100000); await sleep(1000);
+    return { stayed: from === to, from, to, followsAgain: await evaluate(`${lastView}.scrollHeight - ${lastView}.clientHeight - ${lastView}.scrollTop <= 8`) };
+  })() : undefined;
   let typed = '';
   const acks = [];
   while (streaming) {
@@ -122,15 +137,15 @@ try {
     console.log('self ms:', [...self].sort((a, b) => b[1] - a[1]).slice(0, 25).map(([n, v]) => `${n}=${v.toFixed(0)}`).join(' '));
   }
 
-  const { events, longTasks, value, deltas, offBottomPx, rowsPerPane } = await evaluate(
-    `({ events: window.__events, longTasks: window.__longTasks, value: ${box}.value, deltas: window.__stats.deltas,
+  const { events, longTasks, value, deltas, follow, offBottomPx, rowsPerPane } = await evaluate(
+    `({ events: window.__events, longTasks: window.__longTasks, value: ${box}.value, deltas: window.__stats.deltas, follow: window.__follow,
       offBottomPx: Math.max(...[...document.querySelectorAll('[data-slot="message-scroller-viewport"]')].map((v) => Math.round(v.scrollHeight - v.clientHeight - v.scrollTop))),
       rowsPerPane: Math.max(...[...document.querySelectorAll('[data-slot="message-scroller-content"]')].map((c) => c.querySelectorAll('[data-slot="message-scroller-item"]').length)) })`);
   // Chrome only reports events of 16ms and up, so the rest count as 16.
   const durations = [...events.map((e) => e.duration), ...Array(Math.max(0, typed.length - events.length)).fill(16)].sort((a, b) => a - b);
   const pct = (p) => durations[Math.min(durations.length - 1, Math.floor(durations.length * p))];
   console.log(JSON.stringify({
-    dist: opt.dist, panes: +opt.panes, rate: +opt.rate, history: +opt.history, throttle: +opt.throttle, reducedMotion: opt['reduced-motion'], deltas, keys: typed.length, typedOk: value === typed, offBottomPx, rowsPerPane,
+    dist: opt.dist, panes: +opt.panes, rate: +opt.rate, history: +opt.history, throttle: +opt.throttle, reducedMotion: opt['reduced-motion'], deltas, keys: typed.length, typedOk: value === typed, offBottomPx, rowsPerPane, ...(opt.follow && { follow }), ...(reader && { reader: await reader }),
     keyToPaintMs: { p50: pct(0.5), p95: pct(0.95), max: durations.at(-1) },
     mainThreadBusyPct: Math.round(((after.TaskDuration - before.TaskDuration) / (streamMs / 1000 + 0.5)) * 100),
     layoutMs: Math.round((after.LayoutDuration - before.LayoutDuration) * 1000), styleMs: Math.round((after.RecalcStyleDuration - before.RecalcStyleDuration) * 1000),
