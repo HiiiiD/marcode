@@ -1,11 +1,11 @@
 import { Button } from "@/components/ui/button";
 import { InputGroupAddon } from "@/components/ui/input-group";
 import { TriangleAlert, X } from "lucide-react";
-import type { PaneState } from "../reducer";
+import type { PaneShell } from "../lib/client-store";
 import { useStore } from "../store";
 import { AttachmentChips } from "./attachment-chips";
 
-export function ComposerAttachments({ pane }: { pane: PaneState }) {
+export function ComposerAttachments({ pane }: { pane: PaneShell }) {
   const { state, dismissRejection } = useStore();
   const rejection = state.rejectionBySession[pane.summary.id];
   return (

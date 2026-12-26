@@ -4,7 +4,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip
 import { cn } from '@/lib/utils';
 import { ContextDialog, DANGER_PERCENT } from './context-dialog';
 import { Ring } from './ring';
-import type { PaneState } from '../reducer';
+import type { PaneShell } from '../lib/client-store';
 
 /**
  * The context-fill ring in the composer, and the door it opens.
@@ -16,7 +16,7 @@ import type { PaneState } from '../reducer';
  */
 export function ContextRing({
   pane, open: openProp, onOpenChange,
-}: { pane: PaneState; open?: boolean; onOpenChange?: (open: boolean) => void }) {
+}: { pane: PaneShell; open?: boolean; onOpenChange?: (open: boolean) => void }) {
   const [uncontrolled, setUncontrolled] = useState(false);
   const open = openProp ?? uncontrolled;
   const setOpen = onOpenChange ?? setUncontrolled;

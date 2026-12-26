@@ -1,13 +1,13 @@
 import { useLayoutEffect, useRef, type KeyboardEvent, type RefObject } from 'react';
 
 /**
- * Shell-style recall over `history` (newest first). Starting a walk needs an
+ * Shell-style recall over `readHistory()` (newest first), read on use so the caller need not follow the transcript. Starting a walk needs an
  * empty box or a collapsed caret at the very start, so ArrowUp still moves
  * around inside a multi-line draft; once walking, single-line entries answer
  * to both arrows wherever the caret is.
  */
 export function usePromptHistory(
-  history: readonly string[],
+  readHistory: () => readonly string[],
   text: string,
   setText: (text: string) => void,
   box: RefObject<HTMLTextAreaElement | null>,
@@ -34,6 +34,7 @@ export function usePromptHistory(
       if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') { return false; }
       if (e.shiftKey || e.altKey || e.ctrlKey || e.metaKey || e.nativeEvent.isComposing) { return false; }
       const el = e.currentTarget;
+      const history = readHistory();
       const walking = index.current >= 0;
       const roaming = walking && !text.includes('\n');
 

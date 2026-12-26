@@ -5,7 +5,7 @@ import {
 } from '@/components/ui/dialog';
 import { useStore } from '../store';
 import { folderName } from '../format';
-import type { PaneState } from '../reducer';
+import type { PaneShell } from '../lib/client-store';
 import type { BringBackPlan } from '../../protocol/messages';
 
 /**
@@ -24,7 +24,7 @@ import type { BringBackPlan } from '../../protocol/messages';
  */
 export function BringBackDialog({
   pane, open, onOpenChange,
-}: { pane: PaneState; open: boolean; onOpenChange: (open: boolean) => void }) {
+}: { pane: PaneShell; open: boolean; onOpenChange: (open: boolean) => void }) {
   const { state, post } = useStore();
   const id = pane.summary.id;
   const plan = state.bringBackBySession[id];

@@ -5,7 +5,7 @@ import { cn } from "@/lib/utils";
 import { useEffect, useRef } from "react";
 import { clampPercent, DANGER_PERCENT } from "../../client-core/context-format";
 import type { ContextResult, SessionState } from "../../protocol/messages";
-import type { PaneState } from "../reducer";
+import type { PaneShell } from "../lib/client-store";
 import { useStore } from "../store";
 import { MemoryFiles } from './context-memory';
 
@@ -195,7 +195,7 @@ export function ContextDialog({
   open,
   onOpenChange,
 }: {
-  pane: PaneState;
+  pane: PaneShell;
   open: boolean;
   onOpenChange: (open: boolean) => void;
 }) {

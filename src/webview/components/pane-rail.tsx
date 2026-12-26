@@ -1,6 +1,6 @@
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
-import type { PaneState } from "../reducer";
+import type { PaneShell } from "../lib/client-store";
 import { useStore } from "../store";
 import { displayStatus } from "../../client-core/display-status";
 import { StatusBadge } from "./status-badge";
@@ -12,7 +12,7 @@ import { StatusBadge } from "./status-badge";
  * the few pixels it has left are spent on telling sessions apart, not on
  * buttons.
  */
-export function PaneRail({ pane }: { pane: PaneState }) {
+export function PaneRail({ pane }: { pane: PaneShell }) {
   const { toggleMaximize } = useStore();
   const s = pane.summary;
   const status = displayStatus(s);

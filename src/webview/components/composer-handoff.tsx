@@ -3,7 +3,7 @@ import type { FileMentionPayload } from "../../client-core/mentions/file-mention
 import { fileRefsOf } from "../../client-core/mentions/file-mentions";
 import { pruneMentions, type PendingMention } from "../../client-core/mentions/mention-menu";
 import type { SessionMentionPayload } from "../../client-core/mentions/session-mentions";
-import type { PaneState } from "../reducer";
+import type { PaneShell } from "../lib/client-store";
 import { useStore } from "../store";
 import { SessionCreateDialog } from "./session-create-dialog";
 import { createMessage, type settingsFor } from "./session-create-settings";
@@ -16,7 +16,7 @@ export function ComposerHandoff({
   seed,
   refs,
 }: {
-  pane: PaneState;
+  pane: PaneShell;
   settings: ReturnType<typeof settingsFor>;
   open: boolean;
   setOpen: (open: boolean) => void;

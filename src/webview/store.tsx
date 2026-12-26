@@ -1,7 +1,8 @@
 import {
-  createContext, useCallback, useContext, useEffect, useMemo, useReducer, useRef, type ReactNode,
+  createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode,
 } from 'react';
-import { initialState, reduce, type ClientState } from './reducer';
+import type { ClientState, PaneState } from './reducer';
+import { createClientStore, type ClientStore, type ShellState } from './lib/client-store';
 import { createDraftStore, type DraftStore } from './lib/draft-store';
 import { vscodeTransport } from './vscode-transport';
 import type { SessionId, WebviewToHost } from '../protocol/messages';
@@ -31,10 +32,10 @@ interface StoreActions {
 }
 
 interface StoreValue extends StoreActions {
-  state: ClientState;
+  state: ShellState;
 }
 
-const StoreContext = createContext<StoreValue | undefined>(undefined);
+const StoreContext = createContext<ClientStore | undefined>(undefined);
 
 /**
  * Split from `StoreContext` so a component that only posts (markdown links,
@@ -60,7 +61,8 @@ export function useDraftStore(): DraftStore {
 }
 
 export function StoreProvider({ children }: { children: ReactNode }) {
-  const [state, dispatch] = useReducer(reduce, initialState);
+  const [store] = useState(createClientStore);
+  const { dispatch } = store;
   // One instance per provider (not a module singleton), created once on
   // first render — see the `DraftStoreContext` doc comment above.
   const draftStoreRef = useRef<DraftStore | undefined>(undefined);
@@ -81,8 +83,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       dispatch(msg);
     });
     vscodeTransport.post({ t: 'ready' });
-    return off;
-  }, [draftStore]);
+    return () => { off(); store.flush(); };
+  }, [draftStore, store, dispatch]);
 
   // Stable across renders, and that stability is load-bearing rather than an
   // optimization: `post` is a dependency of every "ask the host once" effect
@@ -105,7 +107,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     if (msg.t === 'refresh-usage') {
       dispatch({ t: 'local-usage-refresh-start' });
     }
-  }, []);
+  }, [dispatch]);
 
   const actions = useMemo<StoreActions>(() => ({
     post,
@@ -122,12 +124,11 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     dismissRearrange: () => dispatch({ t: 'local-dismiss-rearrange' }),
     toggleMaximize: (id) => dispatch({ t: 'local-toggle-maximize', id }),
     openSync: () => dispatch({ t: 'local-open-sync' }),
-  }), [post]);
-  const value = useMemo<StoreValue>(() => ({ state, ...actions }), [state, actions]);
+  }), [post, dispatch]);
 
   return (
     <ActionsContext.Provider value={actions}>
-      <StoreContext.Provider value={value}>
+      <StoreContext.Provider value={store}>
         <DraftStoreContext.Provider value={draftStore}>
           {children}
         </DraftStoreContext.Provider>
@@ -146,8 +147,34 @@ export function usePost(): StoreActions['post'] {
   return useActions().post;
 }
 
+function useClientStore(): ClientStore {
+  const store = useContext(StoreContext);
+  if (!store) { throw new Error('useStore must be used inside StoreProvider'); }
+  return store;
+}
+
+/** Everything but the transcripts, so streamed text never re-renders the caller. For `items`, see `usePane`. */
 export function useStore(): StoreValue {
-  const value = useContext(StoreContext);
-  if (!value) { throw new Error('useStore must be used inside StoreProvider'); }
-  return value;
+  const store = useClientStore();
+  const actions = useActions();
+  const state = useSyncExternalStore(store.subscribe, store.getShell);
+  return useMemo(() => ({ state, ...actions }), [state, actions]);
+}
+
+/** One whole pane, transcript included. Re-renders on every flush of that session's stream, and of no other's. */
+export function usePane(id: SessionId): PaneState | undefined {
+  const store = useClientStore();
+  return useSyncExternalStore(store.subscribe, () => store.getState().byId[id]);
+}
+
+/** A value derived from the full state. `select` must return a primitive or an existing reference, never a fresh object. */
+export function useClientSelector<T>(select: (state: ClientState) => T): T {
+  const store = useClientStore();
+  return useSyncExternalStore(store.subscribe, () => select(store.getState()));
+}
+
+/** Reads a pane on demand, for event handlers that need the transcript without following it. */
+export function useGetPane(): (id: SessionId) => PaneState | undefined {
+  const store = useClientStore();
+  return useCallback((id) => store.getState().byId[id], [store]);
 }
