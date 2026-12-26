@@ -11,7 +11,8 @@ class FakeSocket implements FrameSocket {
   bytes = 0;
   private data: (c: string) => void = () => {};
   private close: () => void = () => {};
-  write(d: string) { this.out.push(JSON.parse(d) as ServerFrame); return true; }
+  onWrite: (d: string) => void = () => {};
+  write(d: string) { this.onWrite(d); this.out.push(JSON.parse(d) as ServerFrame); return true; }
   end() { this.ended = true; this.close(); }
   buffered() { return this.bytes; }
   onData(cb: (c: string) => void) { this.data = cb; }
@@ -150,6 +151,32 @@ suite('daemon connection', () => {
   test('a bus post to a client more than the cap behind drops it', () => {
     const t = setup({ maxBuffered: 100 });
     t.sock.feed(HELLO);
+    t.sock.bytes = 101;
+    t.bus[0].post({ t: 'sessions-changed', sessions: [] } as never);
+    assert.strictEqual(t.sock.ended, true);
+  });
+
+  test('a reply bigger than the cap does not count as the client being behind', () => {
+    let reply: (m: never) => void = () => {};
+    const t = setup({ maxBuffered: 100, makeRouter: (emit) => { reply = emit as typeof reply; return { handle: async () => {} }; } });
+    t.sock.feed(HELLO);
+    t.sock.onWrite = (d) => { t.sock.bytes += d.length; };
+    reply({ t: 'hydrate', snapshots: [], pad: 'x'.repeat(500) } as never);
+    t.bus[0].post({ t: 'sessions-changed', sessions: [] } as never);
+    assert.strictEqual(t.sock.ended, false);
+    t.bus[0].post({ t: 'sessions-changed', sessions: ['y'.repeat(200)] } as never);
+    t.bus[0].post({ t: 'sessions-changed', sessions: [] } as never);
+    assert.strictEqual(t.sock.ended, true, 'broadcasts past the cap still drop it');
+  });
+
+  test('the allowance for a reply ends once the client has caught up', () => {
+    let reply: (m: never) => void = () => {};
+    const t = setup({ maxBuffered: 100, makeRouter: (emit) => { reply = emit as typeof reply; return { handle: async () => {} }; } });
+    t.sock.feed(HELLO);
+    t.sock.onWrite = (d) => { t.sock.bytes += d.length; };
+    reply({ t: 'hydrate', snapshots: [], pad: 'x'.repeat(500) } as never);
+    t.sock.bytes = 0;
+    t.bus[0].post({ t: 'sessions-changed', sessions: [] } as never);
     t.sock.bytes = 101;
     t.bus[0].post({ t: 'sessions-changed', sessions: [] } as never);
     assert.strictEqual(t.sock.ended, true);
