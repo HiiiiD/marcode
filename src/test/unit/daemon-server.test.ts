@@ -25,6 +25,7 @@ function client(endpoint: string): Promise<{ sock: net.Socket; frames: any[]; se
     sock.once('error', reject);
   });
 }
+const PATCH = { t: 'session-patch', id: 's', patch: { op: 'delta', itemId: 'i', field: 'text', delta: 'x' } };
 const until = async (cond: () => boolean) => { for (let i = 0; i < 100 && !cond(); i++) { await new Promise((r) => setTimeout(r, 10)); } };
 
 suite('daemon server', () => {
@@ -60,7 +61,7 @@ suite('daemon server', () => {
     await until(() => tui.frames.length > 0 && review.frames.length > 0);
     assert.strictEqual(server.clientCount(), 2);
     assert.deepStrictEqual(server.roots().sort(), ['/a', '/b']);
-    bus.post({ t: 'session-patch' } as never);
+    bus.post(PATCH as never);
     await until(() => tui.frames.length > 1);
     assert.strictEqual(tui.frames.some((f) => f.f === 'msg'), true);
     assert.strictEqual(review.frames.some((f) => f.f === 'msg'), false);
@@ -89,7 +90,7 @@ suite('daemon server', () => {
     await until(() => good.frames.length > 0);
     await until(() => server.clientCount() === 1);
     assert.strictEqual(server.clientCount(), 1);
-    bus.post({ t: 'session-patch' } as never);
+    bus.post(PATCH as never);
     await until(() => good.frames.length > 1);
     assert.strictEqual(good.frames.length > 1, true);
     good.sock.destroy();
@@ -194,7 +195,7 @@ suite('daemon server', () => {
     a.sock.destroy();
     await new Promise((r) => setTimeout(r, 50));
     throwOnChange = false;
-    bus.post({ t: 'session-patch' } as never);
+    bus.post(PATCH as never);
     await until(() => b.frames.some((f) => f.f === 'msg'));
     assert.strictEqual(b.frames.some((f) => f.f === 'msg'), true);
     b.sock.destroy();

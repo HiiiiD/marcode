@@ -7,7 +7,8 @@
 // module only renders the canonical shape it produces. Nothing here branches
 // on a tool's name.
 
-import type { FileEdit, TodoStatus, ToolCall, ToolOutput } from '../protocol/messages';
+import type { FileEdit, TodoStatus, ToolCall, ToolImageRef, ToolOutput } from '../protocol/messages';
+import { inlineImage, isToolImageRef } from '../shared/tool-image';
 import { safeStringify } from './tool-card-format';
 
 /** Which lucide glyph the card draws. Resolved to a component in tool-body.tsx. */
@@ -51,7 +52,8 @@ export type ToolBlock =
   | { kind: 'lines'; text: string; tone: 'output' | 'error' | 'code' }
   | { kind: 'json'; text: string }
   /** A `data:` URI, already self-contained — no webview resource root needed. */
-  | { kind: 'image'; dataUri: string };
+  | { kind: 'image'; dataUri: string }
+  | { kind: 'image-ref'; ref: ToolImageRef };
 
 /** The last three segments, which is what tells two files apart; a drive or root prefix says nothing at this width. */
 export function shortPath(path: string): string {
@@ -369,6 +371,18 @@ export function describeInput(tool: ToolCall): ToolBlock[] {
 // Colour escapes from a shell are control bytes to a card; they would print as boxes.
 const ANSI = /\[[0-9;?]*[ -/]*[@-~]/g;
 
+function describeJson(value: unknown): ToolBlock[] {
+  if (!Array.isArray(value)) { return [{ kind: 'json', text: safeStringify(value) }]; }
+  const images: ToolBlock[] = [];
+  const rest: unknown[] = [];
+  for (const block of value) {
+    if (isToolImageRef(block)) { images.push({ kind: 'image-ref', ref: block }); continue; }
+    const inline = inlineImage(block);
+    if (inline) { images.push({ kind: 'image', dataUri: `data:${inline.mediaType};base64,${inline.data}` }); } else { rest.push(block); }
+  }
+  return images.length > 0 && rest.length === 0 ? images : [...images, { kind: 'json', text: safeStringify(images.length > 0 ? rest : value) }];
+}
+
 export function describeOutput(
   kind: ToolCall['kind'],
   rawOutput: ToolOutput | undefined,
@@ -396,7 +410,7 @@ export function describeOutput(
     return blocks.length > 0 ? blocks : [{ kind: 'note', text: 'Plan approved.' }];
   }
 
-  if (output.kind === 'json') { return [{ kind: 'json', text: safeStringify(output.value) }]; }
+  if (output.kind === 'json') { return describeJson(output.value); }
 
   if (output.kind === 'image') { return [{ kind: 'image', dataUri: output.dataUri }]; }
 

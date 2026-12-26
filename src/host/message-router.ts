@@ -1,6 +1,7 @@
 import * as fs from 'fs/promises';
 import * as path from 'path';
 import { focusSession } from './focus-session';
+import { refToolImages } from './tool-images';
 import type { SessionManager } from './session-manager';
 import type { AgentSession } from './agent-session';
 import { MAX_PENDING, type AttachmentStore } from './attachment-store';
@@ -138,10 +139,11 @@ const OPENED_PLANS_CAP = 200;
 export class MessageRouter {
   /** Per router, not per webview: a reloaded webview re-sends every pending plan. */
   private readonly openedPlans = new Set<string>();
+  private readonly emit: (msg: HostToWebview) => void;
 
   constructor(
     private readonly manager: SessionManager,
-    private readonly emit: (msg: HostToWebview) => void,
+    emit: (msg: HostToWebview) => void,
     private readonly defaultCwd: string,
     private readonly editor: EditorContextHost = NO_EDITOR,
     private readonly attachments?: AttachmentStore,
@@ -164,7 +166,9 @@ export class MessageRouter {
     private readonly updateNotify: UpdateNotifyHost = NO_UPDATE_NOTIFY,
     /** `marcode.showCacheTimer`, read once at construction — reload to change, like `enabledProviders`. */
     private readonly showCacheTimer: boolean = false,
-  ) {}
+  ) {
+    this.emit = (m) => emit(refToolImages(m));
+  }
 
   /**
    * Errors are state, never exceptions: this is called directly from
@@ -729,6 +733,13 @@ export class MessageRouter {
       case 'open-attachment':
         return;
 
+      case 'request-tool-image': {
+        const { sessionId, itemId, index } = msg.ref;
+        const dataUri = await this.manager.get(sessionId)?.toolImage(itemId, index);
+        this.emit({ t: 'tool-image', reqId: msg.reqId, dataUri: dataUri ?? null });
+        return;
+      }
+
       case 'request-attachment-path': {
         const found = await this.manager.attachmentPath(msg.id, msg.attachmentId, msg.itemId);
         this.emit({ t: 'attachment-path', reqId: msg.reqId, path: found ?? null });
@@ -910,7 +921,7 @@ const KNOWN_MESSAGE_TAGS = new Set<WebviewToHost['t']>([
   'focus-session', 'focus-pane', 'promote-subagent', 'set-pinned', 'set-draft', 'request-history-summaries', 'open-history',
   'memory-estimate', 'request-memory-status', 'memory-reindex', 'memory-resummarize', 'memory-cancel',
   'refresh-catalog', 'refresh-usage', 'open-settings', 'login-provider', 'open-external', 'open-plan', 'export-table-csv',
-  'export-image',
+  'export-image', 'request-tool-image',
   'file-search', 'set-favorite-models', 'run-shell', 'cancel-shell',
   'mcp-open', 'mcp-add', 'mcp-remove', 'mcp-reconnect', 'mcp-sign-in', 'restart-session', 'recover-session',
 ]);

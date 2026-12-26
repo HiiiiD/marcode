@@ -19,6 +19,7 @@ import { MAX_PENDING } from './attachment-store';
 import { claimedPaths } from './claim-paths';
 import { profileNoiseIn } from './profile-noise';
 import { persistableAnswers } from './question-persistence';
+import { findToolImage } from './tool-images';
 import type { TranscriptStore } from './transcript-store';
 import { detectWorktreeAdd } from './worktree-detect';
 import { lifecycleDebug } from '../shared/lifecycle-debug';
@@ -1019,6 +1020,12 @@ export class AgentSession {
     if (item.role !== 'tool' || item.state !== 'running') { return item; }
     const buffered = this.childrenByParent.get(item.toolId);
     return buffered && buffered.length > 0 ? { ...item, children: [...buffered] } : item;
+  }
+
+  /** Bytes behind a `ToolImageRef`. A running subagent's children are only in the buffer, not in the store. */
+  async toolImage(itemId: string, index: number): Promise<string | undefined> {
+    const { items } = await this.store.tail(this._state.id, Infinity);
+    return findToolImage([...[...this.childrenByParent.values()].flat(), ...items], itemId, index);
   }
 
   async loadMore(beforeItemId: string) {

@@ -12,6 +12,17 @@ export type {
 
 export type SessionId = string;
 
+/** Stands in for an image block of a `json` tool output on the wire; the bytes are asked for with `request-tool-image`. */
+export interface ToolImageRef {
+  type: 'image-ref';
+  sessionId: SessionId;
+  itemId: string;
+  /** Position in the output's block array. */
+  index: number;
+  mediaType: string;
+  bytes: number;
+}
+
 export interface McpPendingChange { name: string; origin: McpScope | 'repo-private'; change: 'added' | 'removed' }
 export interface McpPanel {
   /** null = this provider cannot manage MCP (list is read-only). */
@@ -855,6 +866,7 @@ export type WebviewToHost =
    * state the host needs to look up.
    */
   | { t: 'export-image'; dataUri: string }
+  | { t: 'request-tool-image'; ref: ToolImageRef; reqId: number }
   /**
    * Migrate (or dismiss) the AGENTS.md/CLAUDE.md nudge card's rows. `dirs`
    * is workspace-relative POSIX, always sent by the webview regardless of
@@ -1012,6 +1024,7 @@ export type HostToWebview =
   /** Broadcast, not session-addressed: every composer shows the same editor. */
   | { t: 'editor-context'; ctx: EditorContext | null }
   | { t: 'attachment-path'; reqId: number; path: string | null }
+  | { t: 'tool-image'; reqId: number; dataUri: string | null }
   | { t: 'context-breakdown'; id: SessionId; result: ContextResult }
   /**
    * Broadcast, not session-addressed, and not a reply: account usage belongs
