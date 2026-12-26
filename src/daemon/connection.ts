@@ -3,7 +3,6 @@ import type { ActOp, ClientFrame, ClientKind, DaemonIdentity, LoginRecipeWire, R
 import type { HostToWebview, WebviewToHost } from '../protocol/messages';
 import type { PostClient } from '../host/post-bus';
 import { wantsFor } from './client-wants';
-import { elideImages } from './elide-images';
 import { createRemoteHooks } from './remote-hooks';
 import { encodeFrame, isHelloShape, LineDecoder, parseFrame } from './protocol';
 
@@ -135,7 +134,7 @@ export class DaemonConnection {
   private reply(m: HostToWebview): void {
     const before = this.socket.buffered();
     if (before === 0) { this.replyBytes = 0; }
-    this.send({ f: 'msg', m: elideImages(m) });
+    this.send({ f: 'msg', m });
     this.replyBytes += this.socket.buffered() - before;
   }
 
@@ -145,7 +144,7 @@ export class DaemonConnection {
     if (buffered === 0) { this.replyBytes = 0; }
     // A client this far behind is dropped; it recovers by reconnecting and re-hydrating.
     if (buffered > (this.deps.maxBuffered ?? DEFAULT_MAX_BUFFERED) + this.replyBytes) { this.close(); return; }
-    this.send({ f: 'msg', m: elideImages(m) });
+    this.send({ f: 'msg', m });
   }
 
   private reject(reason: RejectReason): void {
