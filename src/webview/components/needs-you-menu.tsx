@@ -5,7 +5,7 @@ import {
 } from '@/components/ui/dropdown-menu';
 import { needsYouDetail } from '../lib/needs-you-detail';
 import { leafSessionIds } from './layout-tree';
-import { useStore } from '../store';
+import { usePane, useStore } from '../store';
 import type { SessionState } from '../../protocol/messages';
 
 // The outline variant sets its own dark border and fill, so the tint has to name `dark:` too, and the base `shrink-0` has to give way.
@@ -43,10 +43,14 @@ export function NeedsYouMenu({ sessions }: { sessions: SessionState[] }) {
         {sessions.map((s) => (
           <DropdownMenuItem key={s.id} onClick={() => go(s.id)} className="flex-col items-start gap-0">
             <span className="w-full truncate">{s.name}</span>
-            <span className="w-full truncate text-xs text-muted-foreground">{needsYouDetail(s, state.byId[s.id])}</span>
+            <span className="w-full truncate text-xs text-muted-foreground"><Detail session={s} /></span>
           </DropdownMenuItem>
         ))}
       </DropdownMenuContent>
     </DropdownMenu>
   );
+}
+
+function Detail({ session }: { session: SessionState }) {
+  return <>{needsYouDetail(session, usePane(session.id))}</>;
 }

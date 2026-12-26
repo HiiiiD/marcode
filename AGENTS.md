@@ -171,6 +171,10 @@ router. See `docs/daemon.md`.
 | `src/host/claim-paths.ts` | Provider edit paths → git's repo-relative POSIX spelling |
 | `src/host/diff-content-provider.ts` | `mar-diff:` scheme — a file's content at the base ref, via `git show` |
 | `src/webview/` | Transport, reducer, store, components |
+| `src/webview/lib/client-store.ts`, `src/webview/store.tsx` | The webview's external store: streamed deltas are batched per session (`DELTA_FLUSH_MS`), and `useStore()` exposes state without transcripts, so a chunk re-renders only what follows it through `usePane` |
+| `src/webview/lib/use-render-window.ts` | How many transcript entries are mounted; the pane keeps every item, "Load earlier" reveals local rows before asking the host |
+| `src/webview/lib/use-stick-to-end.ts` | Follows streamed content within the frame that grew it; the vendored scroller does so one frame late |
+| `scripts/ui-harness/stream-bench.mjs` | Keystroke delay in headless Chrome while several sessions stream; run it before and after touching the store or the transcript |
 | `src/webview/components/context-ring.tsx` | Context-fill ring + breakdown popover, mounted in the composer |
 | `src/webview/components/usage-strip.tsx` | Panel-level account usage windows |
 | `src/webview/components/tool-render.ts` | `(name, input, output)` → one-line header + typed blocks. Pure; no React. |

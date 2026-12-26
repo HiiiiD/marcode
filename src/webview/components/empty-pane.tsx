@@ -1,11 +1,11 @@
 import { findModel } from "../../shared/model-catalog";
 import { folderName } from "../../client-core/folder-name";
-import type { PaneState } from "../reducer";
+import type { PaneShell } from "../lib/client-store";
 import { providerName } from "../lib/provider-name";
 import { useStore } from "../store";
 
 /** Overlay, so it never changes the transcript's layout; the pane's height is the container it measures. */
-export function EmptyPane({ pane }: { pane: PaneState }) {
+export function EmptyPane({ pane }: { pane: PaneShell }) {
   const { state } = useStore();
   const provider = state.catalog.find((p) => p.id === pane.summary.providerId);
   const model = findModel(provider?.models ?? [], pane.summary.model);

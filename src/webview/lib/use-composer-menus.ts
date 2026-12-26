@@ -15,7 +15,7 @@ import {
 import { leafSessionIds } from "../components/layout-tree";
 import { groupInvocables } from "../components/invocable-menu";
 import type { settingsFor } from "../components/session-create-settings";
-import type { PaneState } from "../reducer";
+import type { PaneShell } from "./client-store";
 import { useStore } from "../store";
 import { useMentionMenu } from "./use-mention-menu";
 
@@ -24,7 +24,7 @@ type Refs = PendingMention<SessionMentionPayload | FileMentionPayload>[];
 export function useComposerMenus({
   pane, text, setText, setGhost, caret, setCaret, refs, setRefs, box, handoffSettings, openHandoff,
 }: {
-  pane: PaneState;
+  pane: PaneShell;
   text: string;
   setText: (text: string) => void;
   setGhost: (ghost: string) => void;

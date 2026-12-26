@@ -2,8 +2,7 @@ import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { cn } from "@/lib/utils";
 import { ArrowUpLeftIcon, BotIcon, GitBranchIcon, Maximize2Icon, Minimize2Icon, MoreHorizontalIcon, PanelTopOpenIcon, XIcon } from "lucide-react";
-import type { PaneState } from "../../client-core/reducer";
-import { pendingPrompts } from "../lib/pending-prompts";
+import type { PaneShell } from "../lib/client-store";
 import { useStore } from "../store";
 import { closeSession, leafSessionIds } from "./layout-tree";
 import { usePaneDensity } from "./pane-density";
@@ -11,7 +10,7 @@ import { displayStatus } from "../../client-core/display-status";
 import { StatusBadge } from "./status-badge";
 
 /** Which sessions get a branch header instead of the full session header: the ones that belong to another session. */
-export function isBranchPane(kind: PaneState["summary"]["kind"]): boolean {
+export function isBranchPane(kind: PaneShell["summary"]["kind"]): boolean {
   return kind === "side" || kind === "subagent";
 }
 
@@ -22,14 +21,14 @@ const BRING_BACK = "Queue this side chat for your next message in the main chat"
  * One row, tinted and railed in the branch colour so it never reads as "just another session", with the
  * one thing you do with it in plain view and the rest in a menu.
  */
-export function BranchPaneHeader({ pane }: { pane: PaneState }) {
+export function BranchPaneHeader({ pane }: { pane: PaneShell }) {
   const { state, post, toggleMaximize } = useStore();
   const compact = usePaneDensity() !== "comfortable";
   const s = pane.summary;
   const status = displayStatus(s);
   const side = s.kind === "side";
   const parent = s.parentId ? state.sessions.find((x) => x.id === s.parentId) : undefined;
-  const asksPermission = status === "awaiting-approval" && pendingPrompts(pane).some(({ item }) => item.role === "permission");
+  const asksPermission = status === "awaiting-approval" && pane.pending.length > 0;
   const maximized = state.maximizedId === s.id;
   const canMaximize = leafSessionIds(state.layout.root).length > 1;
   const Icon = side ? GitBranchIcon : BotIcon;

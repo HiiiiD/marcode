@@ -12,8 +12,8 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { cn } from "@/lib/utils";
 import type { ModelInfo, PermissionMode } from "../../protocol/messages";
-import type { PaneState } from "../reducer";
-import { useStore } from "../store";
+import type { PaneShell } from "../lib/client-store";
+import { useClientSelector, useStore } from "../store";
 import { EffortSlider } from "./effort-slider";
 import { MODE_OF, modeRowsForProvider } from "./permission-modes";
 
@@ -30,7 +30,7 @@ export function ModeMenu({
   model,
   disabled,
 }: {
-  pane: PaneState;
+  pane: PaneShell;
   model: ModelInfo | undefined;
   /** The session's provider is unavailable: nothing set here could be honored. */
   disabled?: boolean;
@@ -44,12 +44,12 @@ export function ModeMenu({
    * The Claude provider can only honor 'bypass' at query construction —
    * which happens lazily, on the session's first send() — so this must
    * track the same "has a first message been sent yet" condition the
-   * provider itself uses. `pane.items` is the session's transcript, and
+   * provider itself uses. The pane's `items` are the session's transcript, and
    * AgentSession.send() always appends a user item before ever calling the
    * provider, so "any items" and "sent the first message" are the same fact
    * told from two sides of the wire.
    */
-  const hasStarted = pane.items.length > 0;
+  const hasStarted = useClientSelector((s) => (s.byId[pane.summary.id]?.items.length ?? 0) > 0);
   const effort = model?.effort;
   /**
    * The session's level, but only if this model's scale actually has it:

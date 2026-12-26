@@ -13,8 +13,7 @@ import { GripVerticalIcon, Maximize2Icon, MoreHorizontalIcon, Minimize2Icon, Pen
 import { folderName, middleTruncate } from "../format";
 import { providerName } from "../lib/provider-name";
 import { usualCwd } from "../lib/usual-cwd";
-import { pendingPrompts } from "../lib/pending-prompts";
-import type { PaneState } from "../reducer";
+import type { PaneShell } from "../lib/client-store";
 import { useStore } from "../store";
 import { BringBackDialog } from "./bring-back-dialog";
 import { closeSession, leafSessionIds } from "./layout-tree";
@@ -27,7 +26,7 @@ import { StatusBadge } from "./status-badge";
 import { SubagentSummary } from "./subagent-summary";
 
 interface SessionHeaderProps {
-  pane: PaneState;
+  pane: PaneShell;
   /** The name this pane's title-derived controls (the close button) should
    * announce — the plain title, or the title plus the session id when
    * another visible pane shares it. See `accessibleTitles` in
@@ -44,7 +43,7 @@ export function SessionHeader({ pane, accessibleTitle }: SessionHeaderProps) {
   const s = pane.summary;
   const status = displayStatus(s);
   const nameTooltip = ["", "Untitled", s.name].includes(s.title) ? s.name : `${s.name}\n${s.title}`;
-  const asksPermission = status === "awaiting-approval" && pendingPrompts(pane).some(({ item }) => item.role === "permission");
+  const asksPermission = status === "awaiting-approval" && pane.pending.length > 0;
   // Shown only when there's more than one provider to distinguish between —
   // with a single backend configured, naming it on every pane is noise.
   const [bringBackOpen, setBringBackOpen] = useState(false);

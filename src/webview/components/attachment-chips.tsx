@@ -3,11 +3,11 @@ import { cn } from '@/lib/utils';
 import { FileText, ImageIcon, X } from 'lucide-react';
 import type { Attachment } from '../../protocol/messages';
 import { previewUriOf } from '../lib/attachment-preview';
-import type { PaneState } from '../reducer';
+import type { PaneShell } from '../lib/client-store';
 import { usePost } from '../store';
 
 /** The files the next turn will carry, each with its own removal action. */
-export function AttachmentChips({ pane }: { pane: PaneState }) {
+export function AttachmentChips({ pane }: { pane: PaneShell }) {
   const post = usePost();
   if (pane.attachments.length === 0) { return null; }
 

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { cn } from "@/lib/utils";
 import { MessageScrollerProvider } from "@/components/ui/message-scroller";
 import { findModel } from "../../shared/model-catalog";
@@ -6,7 +6,8 @@ import type { SessionId } from "../../protocol/messages";
 import { ownerReason } from "../lib/owner-reason";
 import { pendingPrompts } from "../lib/pending-prompts";
 import { unavailabilityFor } from "../lib/provider-availability";
-import { useStore } from "../store";
+import type { PaneState } from "../reducer";
+import { useClientSelector, usePane, useStore } from "../store";
 import { ChildrenList } from "./children-list";
 import { Composer } from "./composer";
 import { COMPACT_BELOW_WIDTH_PX, STRIP_BELOW_PX, STRIP_BELOW_WIDTH_PX, PaneDensityContext, type PaneDensity } from "./pane-density";
@@ -68,7 +69,7 @@ export function PaneContent({ sessionId, accessibleTitle }: PaneContentProps) {
     return () => observer.disconnect();
   }, []);
   // A short pane that needs an answer shows the prompt and nothing else (hidden, not unmounted, so a draft survives).
-  const answering = short && pendingPrompts(paneState).length > 0;
+  const answering = useClientSelector((s) => short && s.byId[sessionId] !== undefined && pendingPrompts(s.byId[sessionId]).length > 0);
   const running = paneState.summary.status === "running" || paneState.summary.status === "awaiting-approval";
 
   return (
@@ -106,17 +107,27 @@ export function PaneContent({ sessionId, accessibleTitle }: PaneContentProps) {
           value={(itemId) => post({ t: "open-fleet-subagent", sessionId, itemId })}
         >
           <div className="min-h-0 flex-1">
-            <Transcript
-              pane={paneState}
-              onLoadMore={(beforeItemId) => post({ t: "load-more", id: sessionId, beforeItemId })}
-            />
+            <LivePane sessionId={sessionId}>
+              {(pane) => (
+                <Transcript
+                  pane={pane}
+                  onLoadMore={(beforeItemId) => post({ t: "load-more", id: sessionId, beforeItemId })}
+                />
+              )}
+            </LivePane>
           </div>
         </SubagentDrillInContext.Provider>
         </div>
-        <PinnedPrompts pane={paneState} sessionId={sessionId} fill={answering} />
+        <LivePane sessionId={sessionId}>{(pane) => <PinnedPrompts pane={pane} sessionId={sessionId} fill={answering} />}</LivePane>
         <div className={answering ? "hidden" : "contents"}>
-        <PinnedShell pane={paneState} sessionId={sessionId} />
-        {paneState.summary.status === "running" && <WorkingRow pane={paneState} />}
+        <LivePane sessionId={sessionId}>
+          {(pane) => (
+            <>
+              <PinnedShell pane={pane} sessionId={sessionId} />
+              {pane.summary.status === "running" && <WorkingRow pane={pane} />}
+            </>
+          )}
+        </LivePane>
         <Composer
           pane={paneState}
           model={model}
@@ -129,4 +140,10 @@ export function PaneContent({ sessionId, accessibleTitle }: PaneContentProps) {
     </MessageScrollerProvider>
     </PaneDensityContext.Provider>
   );
+}
+
+/** Follows one session's transcript, so streamed text re-renders what it wraps and not the header or composer. */
+function LivePane({ sessionId, children }: { sessionId: SessionId; children: (pane: PaneState) => ReactNode }) {
+  const pane = usePane(sessionId);
+  return pane ? children(pane) : null;
 }
