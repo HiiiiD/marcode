@@ -31,3 +31,15 @@ then `window.__post({ t: 'send', id, text })`. Put `scenario:<name>` in the prom
 | `error` | the provider fails mid-turn |
 
 Any other prompt answers "ok" at once. Stop and Allow/Deny work as in the real panel.
+
+## Stream benchmark (keystroke delay while a fleet streams)
+
+```
+node esbuild.js --production      # the dev build carries React's dev checks and measures those instead
+node scripts/ui-harness/stream-bench.mjs --panes 6 --rate 30 --history 600 --throttle 4
+```
+
+Synthetic sessions stream Markdown and tool calls into the real bundle in headless Chrome while real key events type into
+one composer. Prints key-to-paint p50/p95/max, main-thread load and long tasks as one JSON line. `--dist <dir>` measures
+another build, `--throttle` slows the CPU, `--reduced-motion` turns the animations off, `--profile` lists the hottest
+functions. Uses Playwright's cached headless shell, or `CHROME=/path/to/chrome`.
