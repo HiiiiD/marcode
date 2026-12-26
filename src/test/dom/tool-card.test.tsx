@@ -258,8 +258,10 @@ suite('ToolCard', () => {
       screen.getByText('Could not load this image.');
       await userEvent.click(screen.getByRole('button', { name: 'Retry' }));
       assert.strictEqual(requests().length, 2);
+      assert.strictEqual(document.activeElement === document.body, false, 'focus stays in the card');
       sendFromHost({ t: 'tool-image', reqId: requests()[1].reqId, dataUri: 'data:image/png;base64,BBBB' });
       screen.getByAltText('Tool result image');
+      assert.strictEqual(document.activeElement === document.body, false, 'and after the image arrives');
     });
 
     test('an inline block from an older daemon is shown without asking', async () => {

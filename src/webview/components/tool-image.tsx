@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { CopyIcon, DownloadIcon, Loader2Icon } from 'lucide-react';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
@@ -13,27 +13,36 @@ export function LazyImageBlock({ imageRef }: { imageRef: ToolImageRef }) {
   // undefined: still loading; null: the host could not produce it.
   const [dataUri, setDataUri] = useState<string | null>();
   const [attempt, setAttempt] = useState(0);
+  const box = useRef<HTMLDivElement>(null);
   // Keyed on the fields, not the object: every patch to the item delivers an equal ref with a new identity.
   useEffect(
     () => requestToolImage(vscodeTransport, { type, sessionId, itemId, index, mediaType, bytes }, setDataUri),
     [type, sessionId, itemId, index, mediaType, bytes, attempt],
   );
 
-  if (dataUri) { return <ImageBlock dataUri={dataUri} alt="Tool result image" />; }
+  const retry = () => {
+    // The button unmounts with the failed state; without this, keyboard focus falls back to the page.
+    box.current?.focus();
+    setDataUri(undefined);
+    setAttempt((n) => n + 1);
+  };
+
   return (
-    <div role="status" className="flex h-32 flex-col items-center justify-center gap-1.5 rounded border border-border text-muted-foreground">
-      {dataUri === undefined ? (
-        <>
-          <Loader2Icon aria-hidden className="size-4 animate-spin motion-reduce:animate-none" />
-          <span>Loading image…</span>
-        </>
-      ) : (
-        <>
-          <span>Could not load this image.</span>
-          <Button variant="outline" size="sm" onClick={() => { setDataUri(undefined); setAttempt((n) => n + 1); }}>
-            Retry
-          </Button>
-        </>
+    <div ref={box} tabIndex={-1} className="outline-none">
+      {dataUri ? <ImageBlock dataUri={dataUri} alt="Tool result image" /> : (
+        <div role="status" className="flex h-32 flex-col items-center justify-center gap-1.5 rounded border border-border text-muted-foreground">
+          {dataUri === undefined ? (
+            <>
+              <Loader2Icon aria-hidden className="size-4 animate-spin motion-reduce:animate-none" />
+              <span>Loading image…</span>
+            </>
+          ) : (
+            <>
+              <span>Could not load this image.</span>
+              <Button variant="outline" size="sm" onClick={retry}>Retry</Button>
+            </>
+          )}
+        </div>
       )}
     </div>
   );
@@ -47,7 +56,7 @@ export function LazyImageBlock({ imageRef }: { imageRef: ToolImageRef }) {
 export function ImageBlock({ dataUri, alt = 'Generated image' }: { dataUri: string; alt?: string }) {
   const post = usePost();
   return (
-    <div className="relative">
+    <div className="relative w-fit max-w-full">
       <img
         src={dataUri}
         alt={alt}
