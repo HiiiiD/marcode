@@ -12,7 +12,7 @@ const { values: opt } = parseArgs({
     dist: { type: 'string', default: 'dist' }, panes: { type: 'string', default: '6' }, rate: { type: 'string', default: '30' },
     history: { type: 'string', default: '60' }, seconds: { type: 'string', default: '10' }, throttle: { type: 'string', default: '1' },
     'tool-every': { type: 'string', default: '40' }, 'reduced-motion': { type: 'boolean', default: false },
-    profile: { type: 'boolean', default: false },
+    profile: { type: 'boolean', default: false }, trace: { type: 'boolean', default: false },
   },
 });
 const here = fileURLToPath(new URL('.', import.meta.url));
@@ -57,10 +57,14 @@ try {
   const ws = new WebSocket(targets.find((t) => t.type === 'page').webSocketDebuggerUrl);
   await new Promise((r) => { ws.onopen = r; });
   let next = 0;
+  const trace = [];
+  let traceDone;
   const waiting = new Map();
   ws.onmessage = ({ data }) => {
     const m = JSON.parse(data);
     if (m.method === 'Runtime.exceptionThrown') console.error('page error:', m.params.exceptionDetails.exception?.description);
+    if (m.method === 'Tracing.dataCollected') trace.push(...m.params.value);
+    if (m.method === 'Tracing.tracingComplete') traceDone();
     if (m.id) { const w = waiting.get(m.id); waiting.delete(m.id); m.error ? w.fail(new Error(m.error.message)) : w.ok(m.result); }
   };
   const cdp = (method, params = {}) => new Promise((ok, fail) => { waiting.set(++next, { ok, fail }); ws.send(JSON.stringify({ id: next, method, params })); });
@@ -84,6 +88,7 @@ try {
   await cdp('Emulation.setCPUThrottlingRate', { rate: Number(opt.throttle) });
   await evaluate('window.__events.length = 0; window.__longTasks.length = 0;');
   if (opt.profile) { await cdp('Profiler.enable'); await cdp('Profiler.start'); }
+  if (opt.trace) await cdp('Tracing.start', { categories: 'devtools.timeline', transferMode: 'ReportEvents' });
 
   const before = await metrics();
   const seconds = Number(opt.seconds);
@@ -102,6 +107,13 @@ try {
   await sleep(500);
   const after = await metrics();
 
+  if (opt.trace) {
+    const done = new Promise((r) => { traceDone = r; });
+    await cdp('Tracing.end'); await done;
+    const total = new Map();
+    for (const e of trace) if (e.ph === 'X') total.set(e.name, (total.get(e.name) ?? 0) + (e.dur ?? 0) / 1000);
+    console.log('trace ms (nested events overlap):', [...total].sort((a, b) => b[1] - a[1]).slice(0, 20).map(([n, v]) => `${n}=${v.toFixed(0)}`).join(' '));
+  }
   if (opt.profile) {
     const { profile } = await cdp('Profiler.stop');
     const self = new Map();
@@ -110,15 +122,19 @@ try {
     console.log('self ms:', [...self].sort((a, b) => b[1] - a[1]).slice(0, 25).map(([n, v]) => `${n}=${v.toFixed(0)}`).join(' '));
   }
 
-  const { events, longTasks, value, deltas } = await evaluate(
-    `({ events: window.__events, longTasks: window.__longTasks, value: ${box}.value, deltas: window.__stats.deltas })`);
+  const { events, longTasks, value, deltas, offBottomPx, rowsPerPane } = await evaluate(
+    `({ events: window.__events, longTasks: window.__longTasks, value: ${box}.value, deltas: window.__stats.deltas,
+      offBottomPx: Math.max(...[...document.querySelectorAll('[data-slot="message-scroller-viewport"]')].map((v) => Math.round(v.scrollHeight - v.clientHeight - v.scrollTop))),
+      rowsPerPane: Math.max(...[...document.querySelectorAll('[data-slot="message-scroller-content"]')].map((c) => c.querySelectorAll('[data-slot="message-scroller-item"]').length)) })`);
   // Chrome only reports events of 16ms and up, so the rest count as 16.
   const durations = [...events.map((e) => e.duration), ...Array(Math.max(0, typed.length - events.length)).fill(16)].sort((a, b) => a - b);
   const pct = (p) => durations[Math.min(durations.length - 1, Math.floor(durations.length * p))];
   console.log(JSON.stringify({
-    dist: opt.dist, panes: +opt.panes, rate: +opt.rate, history: +opt.history, throttle: +opt.throttle, reducedMotion: opt['reduced-motion'], deltas, keys: typed.length, typedOk: value === typed,
+    dist: opt.dist, panes: +opt.panes, rate: +opt.rate, history: +opt.history, throttle: +opt.throttle, reducedMotion: opt['reduced-motion'], deltas, keys: typed.length, typedOk: value === typed, offBottomPx, rowsPerPane,
     keyToPaintMs: { p50: pct(0.5), p95: pct(0.95), max: durations.at(-1) },
     mainThreadBusyPct: Math.round(((after.TaskDuration - before.TaskDuration) / (streamMs / 1000 + 0.5)) * 100),
+    layoutMs: Math.round((after.LayoutDuration - before.LayoutDuration) * 1000), styleMs: Math.round((after.RecalcStyleDuration - before.RecalcStyleDuration) * 1000),
+    scriptMs: Math.round((after.ScriptDuration - before.ScriptDuration) * 1000), layouts: after.LayoutCount - before.LayoutCount,
     longTasks: longTasks.length, worstTaskMs: Math.round(Math.max(0, ...longTasks)), streamMs: Math.round(streamMs),
   }));
 } finally {
