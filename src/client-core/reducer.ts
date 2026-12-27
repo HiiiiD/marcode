@@ -252,6 +252,8 @@ export type ClientAction =
   /** See `ClientState.pendingSlotPath`. */
   | { t: 'local-pending-slot'; path: number[] | null }
   /** See `ClientState.usageRefreshing`. */
+  /** The host's own clear is a round trip away; the mark must not outlive the click that saw it. */
+  | { t: 'local-seen'; id: SessionId }
   | { t: 'local-usage-refresh-start' };
 
 export function reduce(state: ClientState, msg: ClientAction): ClientState {
@@ -300,6 +302,22 @@ export function reduce(state: ClientState, msg: ClientAction): ClientState {
 
     case 'local-focus':
       return state.focusedSessionId === msg.id ? state : { ...state, focusedSessionId: msg.id };
+
+    case 'local-seen': {
+      const seen = (x: SessionSummary): SessionSummary => {
+        const { finishedAt: _finishedAt, ...rest } = x;
+        return rest;
+      };
+      const pane = state.byId[msg.id];
+      const inRoster = state.sessions.some((x) => x.id === msg.id && x.finishedAt !== undefined);
+      const inPane = pane?.summary.finishedAt !== undefined;
+      if (!inRoster && !inPane) { return state; }
+      return {
+        ...state,
+        sessions: inRoster ? state.sessions.map((x) => (x.id === msg.id ? seen(x) : x)) : state.sessions,
+        byId: inPane ? { ...state.byId, [msg.id]: { ...pane, summary: seen(pane.summary) } } : state.byId,
+      };
+    }
 
     case 'local-pending-slot':
       return { ...state, pendingSlotPath: msg.path };
