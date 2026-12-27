@@ -85,3 +85,25 @@ test('a turn finishing in the focused pane is seen at once only while the termin
   await finish();
   expect(seen()).toEqual(['s1']);
 });
+
+test('without focus reports, a turn the user just sent from the pane is seen when it ends, and a later one is not', async () => {
+  const tell = (over: Partial<SessionSummary>) => m!.fromHost({ t: 'sessions-changed', sessions: roster(over, {}) });
+  await open();
+  await m!.type('hi');
+  await tell({ status: 'running' });
+  await tell(DONE);
+  expect(seen()).toEqual(['s1']);
+
+  await tell({ status: 'running' });
+  await tell(DONE);
+  expect(seen()).toEqual(['s1']);
+});
+
+test('a key pressed while the turn runs counts as watching it', async () => {
+  const tell = (over: Partial<SessionSummary>) => m!.fromHost({ t: 'sessions-changed', sessions: roster(over, {}) });
+  await open();
+  await tell({ status: 'running' });
+  await m!.type('x');
+  await tell(DONE);
+  expect(seen()).toEqual(['s1']);
+});

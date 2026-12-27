@@ -251,9 +251,9 @@ export type ClientAction =
   | { t: 'local-dismiss-rejection'; id: SessionId }
   /** See `ClientState.pendingSlotPath`. */
   | { t: 'local-pending-slot'; path: number[] | null }
-  /** See `ClientState.usageRefreshing`. */
   /** The host's own clear is a round trip away; the mark must not outlive the click that saw it. */
   | { t: 'local-seen'; id: SessionId }
+  /** See `ClientState.usageRefreshing`. */
   | { t: 'local-usage-refresh-start' };
 
 export function reduce(state: ClientState, msg: ClientAction): ClientState {

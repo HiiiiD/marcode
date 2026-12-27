@@ -76,6 +76,30 @@ suite('unseen finished sessions', () => {
     assert.deepStrictEqual(seen(), ['b']);
   });
 
+  test('hiding a pane from the keyboard does not clear the pane that inherits focus', async () => {
+    renderApp();
+    hydrate({ b: DONE });
+    act(() => { within(pane('a')).getByRole('button', { name: /^Hide Session a/ }).focus(); });
+    await userEvent.keyboard('{Enter}');
+    assert.strictEqual(pane('b').contains(document.activeElement), true);
+    assert.deepStrictEqual(seen(), []);
+  });
+
+  test('the list says how long ago as of when it is opened', async () => {
+    const realNow = Date.now;
+    try {
+      let now = 100 * 60_000;
+      Date.now = () => now;
+      renderApp();
+      hydrate({ a: { finishedAt: now }, b: { finishedAt: now } });
+      now += 12 * 60_000;
+      act(() => { screen.getByRole('button', { name: '2 finished' }).focus(); });
+      await userEvent.keyboard('{Enter}');
+      const row = await screen.findByRole('menuitem', { name: /^Session b/ });
+      assert.strictEqual(row.textContent?.includes('finished 12 min ago'), true, row.textContent ?? '');
+    } finally { Date.now = realNow; }
+  });
+
   test('a pane command that jumps to it clears it', () => {
     renderApp();
     hydrate({ b: DONE });

@@ -1,10 +1,11 @@
-import { useLayoutEffect, useRef } from 'react';
+import { useLayoutEffect, useRef, type KeyboardEvent } from 'react';
 import type { SessionSummary } from '../../protocol/messages';
 import { useStore } from '../store';
 
 /**
  * Handlers for a pane's root that clear its finished mark on real input. Focus is not listened to: the
- * panel focuses a composer by itself on load. `keyup` is, because that is what a Tab into the pane fires there.
+ * panel focuses a composer by itself on load. A Tab into the pane is caught by its `keyup`, which
+ * lands there; any other `keyup` may belong to a press that began in a pane now gone.
  */
 export function useMarkSeen({ id, finishedAt }: Pick<SessionSummary, 'id' | 'finishedAt'>) {
   const { state, post } = useStore();
@@ -18,5 +19,5 @@ export function useMarkSeen({ id, finishedAt }: Pick<SessionSummary, 'id' | 'fin
   }, [finishedAt]);
 
   const seen = () => { if (finishedAt !== undefined) { post({ t: 'mark-seen', id }); } };
-  return { onPointerDownCapture: seen, onKeyDownCapture: seen, onKeyUpCapture: seen };
+  return { onPointerDownCapture: seen, onKeyDownCapture: seen, onKeyUpCapture: (e: KeyboardEvent) => { if (e.key === 'Tab') { seen(); } } };
 }

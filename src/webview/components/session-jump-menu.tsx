@@ -17,6 +17,11 @@ interface SessionJumpMenuProps {
   className?: string;
 }
 
+/** Its own component so the text, ages included, is worked out when the menu opens rather than when the toolbar last rendered. */
+function Detail({ session, detail }: { session: SessionState; detail: SessionJumpMenuProps['detail'] }) {
+  return <span className="w-full truncate text-xs text-muted-foreground">{detail(session)}</span>;
+}
+
 /** A toolbar count that names its sessions; picking one brings its pane up and focuses it. */
 export function SessionJumpMenu({ sessions, icon, verb, detail, className }: SessionJumpMenuProps) {
   const { state, post, jumpTo } = useStore();
@@ -51,7 +56,7 @@ export function SessionJumpMenu({ sessions, icon, verb, detail, className }: Ses
         {sessions.map((s) => (
           <DropdownMenuItem key={s.id} onClick={() => go(s.id)} className="flex-col items-start gap-0">
             <span className="w-full truncate">{s.name}</span>
-            <span className="w-full truncate text-xs text-muted-foreground">{detail(s)}</span>
+            <Detail session={s} detail={detail} />
           </DropdownMenuItem>
         ))}
       </DropdownMenuContent>

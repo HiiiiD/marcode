@@ -165,6 +165,7 @@ export class CodexRun implements AgentRun {
    * one, and pushes every resulting error into an already-closed channel
    * where nobody can see it. `dead` is the guard on every outbound path.
    */
+  private errorEndedTurn = false;
   private connectionClosed = false;
 
   /** No request may leave this run once either of these is true. */
@@ -303,9 +304,16 @@ export class CodexRun implements AgentRun {
       if (method === 'turn/started') {
         this.activeTurnId = (params as { turn?: { id?: string } } | undefined)?.turn?.id;
       }
-      if (method === 'turn/completed' || (method === 'error' && !(params as { willRetry?: boolean } | undefined)?.willRetry)) {
+      const fatal = method === 'error' && !(params as { willRetry?: boolean } | undefined)?.willRetry;
+      if (method === 'turn/completed' || fatal) {
         this.activeTurnId = undefined;
       }
+      // A failed turn is announced twice, as `error` and then as a completion; the first already ended it.
+      const alreadyFailed = method === 'turn/completed' && this.errorEndedTurn
+        && (params as { turn?: { status?: string } } | undefined)?.turn?.status === 'failed';
+      if (method === 'turn/started' || method === 'turn/completed') { this.errorEndedTurn = false; }
+      if (fatal) { this.errorEndedTurn = true; }
+      if (alreadyFailed) { return; }
       if (method === 'thread/tokenUsage/updated') {
         const tokenUsage = (params as { tokenUsage?: ThreadTokenUsage } | undefined)?.tokenUsage;
         this.captureContextUsage(tokenUsage);
