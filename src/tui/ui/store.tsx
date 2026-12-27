@@ -60,7 +60,10 @@ export function TuiStoreProvider({ transport, children }: { transport: ClientTra
     return off;
   }, [transport, drafts]);
 
-  const post = useCallback((msg: WebviewToHost) => { transport.post(msg); }, [transport]);
+  const post = useCallback((msg: WebviewToHost) => {
+    transport.post(msg);
+    if (msg.t === 'mark-seen') { dispatch({ t: 'local-seen', id: msg.id }); }
+  }, [transport]);
 
   const focus = useCallback((id: SessionId) => {
     transport.post({ t: 'focus-pane', sessionId: id });

@@ -1,4 +1,5 @@
-import { statusGlyph } from '../view/roster-rows';
+import { isUnseen } from '../../client-core/unseen-finished';
+import { statusGlyph, UNSEEN_GLYPH } from '../view/roster-rows';
 import type { SessionSummary } from '../../protocol/messages';
 import { useTheme } from './termcn/hooks/use-theme';
 import { useTokens } from './tokens/tokens-provider';
@@ -6,7 +7,7 @@ import { useTokens } from './tokens/tokens-provider';
 export function paneTitleText(s: SessionSummary | undefined, id: string, needsYou: boolean): string {
   if (!s) { return id; }
   const owner = s.owner ? ` ${s.owner.host}·${s.owner.pid}` : '';
-  return `${statusGlyph(s.status)} ${s.name || s.title}${owner}${needsYou ? ' !' : ''}`;
+  return `${isUnseen(s) ? UNSEEN_GLYPH : statusGlyph(s.status)} ${s.name || s.title}${owner}${needsYou ? ' !' : ''}`;
 }
 
 export function PaneTitle(props: { text: string; focused: boolean; onHide(): void }) {

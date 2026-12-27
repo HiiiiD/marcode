@@ -1,5 +1,6 @@
 import { useKeyboard } from '@opentui/react';
 import { useEffect, useRef } from 'react';
+import type { SessionId } from '../../protocol/messages';
 import { visibleRects, neighbour, type Rect } from '../../client-core/pane-geometry';
 import { evenAll, nudgeFocused } from '../../client-core/pane-resize';
 import { CHORD_MS, chordStep, type PaneAction } from '../view/pane-keys';
@@ -18,6 +19,7 @@ export interface PaneChords {
   toggleMaximize(): void;
   onOpenLayout(): void;
   onOpenChildren(): void;
+  onSeen(id: SessionId): void;
 }
 
 export function usePaneChords(c: PaneChords): void {
@@ -46,7 +48,7 @@ export function usePaneChords(c: PaneChords): void {
     switch (action.do) {
       case 'focus': {
         const target = neighbour(visibleRects(layout.root, focusedId, c.area, c.maximized).panes, focusedId, action.dir);
-        if (target) { layout.placeOrFocus(target); }
+        if (target) { layout.placeOrFocus(target); c.onSeen(target); }
         return;
       }
       case 'split': c.onSplit(action.orientation); return;
