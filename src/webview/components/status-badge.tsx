@@ -1,3 +1,4 @@
+import { CircleCheckIcon } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { statusView, type StatusView } from '../status';
 import type { SessionStatus } from '../../protocol/messages';
@@ -55,7 +56,7 @@ export function StatusBadge({ status, hideIdle, quietIdle, compact, wordFor, war
   wordFor?: SessionStatus;
   /** The pending request is a permission: its dot takes the permission card's amber instead of the accent blue. */
   warm?: boolean;
-  /** Idle, but its last turn ended while the user was elsewhere: a solid dot, and its own words for assistive tech. */
+  /** Idle, but its last turn ended while the user was elsewhere: a check, since a second shade of the idle dot reads as idle, and its own words for assistive tech. */
   finished?: boolean;
 }) {
   const view = statusView(status);
@@ -75,7 +76,9 @@ export function StatusBadge({ status, hideIdle, quietIdle, compact, wordFor, war
         CHIP[view.tone],
       )}
     >
-      <span className={cn('size-2 rounded-full', unseen ? 'bg-foreground' : warm && view.tone === 'attention' ? 'bg-attention' : DOT[view.tone])} aria-hidden />
+      {unseen
+        ? <CircleCheckIcon aria-hidden className="size-3.5 text-foreground" />
+        : <span className={cn('size-2 rounded-full', warm && view.tone === 'attention' ? 'bg-attention' : DOT[view.tone])} aria-hidden />}
       {unseen ? <span className="sr-only">Finished, not seen yet</span> : (quietIdle && (status === 'idle' || status === 'running')) || compact || (wordFor !== undefined && status !== wordFor) ? <span className="sr-only">{view.label}</span> : view.label}
     </span>
   );

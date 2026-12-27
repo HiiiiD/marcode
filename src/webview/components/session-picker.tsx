@@ -72,7 +72,7 @@ export function SessionPicker({ narrow, onReview, onFleet, onHistory }: SessionP
         <TooltipContent>{historyLabel}</TooltipContent>
       </Tooltip>
       <NeedsYouMenu sessions={needing} />
-      <FinishedMenu sessions={unseenSessions(state.sessions, new Set(leafSessionIds(root)))} />
+      <FinishedMenu crowded={needing.length > 0} sessions={unseenSessions(state.sessions, new Set(leafSessionIds(root)))} />
       </div>
 
       {/*

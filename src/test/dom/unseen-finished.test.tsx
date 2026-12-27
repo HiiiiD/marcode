@@ -59,6 +59,22 @@ suite('unseen finished sessions', () => {
     assert.deepStrictEqual([reads('b', UNSEEN), reads('a', UNSEEN), reads('a', 'Idle')], [true, false, true]);
   });
 
+  test('the pane mark is a shape of its own, not another shade of the idle dot', () => {
+    renderApp();
+    hydrate({ b: DONE });
+    const icons = (id: string) => pane(id).querySelectorAll('[aria-live] svg').length;
+    assert.deepStrictEqual([icons('a'), icons('b')], [0, 1]);
+  });
+
+  test('the control stays short: a count, and only the number beside a needs-you', () => {
+    renderApp();
+    hydrate({ b: DONE });
+    const text = () => screen.getByRole('button', { name: 'Session b finished: go to it' }).textContent;
+    assert.strictEqual(text(), '11 finished');
+    sendFromHost({ t: 'session-status', id: 'a', status: 'awaiting-approval' });
+    assert.strictEqual(text(), '1');
+  });
+
   test('pressing the pointer in the pane clears it before the host answers', () => {
     renderApp();
     hydrate({ b: DONE });
