@@ -8,6 +8,7 @@ import { useStore } from "../store";
 import { closeSession, leafSessionIds } from "./layout-tree";
 import { usePaneDensity } from "./pane-density";
 import { displayStatus } from "../../client-core/display-status";
+import { isUnseen } from "../../client-core/unseen-finished";
 import { StatusBadge } from "./status-badge";
 
 /** Which sessions get a branch header instead of the full session header: the ones that belong to another session. */
@@ -67,7 +68,7 @@ export function BranchPaneHeader({ pane }: { pane: PaneState }) {
       ) : (
         <span className="shrink-0 font-semibold text-branch">{label}</span>
       )}
-      <StatusBadge status={status} wordFor="error" warm={asksPermission} quietIdle />
+      <StatusBadge status={status} finished={isUnseen(s)} wordFor="error" warm={asksPermission} quietIdle />
       {s.permissionMode === "bypass" && (
         <span role="status" className="shrink-0 rounded-full border border-destructive/40 bg-destructive/10 px-1.5 py-0.5 text-[0.7rem] font-medium text-destructive">
           Bypassing permissions

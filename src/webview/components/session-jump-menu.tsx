@@ -1,0 +1,60 @@
+import type { ReactNode } from 'react';
+import { Button } from '@/components/ui/button';
+import {
+  DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
+import { cn } from '@/lib/utils';
+import { leafSessionIds } from './layout-tree';
+import { useStore } from '../store';
+import type { SessionState } from '../../protocol/messages';
+
+interface SessionJumpMenuProps {
+  sessions: SessionState[];
+  icon: ReactNode;
+  /** What follows one session's name, and what follows the count of several. */
+  verb: { one: string; many: string };
+  detail(session: SessionState): string;
+  className?: string;
+}
+
+/** A toolbar count that names its sessions; picking one brings its pane up and focuses it. */
+export function SessionJumpMenu({ sessions, icon, verb, detail, className }: SessionJumpMenuProps) {
+  const { state, post, jumpTo } = useStore();
+  if (sessions.length === 0) { return null; }
+  const onScreen = new Set(leafSessionIds(state.layout.root));
+  const go = (id: string) => {
+    if (!onScreen.has(id)) { post({ t: 'focus-session', id }); }
+    jumpTo(id);
+  };
+  // The base `shrink-0` has to give way, or a long name pushes the toolbar wider than the panel.
+  const look = cn('min-w-12 max-w-56 shrink', className);
+  if (sessions.length === 1) {
+    const text = `${sessions[0].name} ${verb.one}`;
+    return (
+      <Button variant="outline" size="sm" className={look} aria-label={`${text}: go to it`} onClick={() => go(sessions[0].id)}>
+        {icon}
+        {/* A narrow toolbar keeps the icon and the count; a wider one names the session. */}
+        <span className="@[26rem]/toolbar:hidden">1</span>
+        <span className="hidden truncate @[26rem]/toolbar:inline">{text}</span>
+      </Button>
+    );
+  }
+  const text = `${sessions.length} ${verb.many}`;
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger render={<Button variant="outline" size="sm" className={look} aria-label={text} />}>
+        {icon}
+        <span className="@[26rem]/toolbar:hidden">{sessions.length}</span>
+        <span className="hidden truncate @[26rem]/toolbar:inline">{text}</span>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="start" className="w-auto min-w-64 max-w-(--available-width)">
+        {sessions.map((s) => (
+          <DropdownMenuItem key={s.id} onClick={() => go(s.id)} className="flex-col items-start gap-0">
+            <span className="w-full truncate">{s.name}</span>
+            <span className="w-full truncate text-xs text-muted-foreground">{detail(s)}</span>
+          </DropdownMenuItem>
+        ))}
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
