@@ -36,8 +36,12 @@ export function mapNotification(method: string, params: unknown): AgentEvent[] {
       return startOf((p as { item?: ThreadItem }).item);
     case 'item/completed':
       return endOf((p as { item?: ThreadItem }).item);
-    case 'turn/completed':
+    case 'turn/completed': {
+      const { status, error } = (p as { turn?: { status?: string; error?: { message?: string } | null } }).turn ?? {};
+      if (status === 'interrupted') { return [{ kind: 'turn-end', reason: 'interrupted' }]; }
+      if (status === 'failed') { return [{ kind: 'turn-end', reason: 'error', error: error?.message ?? 'Codex error' }]; }
       return [{ kind: 'turn-end', reason: 'done' }];
+    }
     case 'error': {
       const e = p as { error?: { message?: string }; willRetry?: boolean };
       // A retry is not a turn ending. Reporting one would leave the session

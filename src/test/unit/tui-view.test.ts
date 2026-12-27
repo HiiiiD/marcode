@@ -16,6 +16,11 @@ const ask = (blocking: boolean, id = 'q'): QuestionRequest => ({
 });
 
 suite('tui view: roster rows', () => {
+  test('a finished, unseen session has its own glyph only while its pane is open', () => {
+    const list = [summary('a', { finishedAt: 5 }), summary('b', { finishedAt: 5 }), summary('c')];
+    assert.deepStrictEqual(rosterRows(list, null, '', new Set(['a', 'c'])).map((r) => r.glyph), ['◆', '○', '○']);
+  });
+
   test("another device's session is read-only, dimmed, labelled by device and listed after this device's", () => {
     const remote = { deviceId: 'd', deviceName: 'PC-desk', online: false, lastSeenAt: 1, relCwd: '.' };
     const rows = rosterRows([summary('r', { updatedAt: 9, remote }), summary('a', { updatedAt: 1 })], null);

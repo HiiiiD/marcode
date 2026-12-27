@@ -99,6 +99,9 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     if (msg.t === 'set-layout') {
       dispatch({ t: 'local-layout', layout: msg.layout });
     }
+    if (msg.t === 'mark-seen') {
+      dispatch({ t: 'local-seen', id: msg.id });
+    }
     // Same reasoning: nothing echoes the click itself, only its eventual
     // usage-refresh-done — so the spinner has to start optimistically here
     // or it would never render for however long the round takes.

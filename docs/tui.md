@@ -91,6 +91,7 @@ layout is saved per host (`layout.tui.json`), so a restart brings the same panes
 Only the focused pane takes keys; a pane with an approval or question shows it but waits until you focus it.
 A pane under 40 x 8 cells collapses to one line, and when the tree does not fit the terminal the focused pane is
 maximized (view only; saved sizes are untouched). A `▪` in the roster marks a session that has a pane.
+A `◆` there or in a pane title means the agent finished and you have not been back to that pane; typing in it, clicking it or jumping to it clears it.
 
 Mouse: click a pane, a roster row or a tool card header; drag the divider between panes to resize (one layout
 write on release; dragging out of the window cancels); click ✕ in a title to hide the pane; the wheel scrolls

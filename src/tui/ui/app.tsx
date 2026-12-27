@@ -27,6 +27,7 @@ import { activeRelocation } from '../view/relocation-view';
 import { useTuiStore } from './store';
 import { useAppKeys } from './use-app-keys';
 import { useFocusFallback } from './use-focus-fallback';
+import { useMarkSeen } from './use-mark-seen';
 import { usePaneChords } from './use-pane-chords';
 import { usePaneLayout } from './use-pane-layout';
 import { useProgramStatus } from './use-program-status';
@@ -108,6 +109,7 @@ export function App(props: AppProps) {
   const live = (z: PaneZone) => !dialog && !deleting && !picker && moving === null && paneZone === z;
 
   const estimate = { w: width - (wide && showRoster ? ROSTER_W : 0), h: height - 3 };
+  const markSeen = useMarkSeen({ focusedId, inPane: live('composer') || live('transcript') });
   usePaneChords({
     area: { x: 0, y: 0, ...estimate },
     inert: dialog || deleting !== null || picker !== null || moving !== null,
@@ -116,6 +118,7 @@ export function App(props: AppProps) {
     toggleMaximize: () => { setMaximized((v) => !v); },
     onOpenLayout: () => { if (state.ready) { setPicker('layout'); } },
     onOpenChildren: () => { if (state.ready && focusedId) { setPicker('children'); } },
+    onSeen: markSeen,
   });
 
   useAppKeys({
@@ -134,6 +137,7 @@ export function App(props: AppProps) {
 
   const onFocusSession = (id: SessionId) => {
     focus(id);
+    markSeen(id);
     setZone('composer');
     if (!wide) { setRosterOn(false); }
   };
@@ -148,7 +152,7 @@ export function App(props: AppProps) {
       focusedId={focusedId}
       liveZone={dialog || deleting || picker || moving || paneZone === 'roster' ? null : paneZone}
       maximized={maximized}
-      onFocus={focus}
+      onFocus={(id) => { focus(id); markSeen(id); }}
       onHide={layout.hide}
       onResize={layout.applyRoot}
       onFork={(id, itemId) => { layout.armSplit('horizontal'); layout.expectArrival(); post({ t: 'fork-session', id, itemId }); }}

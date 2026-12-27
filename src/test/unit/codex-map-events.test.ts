@@ -252,6 +252,14 @@ suite('mapNotification', () => {
     );
   });
 
+  test('turn/completed carries how the turn really ended', () => {
+    const end = (turn: object) => mapNotification('turn/completed', { threadId: 't', turn });
+    assert.deepStrictEqual(end({ status: 'completed' }), [{ kind: 'turn-end', reason: 'done' }]);
+    assert.deepStrictEqual(end({ status: 'interrupted' }), [{ kind: 'turn-end', reason: 'interrupted' }]);
+    assert.deepStrictEqual(end({ status: 'failed', error: { message: 'bad request' } }), [{ kind: 'turn-end', reason: 'error', error: 'bad request' }]);
+    assert.deepStrictEqual(end({ status: 'failed' }), [{ kind: 'turn-end', reason: 'error', error: 'Codex error' }]);
+  });
+
   test('an error notification ends the turn with its message', () => {
     assert.deepStrictEqual(
       mapNotification('error', { error: { message: 'model overloaded' }, willRetry: false }),

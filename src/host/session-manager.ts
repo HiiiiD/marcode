@@ -40,7 +40,7 @@ import { resolvePermissionMode } from '../shared/permission-catalog';
 import { threadKey, threadKeyCwd } from '../shared/thread-key';
 import { orderWindows } from '../shared/usage-windows';
 import type { AutoGridOptions } from '../client-core/auto-grid';
-import { closeSession, replaceLeafSession, stripSessionIds } from '../webview/components/layout-tree';
+import { closeSession, leafSessionIds, replaceLeafSession, stripSessionIds } from '../webview/components/layout-tree';
 import type {
   Attachment, ChildRef, FileRef,
   ContextResult, HostToWebview, LayoutPreset, McpServerStatus, PaneLayout, PermissionMode, ProviderInfo, SessionId,
@@ -723,7 +723,41 @@ export class SessionManager implements SessionSink {
     // The webview's copy of the layout lags focus (it is posted separately), so it must not clobber it.
     this.paneLayout = { ...layout, focusedSessionId: this.paneLayout.focusedSessionId };
     if (!this.disposed) { this.emit({ t: 'layout-changed', layout }); }
+    this.dropClosedMarks();
     this.schedulePersist();
+  }
+
+  /**
+   * Open means a leaf of the layout, not `visible`: the sidebar reports nothing visible on every mount
+   * until it has hydrated, and that must not read as closing every pane.
+   */
+  private isOpenPane(id: SessionId): boolean {
+    return leafSessionIds(this.paneLayout.root).includes(id);
+  }
+
+  finished(id: SessionId): void {
+    const state = this.meta.get(id);
+    if (!state || this.isSubagent(id) || this.isForeign(id) || !this.isOpenPane(id)) { return; }
+    state.finishedAt = Date.now();
+    this.changed();
+  }
+
+  markSeen(id: SessionId): void {
+    const state = this.meta.get(id);
+    if (state?.finishedAt === undefined || this.isForeign(id)) { return; }
+    delete state.finishedAt;
+    this.changed();
+  }
+
+  private dropClosedMarks(): void {
+    const open = new Set(leafSessionIds(this.paneLayout.root));
+    let dropped = false;
+    for (const state of this.meta.values()) {
+      if (state.finishedAt === undefined || open.has(state.id) || this.isForeign(state.id)) { continue; }
+      delete state.finishedAt;
+      dropped = true;
+    }
+    if (dropped) { this.changed(); }
   }
 
   /** Reported by clients; absent until one has, so a spawn before then keeps the old placement. */

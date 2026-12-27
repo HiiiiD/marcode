@@ -4,6 +4,8 @@ import {
 import { useEffect, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
+import { FinishedMenu } from './finished-menu';
+import { leafSessionIds } from './layout-tree';
 import { LayoutMenu } from './layout-menu';
 import { NeedsYouMenu } from './needs-you-menu';
 import { SessionCreateMenu } from './session-create-menu';
@@ -11,6 +13,7 @@ import { StaleTreesDialog } from './stale-trees';
 import { useStore } from '../store';
 import { statusView } from '../status';
 import { displayStatus } from '../../client-core/display-status';
+import { unseenSessions } from '../../client-core/unseen-finished';
 
 interface SessionPickerProps {
   /** Whether the panel is too narrow to split side by side. Measured once,
@@ -69,6 +72,7 @@ export function SessionPicker({ narrow, onReview, onFleet, onHistory }: SessionP
         <TooltipContent>{historyLabel}</TooltipContent>
       </Tooltip>
       <NeedsYouMenu sessions={needing} />
+      <FinishedMenu crowded={needing.length > 0} sessions={unseenSessions(state.sessions, new Set(leafSessionIds(root)))} />
       </div>
 
       {/*

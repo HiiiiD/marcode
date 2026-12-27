@@ -4,7 +4,7 @@ import { bytes, trimDeep } from './payload-size';
 
 const HOST_ONLY = [
   'owner', 'children', 'subagents', 'backgroundTasks', 'backgroundCommands', 'queued', 'waitingOn',
-  'pinned', 'summary', 'open', 'draft', 'remote',
+  'pinned', 'summary', 'open', 'draft', 'remote', 'finishedAt',
 ] as const;
 
 export type PublishedState = Omit<SessionState, typeof HOST_ONLY[number]>;

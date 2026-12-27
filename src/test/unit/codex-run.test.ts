@@ -966,6 +966,26 @@ suite('CodexRun mid-turn steering', () => {
     assert.strictEqual(methods(sent).filter((m) => m === 'turn/start').length, 3);
   });
 
+  test('a failed turn ends once, as an error, whether or not an error notification came first', async () => {
+    const { server, send } = stub();
+    const run = await started(server, 'th_1');
+    const events = collect(run);
+    const ends = () => events().filter((e) => e.kind === 'turn-end');
+    const failed = { method: 'turn/completed', params: { threadId: 'th_1', turn: { id: 'turn_1', status: 'failed', error: { message: 'bad request' } } } };
+    const wanted = { kind: 'turn-end', reason: 'error', error: 'bad request' };
+
+    send({ method: 'turn/started', params: { threadId: 'th_1', turn: { id: 'turn_1' } } });
+    send({ method: 'error', params: { threadId: 'th_1', willRetry: false, error: { message: 'bad request' } } });
+    send(failed);
+    await tick();
+    assert.deepStrictEqual(ends(), [wanted]);
+
+    send({ method: 'turn/started', params: { threadId: 'th_1', turn: { id: 'turn_2' } } });
+    send(failed);
+    await tick();
+    assert.deepStrictEqual(ends(), [wanted, wanted]);
+  });
+
   test('two quick sends do not both start a turn', async () => {
     const { server, sent } = stub();
     const run = new CodexRun(server, { cwd: '/repo', permissionMode: 'default', sessionId: 's' });

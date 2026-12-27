@@ -196,6 +196,7 @@ export function PaneGroup({ narrow }: PaneGroupProps) {
     const pane = rootRef.current?.querySelector<HTMLElement>(`[data-session-id="${CSS.escape(request.id)}"]`);
     const target = pane?.querySelector<HTMLElement>('[data-slot="input-group-textarea"]') ?? pane;
     target?.focus();
+    if (state.byId[request.id]?.summary.finishedAt !== undefined) { post({ t: "mark-seen", id: request.id }); }
   }, [request]);
 
 

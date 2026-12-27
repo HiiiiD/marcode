@@ -1,3 +1,4 @@
+import { CircleCheckIcon } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { statusView, type StatusView } from '../status';
 import type { SessionStatus } from '../../protocol/messages';
@@ -44,7 +45,7 @@ const CHIP: Record<StatusView['tone'], string> = {
  * something to announce. A caller that always wants the chip (session-header)
  * leaves this off.
  */
-export function StatusBadge({ status, hideIdle, quietIdle, compact, wordFor, warm }: {
+export function StatusBadge({ status, hideIdle, quietIdle, compact, wordFor, warm, finished }: {
   status: SessionStatus;
   hideIdle?: boolean;
   /** Idle and working keep their dot but drop the word, for a narrow pane; "needs you" and "failed" keep theirs. Assistive tech hears all of them. */
@@ -55,8 +56,11 @@ export function StatusBadge({ status, hideIdle, quietIdle, compact, wordFor, war
   wordFor?: SessionStatus;
   /** The pending request is a permission: its dot takes the permission card's amber instead of the accent blue. */
   warm?: boolean;
+  /** Idle, but its last turn ended while the user was elsewhere: a check, since a second shade of the idle dot reads as idle, and its own words for assistive tech. */
+  finished?: boolean;
 }) {
   const view = statusView(status);
+  const unseen = finished === true && status === 'idle';
   if (hideIdle && status === 'idle') {
     return <span aria-live="polite" className="sr-only" />;
   }
@@ -72,8 +76,10 @@ export function StatusBadge({ status, hideIdle, quietIdle, compact, wordFor, war
         CHIP[view.tone],
       )}
     >
-      <span className={cn('size-2 rounded-full', warm && view.tone === 'attention' ? 'bg-attention' : DOT[view.tone])} aria-hidden />
-      {(quietIdle && (status === 'idle' || status === 'running')) || compact || (wordFor !== undefined && status !== wordFor) ? <span className="sr-only">{view.label}</span> : view.label}
+      {unseen
+        ? <CircleCheckIcon aria-hidden className="size-3.5 text-foreground" />
+        : <span className={cn('size-2 rounded-full', warm && view.tone === 'attention' ? 'bg-attention' : DOT[view.tone])} aria-hidden />}
+      {unseen ? <span className="sr-only">Finished, not seen yet</span> : (quietIdle && (status === 'idle' || status === 'running')) || compact || (wordFor !== undefined && status !== wordFor) ? <span className="sr-only">{view.label}</span> : view.label}
     </span>
   );
 }
