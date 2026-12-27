@@ -396,6 +396,11 @@ These are not style preferences. Breaking one breaks the design.
   just filled. The summary is a rebuildable cache derived from the JSONL, never a source of
   truth. The history tab's sort/filter is deliberately ephemeral for the same reason the
   review tab's collapse state is.
+- **`finishedAt` marks an open pane whose turn ended normally and that the user has not been back to.** The host sets it
+  once nothing is queued, parked or running behind the turn; only a client's `mark-seen`, a new turn or closing the pane
+  clears it. Clients send `mark-seen` on real input, never on automatic focus, and never derive it from
+  `focusedSessionId`. Open means a leaf of the host's layout, not `visible`, which a mounting sidebar briefly empties. It
+  never moves `updatedAt` and never syncs. `client-core/unseen-finished.ts` decides who shows it and who is counted.
 - **ACP is the protocol layer, not a provider.** `src/providers/acp/` may not
   import anything vendor-specific; a new ACP agent is a spawn recipe plus a
   `map-tools.ts`. Client capabilities stay `false` for fs and terminal — an
