@@ -344,6 +344,11 @@ export interface SessionState {
   queued?: QueuedMessage[];
   /** Survives close; absent means false so older index.json files load unchanged. */
   pinned?: boolean;
+  /**
+   * When this open session's last turn ended normally, until the user goes to its pane. Set by the host;
+   * cleared by a client's `mark-seen`, a new turn or closing the pane. Never moves `updatedAt`.
+   */
+  finishedAt?: number;
   /** Set only on wire summaries: a pane shows this session right now. Never persisted. */
   open?: boolean;
   /** The composer's unsent text. Absent means empty; never moves `updatedAt`. */
