@@ -606,6 +606,8 @@ export type WebviewToHost =
   /** Turn a hosted subagent into a normal session and show it; `id` is the child. */
   | { t: 'promote-subagent'; id: SessionId }
   | { t: 'set-pinned'; id: SessionId; pinned: boolean }
+  /** The user went to a pane carrying `finishedAt`. Sent on real input only, never on automatic focus. */
+  | { t: 'mark-seen'; id: SessionId }
   | { t: 'set-draft'; id: SessionId; text: string }
   | { t: 'request-history-summaries' }
   | { t: 'memory-estimate'; scope: DigestScopeWire }
