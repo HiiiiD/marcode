@@ -1,6 +1,7 @@
 import * as fs from 'fs/promises';
 import * as path from 'path';
 import { focusSession } from './focus-session';
+import { openOwned } from './open-owned';
 import { refToolImages } from './tool-images';
 import type { SessionManager } from './session-manager';
 import type { AgentSession } from './agent-session';
@@ -349,11 +350,9 @@ export class MessageRouter {
       }
 
       case 'send': {
-        // open() takes a foreign session over when its owner has let go; while it still holds on,
-        // the dormant copy would park the message and sit busy with nothing ever running it.
-        const known = this.manager.get(msg.id);
-        const session = known && !this.manager.isForeign(msg.id) ? known : await this.reopen(msg.id);
-        if (!session || this.manager.isForeign(msg.id)) { return; }
+        const opened = await openOwned(this.manager, msg.id);
+        if (!opened.ok) { return; }
+        const { session } = opened;
         const context = session.state.includeEditorContext
           ? this.editor.current() ?? undefined
           : undefined;
@@ -791,6 +790,10 @@ export class MessageRouter {
         this.manager.setPinned(msg.id, msg.pinned);
         return;
 
+      case 'mark-seen':
+        this.manager.markSeen(msg.id);
+        return;
+
       case 'set-draft':
         this.manager.setDraft(msg.id, msg.text);
         return;
@@ -918,7 +921,7 @@ const KNOWN_MESSAGE_TAGS = new Set<WebviewToHost['t']>([
   'request-stale-trees', 'remove-stale-tree',
   'request-fleet-diff', 'request-branch-refs', 'open-file-diff', 'open-review', 'open-fleet',
   'expand-sidebar', 'set-viewport', 'open-fleet-subagent',
-  'focus-session', 'focus-pane', 'promote-subagent', 'set-pinned', 'set-draft', 'request-history-summaries', 'open-history',
+  'focus-session', 'focus-pane', 'promote-subagent', 'set-pinned', 'mark-seen', 'set-draft', 'request-history-summaries', 'open-history',
   'memory-estimate', 'request-memory-status', 'memory-reindex', 'memory-resummarize', 'memory-cancel',
   'refresh-catalog', 'refresh-usage', 'open-settings', 'login-provider', 'open-external', 'open-plan', 'export-table-csv',
   'export-image', 'request-tool-image',

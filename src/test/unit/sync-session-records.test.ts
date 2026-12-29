@@ -12,13 +12,13 @@ const state = (): SessionState => ({
   permissionMode: 'default', includeEditorContext: false, resumeTokens: { t: 'abc' }, createdAt: 1, updatedAt: 2, parentId: 'p0',
   owner: { host: 'vscode', pid: 1 }, children: [], subagents: { running: 1, awaitingApproval: 0 }, backgroundTasks: 1,
   backgroundCommands: 1, queued: [], waitingOn: 'permission', pinned: true, summary: { text: 'x', forUpdatedAt: 2 },
-  open: true, draft: 'secret draft',
+  open: true, draft: 'secret draft', finishedAt: 5,
 });
 
 suite('session payloads', () => {
   test('publishedState drops host-derived and per-device keys and keeps the conversation fields', () => {
     const p = publishedState(state()) as unknown as Record<string, unknown>;
-    for (const key of ['owner', 'children', 'subagents', 'backgroundTasks', 'backgroundCommands', 'queued', 'waitingOn', 'pinned', 'summary', 'open', 'draft']) {
+    for (const key of ['owner', 'children', 'subagents', 'backgroundTasks', 'backgroundCommands', 'queued', 'waitingOn', 'pinned', 'summary', 'open', 'draft', 'finishedAt']) {
       assert.strictEqual(key in p, false, key);
     }
     assert.deepStrictEqual(p.resumeTokens, { t: 'abc' });

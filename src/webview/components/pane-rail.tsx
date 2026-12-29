@@ -3,6 +3,7 @@ import { cn } from "@/lib/utils";
 import type { PaneShell } from "../lib/client-store";
 import { useStore } from "../store";
 import { displayStatus } from "../../client-core/display-status";
+import { isUnseen } from "../../client-core/unseen-finished";
 import { StatusBadge } from "./status-badge";
 
 /**
@@ -32,7 +33,7 @@ export function PaneRail({ pane }: { pane: PaneShell }) {
         needsYou && "bg-primary/10 shadow-[inset_0_3px_0_var(--primary)]",
       )}
     >
-      <StatusBadge status={status} quietIdle compact />
+      <StatusBadge status={status} finished={isUnseen(s)} quietIdle compact />
       <span className="min-h-0 flex-1 truncate font-medium [text-orientation:mixed] [writing-mode:vertical-rl]">{s.name}</span>
     </Button>
   );

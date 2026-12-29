@@ -68,6 +68,7 @@ function describeInbound(m: WebviewToHost): string {
     case 'focus-pane': return 'focus-pane';
     case 'promote-subagent': return 'promote-subagent';
     case 'set-pinned': return 'set-pinned';
+    case 'mark-seen': return 'mark-seen';
     case 'set-draft': return 'set-draft';
     case 'request-history-summaries': return 'request-history-summaries';
     case 'open-history': return 'open-history';

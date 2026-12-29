@@ -26,8 +26,16 @@ function vetSocketDir(dir: string): void {
   if ((st.mode & 0o077) !== 0) { fs.chmodSync(dir, 0o700); }
 }
 
+/** A throw in a socket callback costs that connection, never the daemon. */
+const guarded = <A extends unknown[]>(socket: net.Socket, tag: string, cb: (...a: A) => void) => (...a: A): void => {
+  try { cb(...a); } catch (err) {
+    console.error(`[marcode] daemon: ${tag} failed`, err);
+    socket.destroy();
+  }
+};
+
 export class DaemonServer {
-  private readonly server = net.createServer((socket) => this.accept(socket));
+  private readonly server = net.createServer({ allowHalfOpen: true }, (socket) => this.accept(socket));
   private readonly connections = new Set<DaemonConnection>();
   private readonly rootsByConn = new Map<object, string[]>();
   private readonly rootsListeners: Array<() => void> = [];
@@ -112,7 +120,8 @@ export class DaemonServer {
       },
     });
     this.connections.add(conn);
-    const deadline = setTimeout(() => { if (!conn.attached) { socket.destroy(); } }, this.opts.helloTimeoutMs ?? DEFAULT_HELLO_TIMEOUT_MS);
+    socket.on('end', guarded(socket, 'end', () => conn.inputEnded()));
+    const deadline = setTimeout(() => { if (!conn.engaged) { socket.destroy(); } }, this.opts.helloTimeoutMs ?? DEFAULT_HELLO_TIMEOUT_MS);
     deadline.unref();
     socket.once('close', () => {
       clearTimeout(deadline);
@@ -121,12 +130,7 @@ export class DaemonServer {
   }
 
   private frameSocket(socket: net.Socket): FrameSocket {
-    const guard = <A extends unknown[]>(tag: string, cb: (...a: A) => void) => (...a: A): void => {
-      try { cb(...a); } catch (err) {
-        console.error(`[marcode] daemon: ${tag} failed`, err);
-        socket.destroy();
-      }
-    };
+    const guard = <A extends unknown[]>(tag: string, cb: (...a: A) => void) => guarded(socket, tag, cb);
     return {
       write: (data) => socket.write(data),
       end: () => {

@@ -5,6 +5,7 @@ import { findModel } from "../../shared/model-catalog";
 import type { SessionId } from "../../protocol/messages";
 import { ownerReason } from "../lib/owner-reason";
 import { pendingPrompts } from "../lib/pending-prompts";
+import { useMarkSeen } from "../lib/use-mark-seen";
 import { unavailabilityFor } from "../lib/provider-availability";
 import type { PaneState } from "../reducer";
 import { useClientSelector, usePane, useStore } from "../store";
@@ -46,6 +47,7 @@ export function PaneContent({ sessionId, accessibleTitle }: PaneContentProps) {
   const paneState = state.byId[sessionId];
   const provider = state.catalog.find((p) => p.id === paneState.summary.providerId);
   const model = findModel(provider?.models ?? [], paneState.summary.model);
+  const markSeen = useMarkSeen(paneState.summary);
   const rootRef = useRef<HTMLDivElement>(null);
   const [density, setDensity] = useState<PaneDensity>('comfortable');
   const [short, setShort] = useState(false);
@@ -86,6 +88,7 @@ export function PaneContent({ sessionId, accessibleTitle }: PaneContentProps) {
     <MessageScrollerProvider autoScroll defaultScrollPosition="end">
       <div
         ref={rootRef}
+        {...markSeen}
         className={cn("flex h-full flex-col", isBranchPane(paneState.summary.kind) && "relative before:pointer-events-none before:absolute before:inset-y-0 before:left-0 before:z-10 before:w-[3px] before:bg-branch/70")}
         // Esc-to-stop, anywhere focus sits in this pane — header, transcript
         // or composer — not just the composer box. An Escape a descendant

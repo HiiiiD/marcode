@@ -40,7 +40,7 @@ import { resolvePermissionMode } from '../shared/permission-catalog';
 import { threadKey, threadKeyCwd } from '../shared/thread-key';
 import { orderWindows } from '../shared/usage-windows';
 import type { AutoGridOptions } from '../client-core/auto-grid';
-import { closeSession, replaceLeafSession, stripSessionIds } from '../webview/components/layout-tree';
+import { closeSession, leafSessionIds, replaceLeafSession, stripSessionIds } from '../webview/components/layout-tree';
 import type {
   Attachment, ChildRef, FileRef,
   ContextResult, HostToWebview, LayoutPreset, McpServerStatus, PaneLayout, PermissionMode, ProviderInfo, SessionId,
@@ -723,7 +723,41 @@ export class SessionManager implements SessionSink {
     // The webview's copy of the layout lags focus (it is posted separately), so it must not clobber it.
     this.paneLayout = { ...layout, focusedSessionId: this.paneLayout.focusedSessionId };
     if (!this.disposed) { this.emit({ t: 'layout-changed', layout }); }
+    this.dropClosedMarks();
     this.schedulePersist();
+  }
+
+  /**
+   * Open means a leaf of the layout, not `visible`: the sidebar reports nothing visible on every mount
+   * until it has hydrated, and that must not read as closing every pane.
+   */
+  private isOpenPane(id: SessionId): boolean {
+    return leafSessionIds(this.paneLayout.root).includes(id);
+  }
+
+  finished(id: SessionId): void {
+    const state = this.meta.get(id);
+    if (!state || this.isSubagent(id) || this.isForeign(id) || !this.isOpenPane(id)) { return; }
+    state.finishedAt = Date.now();
+    this.changed();
+  }
+
+  markSeen(id: SessionId): void {
+    const state = this.meta.get(id);
+    if (state?.finishedAt === undefined || this.isForeign(id)) { return; }
+    delete state.finishedAt;
+    this.changed();
+  }
+
+  private dropClosedMarks(): void {
+    const open = new Set(leafSessionIds(this.paneLayout.root));
+    let dropped = false;
+    for (const state of this.meta.values()) {
+      if (state.finishedAt === undefined || open.has(state.id) || this.isForeign(state.id)) { continue; }
+      delete state.finishedAt;
+      dropped = true;
+    }
+    if (dropped) { this.changed(); }
   }
 
   /** Reported by clients; absent until one has, so a spawn before then keeps the old placement. */
@@ -2209,7 +2243,26 @@ export class SessionManager implements SessionSink {
   }
 
   /** Stops the run and hides the pane; the session stays in the roster and is indexed once hidden. */
-  private async hide(id: SessionId): Promise<void> {
+  private hide(id: SessionId): Promise<void> {
+    const run: Promise<void> = this.hideNow(id).finally(() => {
+      if (this.hiding.get(id) === run) { this.hiding.delete(id); }
+    });
+    this.hiding.set(id, run);
+    return run;
+  }
+
+  /** A session on its way out stays live until its run is disposed; a message sent to it then is lost. */
+  private readonly hiding = new Map<SessionId, Promise<void>>();
+
+  /** Resolves once a close in progress is over; at once when there is none. */
+  async whenHidden(id: SessionId): Promise<void> {
+    await this.hiding.get(id)?.catch(() => { /* its caller hears about it */ });
+  }
+
+  private async hideNow(id: SessionId): Promise<void> {
+    const status = this.meta.get(id)?.status;
+    // Closing what is already off screen and quiet changes nothing the history should reorder for.
+    const wasInUse = this.isOpenPane(id) || this.visible.has(id) || status === 'running' || status === 'awaiting-approval';
     // Before the dispose below, which can report a final status: a closed
     // session must not relocate on its way out.
     this.queuedMoves.delete(id);
@@ -2227,7 +2280,7 @@ export class SessionManager implements SessionSink {
     if (state && !wasForeign) {
       // A failure outlives its pane: the history tab's "Needs attention" is the only place it surfaces once hidden.
       if (state.status !== 'error') { state.status = 'idle'; }
-      state.updatedAt = Date.now();
+      if (wasInUse) { state.updatedAt = Date.now(); }
     }
     this.visible.delete(id);
     this.setLayout({ ...this.paneLayout, root: closeSession(this.paneLayout.root, id) });

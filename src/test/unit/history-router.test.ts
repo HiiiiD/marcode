@@ -6,6 +6,7 @@ function routerWith(estimate = { sessions: 2, approxInputTokens: 6000 }) {
   const calls: string[] = [];
   const manager = {
     setPinned: (id: string, pinned: boolean) => { calls.push(`setPinned:${id}:${pinned}`); },
+    markSeen: (id: string) => { calls.push(`markSeen:${id}`); },
     setDraft: (id: string, text: string) => { calls.push(`setDraft:${id}:${text}`); },
     ensureSummaries: async () => { calls.push('ensureSummaries'); },
     memoryStatus: () => ({ enabled: true, llm: false }),
@@ -34,6 +35,12 @@ suite('history routing', () => {
     const { router, calls } = routerWith();
     await router.handle({ t: 'set-pinned', id: 's1', pinned: true });
     assert.deepStrictEqual(calls, ['setPinned:s1:true']);
+  });
+
+  test('mark-seen reaches the manager', async () => {
+    const { router, calls } = routerWith();
+    await router.handle({ t: 'mark-seen', id: 's1' });
+    assert.deepStrictEqual(calls, ['markSeen:s1']);
   });
 
   test('set-draft reaches the manager', async () => {

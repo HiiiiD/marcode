@@ -1,14 +1,18 @@
 import type { SessionId, SessionStatus, SessionSummary } from '../../protocol/messages';
 import { displayStatus } from '../../client-core/display-status';
+import { isUnseen } from '../../client-core/unseen-finished';
 
 export interface RosterRow {
-  id: SessionId; title: string; glyph: '●' | '○' | '!' | '✗';
+  id: SessionId; title: string; glyph: '●' | '○' | '!' | '✗' | '◆';
   suffix?: string; dim: boolean; focused: boolean; pinned: boolean; foreign: boolean; remote: boolean; leaf: boolean; squeezed: boolean;
 }
 
 const GLYPH: Record<SessionStatus, RosterRow['glyph']> = {
   running: '●', idle: '○', 'awaiting-approval': '!', error: '✗',
 };
+
+/** The turn ended and the user has not been back to the pane. */
+export const UNSEEN_GLYPH = '◆';
 
 export const statusGlyph = (status: SessionStatus): RosterRow['glyph'] => GLYPH[status];
 
@@ -19,7 +23,7 @@ export function rosterRows(sessions: SessionSummary[], focusedId: SessionId | nu
     .map((s): RosterRow => ({
       id: s.id,
       title: s.name || s.title,
-      glyph: GLYPH[displayStatus(s)],
+      glyph: leafIds.has(s.id) && isUnseen(s) ? UNSEEN_GLYPH : GLYPH[displayStatus(s)],
       ...(s.remote ? { suffix: s.remote.deviceName } : s.owner ? { suffix: `${s.owner.host}·${s.owner.pid}` } : {}),
       dim: s.owner !== undefined || s.remote !== undefined,
       focused: s.id === focusedId,

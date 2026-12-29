@@ -61,6 +61,8 @@ export interface SessionSink {
    */
   usageWindows(providerId: string, windows: UsageWindow[] | undefined): void;
   turnFinished?(id: SessionId, providerId: string, model: string): void;
+  /** The agent is done and waiting for the user: a normal end, nothing parked, queued or running behind it. */
+  finished?(id: SessionId): void;
   /**
    * A shell command came back carrying a PowerShell profile's own load
    * failure. Optional: a sink that has nowhere to put the advice may ignore
@@ -241,6 +243,10 @@ export class AgentSession {
    * task happens to finish before the rest of the turn does.
    */
   private turnActive = false;
+  /** The last turn ended normally but something may still hold the session busy. */
+  private finishPending = false;
+  /** Codex can report a stopped turn as completed before its own `interrupted` arrives. */
+  private stopRequested = false;
   /** Whether this session's first user message has been delivered; recall runs for that one only. */
   private firstDelivered = false;
   private readonly resumed: boolean;
@@ -383,14 +389,17 @@ export class AgentSession {
   send(
     text: string, context?: EditorContext, refs?: SessionRef[], fileRefs?: FileRef[],
     from?: { sessionId: SessionId; name: string },
+    /** `keepStagedAttachments`: this message was not typed here, so the composer's staged files stay put. */
+    opts?: { keepStagedAttachments?: boolean },
   ): void {
+    const takeAttachments = () => (opts?.keepStagedAttachments ? [] : this.drainLiveAttachments());
     // A run that queues natively (currently: Claude, via the SDK's streaming-
     // input command queue) takes a send at any time — busy or not — and
     // orders it itself. Parking it here as well would just add a second,
     // redundant queue the run's own would never see, so this session never
     // populates `_state.queued` and `cancelQueued` has nothing to drop.
     if (this.run.queuesNatively) {
-      this.deliver(text, context, refs, fileRefs, this.drainLiveAttachments(), from);
+      this.deliver(text, context, refs, fileRefs, takeAttachments(), from);
       return;
     }
     if (!this.busy) { this.drainQueued(); }
@@ -399,7 +408,7 @@ export class AgentSession {
       // the turn being composed, and this message is the turn in progress —
       // an attachment added after this point belongs to whatever is
       // composed next, not to the message already parked here.
-      const attachments = this.drainLiveAttachments();
+      const attachments = takeAttachments();
       const entry: QueuedMessage = {
         id: nextId('qm'),
         text,
@@ -414,7 +423,7 @@ export class AgentSession {
       this.sink.changed();
       return;
     }
-    this.deliver(text, context, refs, fileRefs, this.drainLiveAttachments(), from);
+    this.deliver(text, context, refs, fileRefs, takeAttachments(), from);
   }
 
   /**
@@ -489,6 +498,7 @@ export class AgentSession {
     };
     this.appendItem(item);
     this.closeAssistant();
+    this.beginTurn();
     this.setStatus('running');
     this.refreshActivityLabel();
     this.turnActive = true;
@@ -538,6 +548,7 @@ export class AgentSession {
   }
 
   async interrupt(): Promise<void> {
+    this.stopRequested = true;
     for (const listener of [...this.interruptListeners]) { listener(); }
     this.cancelDelegated();
     try {
@@ -693,6 +704,7 @@ export class AgentSession {
       }
     }
     this.recomputeWaitingStatus();
+    this.settleFinished();
   }
 
   /**
@@ -709,6 +721,7 @@ export class AgentSession {
     this.delegates.delete(requestId);
     if (delegate) { delegate.onAnswer?.(answers); } else { this.run.respondToQuestion(requestId, answers); }
     this.recomputeWaitingStatus();
+    this.settleFinished();
   }
 
   /**
@@ -740,11 +753,13 @@ export class AgentSession {
         this.permissionItems.set(requestId, settled);
       }
       this.recomputeWaitingStatus();
+      this.settleFinished();
       return;
     }
     if (!this.pendingQuestions.delete(requestId)) { return; }
     this.replaceQuestionItem(requestId, state);
     this.recomputeWaitingStatus();
+    this.settleFinished();
   }
 
   /**
@@ -1361,6 +1376,7 @@ export class AgentSession {
         // behind this task would otherwise sit parked until the user typed a
         // fresh send.
         this.drainQueued();
+        this.settleFinished();
         return;
 
       case 'task-settled':
@@ -1386,6 +1402,7 @@ export class AgentSession {
         });
         this.recomputeWaitingStatus(this.turnActive ? 'running' : 'idle');
         this.drainQueued();
+        this.settleFinished();
         return;
 
       case 'compaction':
@@ -1407,6 +1424,7 @@ export class AgentSession {
           status: this._state.status,
         });
         this.turnActive = false;
+        this.finishPending = event.reason === 'done';
         this.closeAssistant();
         this.flushUnsettledTools();
         if (event.reason === 'error') {
@@ -1434,6 +1452,7 @@ export class AgentSession {
           // replaces it. `moveTo` drains the same queue on the rebuilt
           // session once it exists.
           if (!relocating) { this.drainQueued(); }
+          this.settleFinished();
           void this.scheduleFlush();
           void this.refreshContextPercent();
           void this.refreshUsage();
@@ -1564,6 +1583,7 @@ export class AgentSession {
   private fail(message: string): void {
     this.tap?.({ kind: 'turn-end', reason: 'error', error: message });
     this.turnActive = false;
+    this.finishPending = false;
     this.appendItem({ id: nextId('e'), ts: Date.now(), role: 'error', message });
     this.setStatus('error');
     this.refreshActivityLabel();
@@ -1768,7 +1788,21 @@ export class AgentSession {
       status: this._state.status,
     });
     this.turnActive = true;
+    this.beginTurn();
     this.recomputeWaitingStatus('running');
+  }
+
+  private beginTurn(): void {
+    this.finishPending = false;
+    this.stopRequested = false;
+    delete this._state.finishedAt;
+  }
+
+  private settleFinished(): void {
+    if (!this.finishPending || this.stopRequested) { return; }
+    if (this._state.status !== 'idle' || (this._state.queued?.length ?? 0) > 0) { return; }
+    this.finishPending = false;
+    this.sink.finished?.(this._state.id);
   }
 
   private setBackgroundCommands(next: Set<string>): void {

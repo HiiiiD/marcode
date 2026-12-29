@@ -22,6 +22,7 @@ import { usePaneDensity } from "./pane-density";
 import { PinButton } from "./pin-button";
 import { ProviderMark } from "./provider-stack";
 import { displayStatus } from "../../client-core/display-status";
+import { isUnseen } from "../../client-core/unseen-finished";
 import { StatusBadge } from "./status-badge";
 import { SubagentSummary } from "./subagent-summary";
 
@@ -106,7 +107,7 @@ export function SessionHeader({ pane, accessibleTitle }: SessionHeaderProps) {
         status === "error" && "bg-destructive/10 shadow-[inset_3px_0_0_var(--destructive)]",
       )}
     >
-      <StatusBadge status={status} wordFor="error" warm={asksPermission} />
+      <StatusBadge status={status} finished={isUnseen(s)} wordFor="error" warm={asksPermission} />
       {/* Only worth a mark when there is more than one provider (or instance) to tell apart. */}
       {state.catalog.length > 1 && (
         <span className="flex size-4 shrink-0 items-center justify-center" title={providerName(state, s.providerId)}>

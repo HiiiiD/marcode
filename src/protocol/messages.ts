@@ -344,6 +344,11 @@ export interface SessionState {
   queued?: QueuedMessage[];
   /** Survives close; absent means false so older index.json files load unchanged. */
   pinned?: boolean;
+  /**
+   * When this open session's last turn ended normally, until the user goes to its pane. Set by the host;
+   * cleared by a client's `mark-seen`, a new turn or closing the pane. Never moves `updatedAt`.
+   */
+  finishedAt?: number;
   /** Set only on wire summaries: a pane shows this session right now. Never persisted. */
   open?: boolean;
   /** The composer's unsent text. Absent means empty; never moves `updatedAt`. */
@@ -601,6 +606,8 @@ export type WebviewToHost =
   /** Turn a hosted subagent into a normal session and show it; `id` is the child. */
   | { t: 'promote-subagent'; id: SessionId }
   | { t: 'set-pinned'; id: SessionId; pinned: boolean }
+  /** The user went to a pane carrying `finishedAt`. Sent on real input only, never on automatic focus. */
+  | { t: 'mark-seen'; id: SessionId }
   | { t: 'set-draft'; id: SessionId; text: string }
   | { t: 'request-history-summaries' }
   | { t: 'memory-estimate'; scope: DigestScopeWire }
