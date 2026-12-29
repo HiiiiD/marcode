@@ -67,7 +67,7 @@ export function WorkingRow({ pane }: { pane: PaneState }) {
 
   return (
     <div className="@container flex min-h-7 shrink-0 items-center gap-2 px-3 text-xs text-muted-foreground">
-      <AsteriskIcon aria-hidden className="size-4 shrink-0 text-primary motion-safe:animate-[spin_3s_linear_infinite]" />
+      <AsteriskIcon aria-hidden className="size-4 shrink-0 text-primary motion-safe:animate-working-spin" />
       <span
         title={step}
         className={cn(

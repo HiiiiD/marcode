@@ -343,6 +343,10 @@ suite("Composer", () => {
 
   test("a started session says once, on the bypass row, why it is unavailable", async () => {
     renderWithStore(<Composer pane={startedPane("a")} model={WITH_EFFORT} models={[]} />);
+    sendFromHost({
+      t: "hydrate", sessions: [summary("a")], layout: layoutOf(["a"]),
+      snapshots: [snapshot("a", { items: startedPane("a").items })], catalog: catalog(), unavailable: [], usage: {},
+    });
 
     await userEvent.click(screen.getByLabelText("Permission mode"));
     const option = await screen.findByRole("menuitemradio", { name: /bypass/i });

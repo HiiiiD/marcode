@@ -1,12 +1,22 @@
 import type { HostToWebview, SessionId, ToolImageRef, TranscriptItem } from '../protocol/messages';
-import { inlineImage } from '../shared/tool-image';
+import { dataUriImage, inlineImage } from '../shared/tool-image';
+
+const decodedBytes = (base64Length: number) => Math.floor((base64Length * 3) / 4);
 
 function refItem(sessionId: SessionId, item: TranscriptItem): TranscriptItem {
   if (item.role !== 'tool') { return item; }
   const { output, children } = item;
+  const generated = output?.kind === 'image' ? dataUriImage(output.dataUri) : undefined;
   const blocks = output?.kind === 'json' && Array.isArray(output.value) ? output.value : undefined;
-  if (!blocks && !children) { return item; }
+  if (!blocks && !generated && !children) { return item; }
   const next = { ...item };
+  if (generated) {
+    const ref: ToolImageRef = {
+      type: 'image-ref', sessionId, itemId: item.id, index: 0,
+      mediaType: generated.mediaType, bytes: decodedBytes(generated.dataLength),
+    };
+    next.output = { kind: 'json', value: [ref] };
+  }
   if (blocks) {
     next.output = {
       kind: 'json',
@@ -15,7 +25,7 @@ function refItem(sessionId: SessionId, item: TranscriptItem): TranscriptItem {
         if (!image) { return block; }
         const ref: ToolImageRef = {
           type: 'image-ref', sessionId, itemId: item.id, index,
-          mediaType: image.mediaType, bytes: Math.floor((image.data.length * 3) / 4),
+          mediaType: image.mediaType, bytes: decodedBytes(image.data.length),
         };
         return ref;
       }),
@@ -47,6 +57,7 @@ export function refToolImages(m: HostToWebview): HostToWebview {
 export function findToolImage(items: readonly TranscriptItem[], itemId: string, index: number): string | undefined {
   for (const item of items) {
     if (item.role !== 'tool') { continue; }
+    if (item.id === itemId && index === 0 && item.output?.kind === 'image') { return item.output.dataUri; }
     if (item.id === itemId && item.output?.kind === 'json' && Array.isArray(item.output.value)) {
       const image = inlineImage(item.output.value[index]);
       if (image) { return `data:${image.mediaType};base64,${image.data}`; }

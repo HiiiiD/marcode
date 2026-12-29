@@ -2,7 +2,7 @@
 import { useEffect, useState } from 'react';
 import { onHostMessage } from '@/vscode-api';
 import { MessageScrollerProvider } from '@/components/ui/message-scroller';
-import { useStore } from '../webview/store';
+import { useClientSelector, useStore } from '../webview/store';
 import { SubagentTranscript } from '../webview/components/subagent-transcript';
 import { SessionPicker } from './session-picker';
 import { SubagentList } from './subagent-list';
@@ -10,6 +10,7 @@ import type { SessionId } from '../protocol/messages';
 
 export function FleetApp() {
   const { state } = useStore();
+  const byId = useClientSelector((s) => s.byId);
   const [selectedSessionId, setSelectedSessionId] = useState<SessionId | null>(null);
   const [selectedSubagentId, setSelectedSubagentId] = useState<string | null>(null);
   const [showSettled, setShowSettled] = useState(false);
@@ -51,13 +52,13 @@ export function FleetApp() {
       return (
         <SessionPicker
           layout={state.layout}
-          byId={state.byId}
+          byId={byId}
           onPick={setSelectedSessionId}
         />
       );
     }
 
-    const pane = state.byId[selectedSessionId];
+    const pane = byId[selectedSessionId];
     if (!pane) {
       // The session left the sidebar's split (closed, hidden) while Fleet
       // had it selected — back out to the picker rather than rendering a

@@ -15,7 +15,7 @@ import { SubagentCard } from './subagent-card';
 import { ToolCard } from './tool-card';
 import { TranscriptItemShell } from './transcript-item-shell';
 import { shouldOfferLogin } from '../lib/provider-login';
-import { usePost, useStore } from '../store';
+import { useClientSelector, usePost, useStore } from '../store';
 import type { FoldedApproval } from '../../client-core/fold-approvals';
 import type { FileRef, SessionId, SessionRef, TranscriptItem } from '../../protocol/messages';
 
@@ -117,8 +117,9 @@ function ErrorItem({
   const loginKind = state.catalog.find((p) => p.id === providerId)?.loginKind
     ?? state.unavailable.find((p) => p.id === providerId)?.loginKind;
   const pane = state.byId[sessionId];
+  const isLast = useClientSelector((s) => s.byId[sessionId]?.items.at(-1)?.id === item.id);
   // Only the error the session is still stuck on offers a restart; older ones in the transcript are history.
-  const current = pane?.summary.status === 'error' && pane.summary.remote === undefined && pane.summary.owner === undefined && pane.items.at(-1)?.id === item.id;
+  const current = pane?.summary.status === 'error' && pane.summary.remote === undefined && pane.summary.owner === undefined && isLast;
   const offerLogin = shouldOfferLogin(item.message, loginKind) && providerId !== undefined;
   return (
     <TranscriptItemShell role="error" label="Error" ts={item.ts}>
