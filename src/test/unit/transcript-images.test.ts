@@ -184,17 +184,81 @@ suite('transcript images', () => {
     } finally { await manager.dispose(); }
   });
 
+  const row = () => ({ id: 's', providerId: 'fake', cwd: dir, projectId: 'github.com/a/b', resumeTokens: {} }) as unknown as SessionState;
+  const publisherOver = (store: TranscriptStore, sent: SessionPayload[]) => {
+    const state = { wasBackfilled: () => true, nextRevs: () => 1, enqueue: (p: SessionPayload) => { sent.push(p); } } as unknown as SyncState;
+    const publisher = new SessionPublisher({ store, state, excluded: [], publishable: row, relCwd: async () => '.', branch: async () => undefined });
+    publisher.start();
+    return publisher;
+  };
+  const mirrored = async (root: string, sent: SessionPayload[]) => {
+    const mirror = new SessionMirror(root);
+    for (const p of sent) { await mirror.apply('dev', p); }
+    await mirror.flush();
+    const remote = new TranscriptStore(mirrorStoreDir(root, 'dev'));
+    return { remote, items: (await remote.tail('s')).items };
+  };
+
+  test('a subagent card resent for every child sends each image once, and all of them arrive', async () => {
+    const store = new TranscriptStore(dir);
+    const sent: SessionPayload[] = [];
+    const publisher = publisherOver(store, sent);
+    const datas = Array.from({ length: 6 }, (_, n) => Buffer.alloc(150_000, n + 1).toString('base64'));
+    const kids: TranscriptItem[] = [];
+    for (const [n, data] of datas.entries()) {
+      kids.push(tool(`k${n}`, store.slimOutput('s', { kind: 'image', dataUri: uri(data) })));
+      store.replace('s', tool('c', { kind: 'none' }, [...kids]));
+      await store.flush('s');
+      await publisher.settled('s');
+    }
+    publisher.dispose();
+    const total = sent.reduce((sum, p) => sum + JSON.stringify(p).length, 0);
+    assert.strictEqual(total < datas.join('').length + 20_000, true, String(total));
+    const { remote, items } = await mirrored(path.join(dir, 'mirror'), sent);
+    for (const [n, data] of datas.entries()) { assert.strictEqual(await remote.toolImage('s', items, `k${n}`, 0) === uri(data), true, `k${n}`); }
+  });
+
+  test('moving a session never written since the upgrade converts it and corrects the cut copy elsewhere', async () => {
+    const store = new TranscriptStore(dir);
+    const manager = await managerOver(store);
+    try {
+      const huge = Buffer.alloc(MEMORY_PAYLOAD_CAP, 7).toString('base64');
+      const { id } = (await manager.create('fake', dir)).state;
+      await manager.persistNow();
+      await fs.mkdir(path.join(dir, 'sessions'), { recursive: true });
+      await fs.writeFile(path.join(dir, 'sessions', `${id}.jsonl`), `${JSON.stringify(tool('a', { kind: 'image', dataUri: uri(huge) }))}\n`);
+      store.invalidate(id);
+      const reported: string[] = [];
+      store.onWritten((_, ops) => { reported.push(...ops.map((o) => `${o.op}:${o.item.id}:${JSON.stringify(o.item).includes(huge)}`)); });
+      const files = await manager.attachmentFiles(id);
+      assert.deepStrictEqual(files.map((f) => f.mime), ['image/png']);
+      assert.strictEqual((await fs.readFile(files[0].path)).toString('base64') === huge, true);
+      assert.deepStrictEqual(reported, ['replace:a:false']);
+      await manager.attachmentFiles(id);
+      assert.strictEqual(reported.length, 1);
+    } finally { await manager.dispose(); }
+  });
+
+  test('a session given up while its images are being converted is not written', async () => {
+    const store = new TranscriptStore(dir);
+    await fs.mkdir(path.join(dir, 'sessions'), { recursive: true });
+    const kids = Array.from({ length: 200 }, (_, n) => tool(`k${n}`, { kind: 'image', dataUri: uri(png(`k${n}`)) }));
+    const raw = `${JSON.stringify(tool('c', { kind: 'none' }, kids))}\n`;
+    await fs.writeFile(path.join(dir, 'sessions', 's.jsonl'), raw);
+    await store.tail('s');
+    store.replace('s', text('late'));
+    const flushing = store.flush('s');
+    while ((await images('s')).length === 0) { await new Promise((r) => setImmediate(r)); }
+    assert.strictEqual((await images('s')).length < kids.length, true);
+    store.markForeign('s');
+    await flushing;
+    assert.strictEqual(await jsonl('s'), raw);
+  });
+
   test('another device shows synced images that fit a record, and a take over keeps them', async () => {
     const store = new TranscriptStore(dir);
     const sent: SessionPayload[] = [];
-    const state = {
-      wasBackfilled: () => true, nextRevs: () => 1, enqueue: (p: SessionPayload) => { sent.push(p); },
-    } as unknown as SyncState;
-    const row = { id: 's', providerId: 'fake', cwd: dir, projectId: 'github.com/a/b', resumeTokens: {} } as unknown as SessionState;
-    const publisher = new SessionPublisher({
-      store, state, excluded: [], publishable: () => row, relCwd: async () => '.', branch: async () => undefined,
-    });
-    publisher.start();
+    const publisher = publisherOver(store, sent);
     const huge = Buffer.alloc(MEMORY_PAYLOAD_CAP, 7).toString('base64');
     store.append('s', tool('c', { kind: 'none' }, [
       tool('small', { kind: 'image', dataUri: uri(A) }), tool('huge', { kind: 'image', dataUri: uri(huge) }),
@@ -206,17 +270,13 @@ suite('transcript images', () => {
     assert.strictEqual(Buffer.byteLength(JSON.stringify(sent[0])) <= MEMORY_PAYLOAD_CAP, true);
 
     const root = path.join(dir, 'mirror');
-    const mirror = new SessionMirror(root);
-    for (const p of sent) { await mirror.apply('dev', p); }
-    await mirror.flush();
-    const remote = new TranscriptStore(mirrorStoreDir(root, 'dev'));
-    const { items } = await remote.tail('s');
+    const { remote, items } = await mirrored(root, sent);
     assert.strictEqual(JSON.stringify(items).includes(A), false);
     assert.strictEqual(await remote.toolImage('s', items, 'small', 0), uri(A));
     assert.strictEqual(await remote.toolImage('s', items, 'huge', 0), undefined);
 
     const taken = await materialize({
-      row: { ...row, remote: { deviceId: 'dev', deviceName: 'dev', online: false, lastSeenAt: 0, relCwd: '.' } }, root: dir, mirrorRoot: root, provider: undefined,
+      row: { ...row(), remote: { deviceId: 'dev', deviceName: 'dev', online: false, lastSeenAt: 0, relCwd: '.' } }, root: dir, mirrorRoot: root, provider: undefined,
     });
     assert.deepStrictEqual([...taken.attachments.values()].map((f) => f.bytes.toString('base64')), [A]);
   });

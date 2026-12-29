@@ -1,5 +1,6 @@
 import * as fs from 'fs/promises';
 import * as path from 'path';
+import { MEMORY_PAYLOAD_CAP } from '../sync/memory-records';
 import type { TranscriptOp } from '../sync/session-records';
 import type { PaneLayout, SessionId, SessionState, ToolOutput, TranscriptItem } from '../protocol/messages';
 import { writeFileAtomic } from './atomic-file';
@@ -156,6 +157,15 @@ export class TranscriptStore {
     return typeof found === 'object' ? readImage(this.imagesDir(id), found) : found;
   }
 
+  slimItem(id: SessionId, item: TranscriptItem): Promise<TranscriptItem> { return slimItem(this.imagesDir(id), item); }
+
+  /** Moves an older transcript's inline images to files now, for a caller that needs them as files. */
+  async convertImages(id: SessionId): Promise<void> {
+    if (!(await this.ensureLoaded(id)).some(hasInlineImages) || this.foreign.has(id)) { return; }
+    this.dirty.add(id);
+    await this.flush(id);
+  }
+
   copyImages(from: SessionId, to: SessionId, items: readonly TranscriptItem[]): Promise<void> {
     return copyImages(this.imagesDir(from), this.imagesDir(to), items);
   }
@@ -172,6 +182,13 @@ export class TranscriptStore {
       for (const list of lists) {
         const at = list.indexOf(item);
         if (at >= 0) { list[at] = slim; }
+      }
+      const replaced = this.replacements.get(id);
+      if (replaced?.get(item.id) === item) { replaced.set(item.id, slim); }
+      // Too big for one sync record, so other devices hold a copy with its images cut short: report it as rewritten.
+      else if (!replaced?.has(item.id) && !this.pending.get(id)?.some((i) => i.id === item.id) && !this.foreign.has(id)
+        && JSON.stringify(item).length > MEMORY_PAYLOAD_CAP) {
+        this.replacements.set(id, (replaced ?? new Map<string, TranscriptItem>()).set(item.id, slim));
       }
     }
   }
@@ -341,6 +358,7 @@ export class TranscriptStore {
       // ensureLoaded() itself applies to the items it returns).
       const items = await this.ensureLoaded(sessionId);
       await this.slimInPlace(sessionId, [items]);
+      if (this.foreign.has(sessionId)) { return; }
 
       // --- no awaits from here to the write ---
       const queued = this.pending.get(sessionId) ?? [];

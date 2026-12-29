@@ -42,7 +42,9 @@ export class SessionMirror {
       };
     } else {
       const store = this.store(deviceId);
-      for (const { item } of payload.ops) {
+      for (const { item: raw } of payload.ops) {
+        // Before anything can replace it: the next version of a card only points at images already sent.
+        const item = await store.slimItem(id, raw);
         // By what is there, not by `op`: a replayed append is a replace, and a replace of an item never seen is an append.
         if (await store.find(id, item.id)) { store.replace(id, item); } else { store.append(id, item); }
       }

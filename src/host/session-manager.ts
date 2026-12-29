@@ -2817,6 +2817,7 @@ export class SessionManager implements SessionSink {
 
   /** The files this session's messages attach and its tool images, for a move to take along. */
   async attachmentFiles(id: SessionId): Promise<Array<{ attachmentId: string; name: string; mime: string; path: string }>> {
+    await this.store.convertImages(id);
     const items = (await this.store.tail(id, Number.MAX_SAFE_INTEGER)).items;
     const attached = items.flatMap((i) => (i.role === 'user' ? i.attachments ?? [] : []))
       .map((a) => ({ attachmentId: a.id, name: a.name, mime: a.mediaType ?? '', path: a.path }));

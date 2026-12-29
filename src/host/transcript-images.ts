@@ -15,7 +15,7 @@ const BASE64_TAIL = /^[A-Za-z0-9+/]*={0,2}$/;
 
 export const MOVE_ATTACHMENT_PREFIX = 'img-';
 /** A move uploads its files before the source replies, against a reply timeout; past this, older images stay behind. */
-export const MOVE_IMAGE_BUDGET = 64 * 1024 * 1024;
+export const MOVE_IMAGE_BUDGET = 32 * 1024 * 1024;
 
 export function isStoredImage(block: unknown): block is StoredImage {
   const b = block as StoredImage | null;
@@ -139,20 +139,25 @@ export async function installImage(dir: string, file: string, bytes: Buffer): Pr
 
 /**
  * `item` with as many stored images put back inline as fit in `room` characters, for another device:
- * it has no copy of the files. The rest stay pointers, which its card reports as not loadable.
+ * it has no copy of the files. `sent` names those it already has, which stay pointers and cost nothing;
+ * the rest stay pointers too, and its card reports them as not loadable. `files` are the ones put back.
  */
-export async function inlineImages(dir: string, item: TranscriptItem, room: number): Promise<TranscriptItem> {
+export async function inlineImages(
+  dir: string, item: TranscriptItem, room: number, sent: ReadonlySet<string>,
+): Promise<{ item: TranscriptItem; files: string[] }> {
   let left = room;
+  const files: string[] = [];
   const visit = async (current: TranscriptItem): Promise<TranscriptItem> => {
     if (current.role !== 'tool' || storedImages([current]).length === 0) { return current; }
     const next = { ...current };
     if (current.output?.kind === 'json' && Array.isArray(current.output.value)) {
       const blocks: unknown[] = [];
       for (const block of current.output.value as unknown[]) {
-        const cost = isStoredImage(block) ? Math.ceil(block.bytes / 3) * 4 + 128 : Infinity;
+        const cost = isStoredImage(block) && !sent.has(block.file) && !files.includes(block.file) ? Math.ceil(block.bytes / 3) * 4 + 128 : Infinity;
         const data = isStoredImage(block) && cost <= left ? await readImage(dir, block) : undefined;
         if (data === undefined) { blocks.push(block); continue; }
         left -= cost;
+        files.push((block as StoredImage).file);
         blocks.push({ type: 'image', source: { type: 'base64', media_type: (block as StoredImage).mediaType, data: data.slice(data.indexOf(',') + 1) } });
       }
       next.output = { kind: 'json', value: blocks };
@@ -163,5 +168,5 @@ export async function inlineImages(dir: string, item: TranscriptItem, room: numb
     }
     return next;
   };
-  return visit(item);
+  return { item: await visit(item), files };
 }

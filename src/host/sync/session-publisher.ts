@@ -28,6 +28,8 @@ export interface SessionPublisherDeps {
 export class SessionPublisher {
   private readonly chains = new Map<SessionId, Promise<unknown>>();
   private unsubscribe: Array<() => void> = [];
+  /** Images other devices already got: a subagent's card is resent whole for every child, its images are not. */
+  private readonly sentImages = new Map<SessionId, Set<string>>();
   /** Every persist re-checks every session; git is asked about a checkout's branch once per interval, not per session. */
   private readonly branches = new Map<string, { at: number; value: Promise<string | undefined> }>();
 
@@ -94,6 +96,7 @@ export class SessionPublisher {
     if (!state || this.deps.state.wasBackfilled(id)) { return false; }
     await this.meta(id, state);
     const { items } = await this.deps.store.tail(id, Number.MAX_SAFE_INTEGER);
+    this.sentImages.delete(id);
     await this.enqueueOps(id, items.map((item): TranscriptOp => ({ op: 'append', item })));
     this.deps.state.markBackfilled(id);
     return true;
@@ -101,8 +104,12 @@ export class SessionPublisher {
 
   private async withImages(id: SessionId, op: TranscriptOp): Promise<TranscriptOp> {
     if (storedImages([op.item]).length === 0) { return op; }
+    const sent = this.sentImages.get(id) ?? new Set<string>();
+    this.sentImages.set(id, sent);
     const room = MEMORY_PAYLOAD_CAP - RECORD_MARGIN - bytes(op);
-    return { op: op.op, item: await inlineImages(this.deps.store.imagesDir(id), op.item, room) };
+    const { item, files } = await inlineImages(this.deps.store.imagesDir(id), op.item, room, sent);
+    for (const file of files) { sent.add(file); }
+    return { op: op.op, item };
   }
 
   private async enqueueOps(id: SessionId, raw: TranscriptOp[]): Promise<void> {
@@ -138,6 +145,7 @@ export class SessionPublisher {
   }
 
   private removed(id: SessionId): void {
+    this.sentImages.delete(id);
     if (!this.deps.state.wasSessionPublished(id)) { return; }
     this.deps.state.enqueue({ type: 'session-delete', v: 1, sessionId: id });
     this.deps.state.forgetSession(id);
