@@ -18,6 +18,12 @@ export function inlineImage(block: unknown): { mediaType: string; data: string }
   return BASE64.test(data.slice(0, 64)) ? { mediaType, data } : undefined;
 }
 
+/** The media type of a `data:` image, read from its head: these strings run to megabytes. */
+export function dataUriImage(dataUri: string): { mediaType: string; dataLength: number } | undefined {
+  const head = /^data:([^;,]+);base64,/.exec(dataUri.slice(0, 64));
+  return head && MEDIA_TYPES.has(head[1]) ? { mediaType: head[1], dataLength: dataUri.length - head[0].length } : undefined;
+}
+
 export function isToolImageRef(block: unknown): block is ToolImageRef {
   return isObj(block) && block.type === 'image-ref' && typeof block.sessionId === 'string'
     && typeof block.itemId === 'string' && typeof block.index === 'number'

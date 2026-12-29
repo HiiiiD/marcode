@@ -19,6 +19,10 @@ const tool = (id: string, value: unknown, children?: unknown[]) => ({
   id, ts: 1, role: 'tool', toolId: `t-${id}`, tool: { kind: 'other', label: 'x', raw: {} }, state: 'ok',
   output: { kind: 'json', value }, ...(children ? { children } : {}),
 }) as unknown as TranscriptItem;
+const generated = (id: string, dataUri = URI) => ({
+  id, ts: 1, role: 'tool', toolId: `t-${id}`, tool: { kind: 'image', label: 'Image' }, state: 'ok',
+  output: { kind: 'image', dataUri },
+}) as unknown as TranscriptItem;
 const ref = (itemId: string, index: number) => ({ type: 'image-ref', sessionId: 's', itemId, index, mediaType: 'image/png', bytes: 3072 });
 
 suite('tool images', () => {
@@ -38,6 +42,38 @@ suite('tool images', () => {
       assert.strictEqual(out.includes(JSON.stringify(ref('a', 1))), true, m.t);
       assert.strictEqual(out.includes(JSON.stringify(ref('b', 0))), true, m.t);
     }
+  });
+
+  test('a generated image output gets a ref too, top-level or under a subagent card', () => {
+    const items = [generated('g'), tool('a', 'done', [generated('h')])];
+    const messages = [
+      { t: 'hydrate', snapshots: [{ id: 's', items }] },
+      { t: 'session-snapshot', session: { id: 's', items } },
+      { t: 'session-prepend', id: 's', items, hasMore: false },
+      { t: 'session-patch', id: 's', patch: { op: 'replace', item: tool('a', 'done', items) } },
+    ] as unknown as HostToWebview[];
+    for (const m of messages) {
+      const out = JSON.stringify(refToolImages(m));
+      assert.strictEqual(out.includes(DATA), false, m.t);
+      assert.strictEqual(out.includes(JSON.stringify(ref('g', 0))), true, m.t);
+      assert.strictEqual(out.includes(JSON.stringify(ref('h', 0))), true, m.t);
+    }
+    assert.strictEqual(JSON.stringify(items).split(DATA).length, 3);
+    assert.strictEqual(findToolImage(items, 'g', 0), URI);
+    assert.strictEqual(findToolImage(items, 'h', 0), URI);
+    assert.strictEqual(findToolImage(items, 'g', 1), undefined);
+  });
+
+  test('a generated image renders from its ref', () => {
+    const sent = refToolImages({ t: 'session-patch', id: 's', patch: { op: 'append', item: generated('g') } });
+    const item = sent.t === 'session-patch' && sent.patch.op === 'append' ? sent.patch.item : undefined;
+    const output = item?.role === 'tool' ? item.output : undefined;
+    assert.deepStrictEqual(describeOutput('image', output, 'ok'), [{ kind: 'image-ref', ref: ref('g', 0) }]);
+  });
+
+  test('a generated image of an unknown type is passed through', () => {
+    const m: HostToWebview = { t: 'session-prepend', id: 's', items: [generated('g', 'data:image/svg+xml;base64,PHN2Zz4=')], hasMore: false };
+    assert.deepStrictEqual(refToolImages(m), m);
   });
 
   test('the original items are not mutated', () => {
