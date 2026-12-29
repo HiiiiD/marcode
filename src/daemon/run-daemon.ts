@@ -1,5 +1,6 @@
 import { createHost, type HostHandle } from '../host/create-host';
 import type { HostConfig } from '../host/host-config';
+import { focusSession } from '../host/focus-session';
 import { defaultLeaseDeps } from '../host/lease';
 import { MessageRouter } from '../host/message-router';
 import { PostBus } from '../host/post-bus';
@@ -11,6 +12,8 @@ import { newToken, readDaemonInfo, removeDaemonInfo, writeDaemonInfo, type Daemo
 import { endpointFor } from './endpoint';
 import { IdleMonitor, isBusy } from './idle-monitor';
 import { toLoginRecipesWire } from './login-recipes';
+import { ProgramApi } from './program-api/program-api';
+import { watchSessions } from './program-api/watch';
 import { PROTOCOL_VERSION } from './protocol';
 import { VisibleSets } from './visible-sets';
 
@@ -108,6 +111,13 @@ export async function runDaemon(opts: RunDaemonOptions): Promise<RunningDaemon> 
     }
   })());
 
+  let programRequests = 0;
+  const busy = () => programRequests > 0 || isBusy(host.manager.summaries({ includeSubagents: true }));
+  const programApi = new ProgramApi({
+    manager: host.manager,
+    reveal: (id) => focusSession(host.manager, id, config.layout.autoGrid ? host.manager.autoGrid() : undefined),
+  });
+
   let favorites = config.favoriteModels;
   visible = new VisibleSets({
     visibleIds: () => host.manager.visibleIds(),
@@ -124,7 +134,7 @@ export async function runDaemon(opts: RunDaemonOptions): Promise<RunningDaemon> 
       connectionDeps: {
         token, identity,
         loginRecipes: toLoginRecipesWire(host.loginRecipes),
-        isBusy: () => isBusy(host.manager.summaries({ includeSubagents: true })),
+        isBusy: busy,
         makeRouter: (emit, hooks, hello) => visible.scope(new MessageRouter(
           host.manager, emit, hello.defaultCwd, hooks.editor, host.attachments, hooks.picker,
           config.review.pollIntervalMs, hooks.fileSearch, favorites,
@@ -133,6 +143,12 @@ export async function runDaemon(opts: RunDaemonOptions): Promise<RunningDaemon> 
         ), emit),
         onShutdown: () => { log('shutdown requested'); void stop(); },
         onChange: check,
+        program: {
+          token,
+          run: (request) => programApi.run(request),
+          watch: (only, emit) => watchSessions(host.manager, bus, only, emit),
+          onPending: (delta) => { programRequests += delta; check(); },
+        },
       },
     });
     // Booting the host takes a while; a rival may have started in the meantime.
@@ -164,7 +180,7 @@ export async function runDaemon(opts: RunDaemonOptions): Promise<RunningDaemon> 
   }
   const live = server;
   monitor = new IdleMonitor({
-    busy: () => isBusy(host.manager.summaries({ includeSubagents: true })),
+    busy,
     clients: () => live.clientCount(),
     idleMs: opts.idleMsOverride ?? config.daemon.idleMinutes * 60_000,
     onIdle: () => { log('idle; exiting'); void stop(); },

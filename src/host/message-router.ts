@@ -1,6 +1,7 @@
 import * as fs from 'fs/promises';
 import * as path from 'path';
 import { focusSession } from './focus-session';
+import { openOwned } from './open-owned';
 import { refToolImages } from './tool-images';
 import type { SessionManager } from './session-manager';
 import type { AgentSession } from './agent-session';
@@ -349,11 +350,9 @@ export class MessageRouter {
       }
 
       case 'send': {
-        // open() takes a foreign session over when its owner has let go; while it still holds on,
-        // the dormant copy would park the message and sit busy with nothing ever running it.
-        const known = this.manager.get(msg.id);
-        const session = known && !this.manager.isForeign(msg.id) ? known : await this.reopen(msg.id);
-        if (!session || this.manager.isForeign(msg.id)) { return; }
+        const opened = await openOwned(this.manager, msg.id);
+        if (!opened.ok) { return; }
+        const { session } = opened;
         const context = session.state.includeEditorContext
           ? this.editor.current() ?? undefined
           : undefined;

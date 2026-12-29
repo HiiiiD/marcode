@@ -259,4 +259,86 @@ suite('daemon connection', () => {
     t.sock.end();
     assert.deepStrictEqual(await picked, []);
   });
+
+  suite('a program', () => {
+    const LIST = { api: 1, token: 'tok', do: 'list' };
+    const program = () => {
+      const pending: number[] = [];
+      return {
+        pending,
+        deps: { token: 'tok', run: async () => ({ ok: true as const, sessions: [] }), watch: () => undefined, onPending: (d: number) => { pending.push(d); } },
+      };
+    };
+    const tick = () => new Promise((r) => setTimeout(r, 5));
+
+    test('is answered without a welcome, a bus registration or roots', async () => {
+      const t = setup({ program: program().deps });
+      t.sock.feed(LIST);
+      t.sock.feed(LIST);
+      await tick();
+      assert.deepStrictEqual(t.sock.out as unknown[], [{ ok: true, sessions: [] }, { ok: true, sessions: [] }]);
+      assert.deepStrictEqual([t.bus.length, t.state.roots.length, t.conn.attached, t.conn.engaged], [0, 0, false, true]);
+    });
+
+    test('never becomes a UI client, even with a hello', async () => {
+      const t = setup({ program: program().deps });
+      t.sock.feed(LIST);
+      t.sock.feed(HELLO);
+      await tick();
+      assert.strictEqual((t.sock.out[1] as unknown as { error: string }).error, 'unsupported-version');
+      assert.strictEqual(t.conn.attached, false);
+    });
+
+    test('a UI client cannot send program requests', () => {
+      const t = setup({ program: program().deps });
+      t.sock.feed(HELLO);
+      t.sock.feed(LIST);
+      assert.strictEqual(t.sock.ended, true);
+    });
+
+    test('gets an answer to a broken first line, and can carry on', async () => {
+      const t = setup({ program: program().deps });
+      t.sock.feed('{bad\n');
+      t.sock.feed(LIST);
+      await tick();
+      const out = t.sock.out as unknown as { ok: boolean; error?: string }[];
+      assert.deepStrictEqual(out.map((a) => a.error ?? 'ok'), ['bad-request', 'ok']);
+    });
+
+    test('that forgets `api` or the token is told so', async () => {
+      const noApi = setup({ program: program().deps });
+      noApi.sock.feed({ token: 'tok', do: 'list' });
+      const noToken = setup({ program: program().deps });
+      noToken.sock.feed({ do: 'list' });
+      await tick();
+      const errorOf = (t: typeof noApi) => (t.sock.out[0] as unknown as { error: string }).error;
+      assert.deepStrictEqual([errorOf(noApi), errorOf(noToken)], ['unsupported-version', 'bad-token']);
+    });
+
+    test('may leave out the last newline', async () => {
+      const t = setup({ program: program().deps });
+      t.sock.feed(JSON.stringify(LIST));
+      t.conn.inputEnded();
+      await tick();
+      assert.strictEqual(t.sock.out.length, 1);
+      assert.strictEqual(t.sock.ended, true);
+    });
+
+    test('that stops writing still gets its answers, then the connection ends', async () => {
+      const t = setup({ program: program().deps });
+      t.sock.feed(LIST);
+      t.conn.inputEnded();
+      assert.strictEqual(t.sock.ended, false);
+      await tick();
+      assert.strictEqual(t.sock.out.length, 1);
+      assert.strictEqual(t.sock.ended, true);
+    });
+
+    test('a UI client that stops writing is ended at once', () => {
+      const t = setup();
+      t.sock.feed(HELLO);
+      t.conn.inputEnded();
+      assert.strictEqual(t.sock.ended, true);
+    });
+  });
 });
