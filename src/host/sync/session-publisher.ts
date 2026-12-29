@@ -2,9 +2,14 @@ import type { SessionId, SessionState } from '../../protocol/messages';
 import { isShareableProject } from '../../sync/memory-records';
 import { opsPayloads, publishedState, type TranscriptOp } from '../../sync/session-records';
 import type { SyncState } from '../../sync/sync-state';
+import { bytes } from '../../sync/payload-size';
+import { MEMORY_PAYLOAD_CAP } from '../../sync/memory-records';
+import { inlineImages, storedImages } from '../transcript-images';
 import type { TranscriptStore } from '../transcript-store';
 
 const BRANCH_TTL_MS = 30_000;
+// The record around an op: its type, ids and rev.
+const RECORD_MARGIN = 1024;
 
 export interface SessionPublisherDeps {
   store: TranscriptStore;
@@ -23,6 +28,8 @@ export interface SessionPublisherDeps {
 export class SessionPublisher {
   private readonly chains = new Map<SessionId, Promise<unknown>>();
   private unsubscribe: Array<() => void> = [];
+  /** Images other devices already got: a subagent's card is resent whole for every child, its images are not. */
+  private readonly sentImages = new Map<SessionId, Set<string>>();
   /** Every persist re-checks every session; git is asked about a checkout's branch once per interval, not per session. */
   private readonly branches = new Map<string, { at: number; value: Promise<string | undefined> }>();
 
@@ -81,7 +88,7 @@ export class SessionPublisher {
     if (!state) { return; }
     // A session's first write after pairing sends everything before it too; the ops are in there.
     if (!this.deps.state.wasBackfilled(id)) { await this.full(id, state); return; }
-    this.enqueueOps(id, ops);
+    await this.enqueueOps(id, ops);
   }
 
   private async full(id: SessionId, known?: SessionState): Promise<boolean> {
@@ -89,13 +96,26 @@ export class SessionPublisher {
     if (!state || this.deps.state.wasBackfilled(id)) { return false; }
     await this.meta(id, state);
     const { items } = await this.deps.store.tail(id, Number.MAX_SAFE_INTEGER);
-    this.enqueueOps(id, items.map((item): TranscriptOp => ({ op: 'append', item })));
+    this.sentImages.delete(id);
+    await this.enqueueOps(id, items.map((item): TranscriptOp => ({ op: 'append', item })));
     this.deps.state.markBackfilled(id);
     return true;
   }
 
-  private enqueueOps(id: SessionId, ops: TranscriptOp[]): void {
-    if (ops.length === 0) { return; }
+  private async withImages(id: SessionId, op: TranscriptOp): Promise<TranscriptOp> {
+    if (storedImages([op.item]).length === 0) { return op; }
+    const sent = this.sentImages.get(id) ?? new Set<string>();
+    this.sentImages.set(id, sent);
+    const room = MEMORY_PAYLOAD_CAP - RECORD_MARGIN - bytes(op);
+    const { item, files } = await inlineImages(this.deps.store.imagesDir(id), op.item, room, sent);
+    for (const file of files) { sent.add(file); }
+    return { op: op.op, item };
+  }
+
+  private async enqueueOps(id: SessionId, raw: TranscriptOp[]): Promise<void> {
+    if (raw.length === 0) { return; }
+    const ops: TranscriptOp[] = [];
+    for (const op of raw) { ops.push(await this.withImages(id, op)); }
     const records = opsPayloads(id, 0, ops);
     const first = this.deps.state.nextRevs(id, records.length);
     records.forEach((r, i) => { this.deps.state.enqueue({ ...r, rev: first + i }); });
@@ -125,6 +145,7 @@ export class SessionPublisher {
   }
 
   private removed(id: SessionId): void {
+    this.sentImages.delete(id);
     if (!this.deps.state.wasSessionPublished(id)) { return; }
     this.deps.state.enqueue({ type: 'session-delete', v: 1, sessionId: id });
     this.deps.state.forgetSession(id);

@@ -114,6 +114,8 @@ You pick the checkout it lands in: one already on the session's branch, the last
 
 Claude sessions keep their agent thread: it is uploaded at every turn end, and its paths are rewritten for the new checkout and operating system. Codex and OpenCode sessions restart from the transcript, and a note in the transcript says which of the two happened. Attachments come along on a move; a take over finds only what the owner uploaded before it went offline, so attachments may be missing.
 
+Images in tool results sync when they fit a record (512 KB, shared with the rest of the item). A larger one shows "Could not load this image" on the other device until the session is moved there; a move brings the newest 32 MB of images.
+
 Exactly one machine owns a session at a time: the server keeps an owner record that only a compare-and-swap claim can change. A machine that comes back after being taken over gives the session up. Anything it wrote that never reached the server is kept as a new session, titled "… (from PC-desk, offline)".
 
 ## From the panel

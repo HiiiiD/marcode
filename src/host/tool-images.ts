@@ -1,5 +1,6 @@
 import type { HostToWebview, SessionId, ToolImageRef, TranscriptItem } from '../protocol/messages';
 import { dataUriImage, inlineImage } from '../shared/tool-image';
+import { isStoredImage, type StoredImage } from './transcript-images';
 
 const decodedBytes = (base64Length: number) => Math.floor((base64Length * 3) / 4);
 
@@ -21,6 +22,10 @@ function refItem(sessionId: SessionId, item: TranscriptItem): TranscriptItem {
     next.output = {
       kind: 'json',
       value: blocks.map((block, index) => {
+        if (isStoredImage(block)) {
+          const ref: ToolImageRef = { type: 'image-ref', sessionId, itemId: item.id, index, mediaType: block.mediaType, bytes: block.bytes };
+          return ref;
+        }
         const image = inlineImage(block);
         if (!image) { return block; }
         const ref: ToolImageRef = {
@@ -54,12 +59,14 @@ export function refToolImages(m: HostToWebview): HostToWebview {
   }
 }
 
-export function findToolImage(items: readonly TranscriptItem[], itemId: string, index: number): string | undefined {
+export function findToolImage(items: readonly TranscriptItem[], itemId: string, index: number): string | StoredImage | undefined {
   for (const item of items) {
     if (item.role !== 'tool') { continue; }
     if (item.id === itemId && index === 0 && item.output?.kind === 'image') { return item.output.dataUri; }
     if (item.id === itemId && item.output?.kind === 'json' && Array.isArray(item.output.value)) {
-      const image = inlineImage(item.output.value[index]);
+      const block: unknown = item.output.value[index];
+      if (isStoredImage(block)) { return block; }
+      const image = inlineImage(block);
       if (image) { return `data:${image.mediaType};base64,${image.data}`; }
     }
     const nested = item.children && findToolImage(item.children, itemId, index);

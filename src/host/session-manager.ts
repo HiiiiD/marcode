@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import { join, resolve } from 'node:path';
+import { join, parse, resolve } from 'node:path';
 import { AgentSession, type SessionSink } from './agent-session';
 import type { AttachmentStore } from './attachment-store';
 import type { AccountCache } from './account-cache/account-cache';
@@ -21,6 +21,7 @@ import type { MoveService } from './sync/move-service';
 import type { RemoteSessions } from './sync/remote-sessions';
 import type { OwnClaim, OwnerInfo, SessionOwnership } from './session-ownership';
 import { findPayload, type ResolvedBlock } from './session-refs';
+import { MOVE_ATTACHMENT_PREFIX, movableImages } from './transcript-images';
 import { TRANSCRIPT_VERSION, type StoredIndex, type TranscriptStore } from './transcript-store';
 import { isWithin } from '../shared/path-scope';
 import { digestText, extractiveDigest, indexLine, type SessionDigest } from '../memory/digest';
@@ -967,6 +968,7 @@ export class SessionManager implements SessionSink {
       ...extra,
     };
 
+    await this.store.copyImages(state.id, forkState.id, items);
     for (const item of items) { this.store.append(forkState.id, item); }
     await this.store.flush(forkState.id);
 
@@ -2794,6 +2796,7 @@ export class SessionManager implements SessionSink {
       };
       await this.ownership?.claim(copy.id);
       this.meta.set(copy.id, copy);
+      await this.store.copyImages(id, copy.id, items);
       for (const item of items) { this.store.append(copy.id, item); }
       await this.store.flush(copy.id);
     }
@@ -2812,18 +2815,29 @@ export class SessionManager implements SessionSink {
     this.changed();
   }
 
-  /** The files this session's messages attach, for a move to take along. */
+  /** The files this session's messages attach and its tool images, for a move to take along. */
   async attachmentFiles(id: SessionId): Promise<Array<{ attachmentId: string; name: string; mime: string; path: string }>> {
+    await this.store.convertImages(id);
     const items = (await this.store.tail(id, Number.MAX_SAFE_INTEGER)).items;
-    return items.flatMap((i) => (i.role === 'user' ? i.attachments ?? [] : []))
+    const attached = items.flatMap((i) => (i.role === 'user' ? i.attachments ?? [] : []))
       .map((a) => ({ attachmentId: a.id, name: a.name, mime: a.mediaType ?? '', path: a.path }));
+    const images = movableImages(items).map(({ file, mediaType }) => ({
+      attachmentId: `${MOVE_ATTACHMENT_PREFIX}${parse(file).name}`, name: file, mime: mediaType, path: join(this.store.imagesDir(id), file),
+    }));
+    return [...attached, ...images];
   }
 
   /** Copies moved attachments into this workspace and points the moved messages at the copies; one that did not arrive keeps its old path. */
   private async installAttachments(id: SessionId, items: TranscriptItem[], files?: Map<string, { name: string; bytes: Buffer }>): Promise<TranscriptItem[]> {
-    if (!files || files.size === 0 || !this.attachments) { return items; }
+    if (!files || files.size === 0) { return items; }
     const installed = new Map<string, { path: string; storeRelative: string }>();
     for (const [attachmentId, file] of files) {
+      if (attachmentId.startsWith(MOVE_ATTACHMENT_PREFIX)) {
+        await this.store.installImage(id, file.name, file.bytes)
+          .catch((err: unknown) => { console.warn('[mar-code] could not install a moved tool image', file.name, err); });
+        continue;
+      }
+      if (!this.attachments) { continue; }
       try { installed.set(attachmentId, await this.attachments.install(id, { id: attachmentId, name: file.name }, file.bytes)); } catch (err) {
         console.warn('[mar-code] could not install a moved attachment', attachmentId, err);
       }
