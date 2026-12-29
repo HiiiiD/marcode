@@ -95,6 +95,76 @@ In `~/.marcode/config.json` (see `config.md`):
 | `daemon.enabled` | `true` | `false` makes the TUI run its host in-process, as before |
 | `daemon.idleMinutes` | `10` | Minutes with no client and nothing busy before the daemon exits. A running daemon keeps the value it started with until it is replaced (see Config change) |
 
+## Talking to the daemon from a script
+
+A script can message sessions over the same socket without acting as a UI: connect, write one JSON line, read one JSON
+line. There is no handshake. This protocol has its own version (`api`), so changes to the UI protocol do not affect it.
+
+`endpoint` and `token` are in `daemon.json`, inside the directory under `~/.marcode/workspaces/` (or
+`$MARCODE_HOME/workspaces/`) whose `workspace.json` has the repository's path. Paths there use forward slashes and are
+lower-cased on macOS and Windows. No `daemon.json`, or a refused connection, means no daemon is running; a script
+cannot start one.
+
+```sh
+info="$HOME/.marcode/workspaces/<dir>/daemon.json"
+printf '{"api":1,"token":"%s","do":"list"}\n' "$(jq -r .token "$info")" | nc -U "$(jq -r .endpoint "$info")"
+```
+
+```js
+import fs from 'node:fs';
+import net from 'node:net';
+import readline from 'node:readline';
+
+export async function ask(daemonJson, request) {
+  const { endpoint, token } = JSON.parse(fs.readFileSync(daemonJson, 'utf8'));
+  const socket = net.connect(endpoint);
+  socket.write(`${JSON.stringify({ api: 1, token, ...request })}\n`);
+  for await (const line of readline.createInterface({ input: socket })) {
+    socket.destroy();
+    return JSON.parse(line);
+  }
+  throw new Error('no answer');
+}
+
+await ask(file, { do: 'send', session: 's-abc', text: 'The build is red' });
+```
+
+| `do` | Fields | Answer |
+|---|---|---|
+| `send` | `session`, `text` | `{ok:true}` once the session has taken or queued the message |
+| `start` | `cwd` (absolute), `text`, optional `provider`, `model`, `effort`, `mode` | `{ok:true, session}` once the session exists and has the message |
+| `list` | | `{ok:true, sessions}` |
+| `close` | `session` | `{ok:true}`. Stops whatever the session is doing, then closes its pane; the conversation is kept |
+| `watch` | optional `session` | `{ok:true, sessions}`, then one line per change until the script disconnects |
+
+A connection can carry several requests, answered in order. After `watch` it takes no more; use another connection.
+`watch` sends `{"event":"changed","session":{…}}` for a new or changed session and `{"event":"removed","session":"s-abc"}`
+for a deleted one. A session has finished when its `state` leaves `working`; with
+another message still waiting, it can read `idle` for a moment between the two turns. Typing in the composer is not broadcast, so
+a change of `draft` alone arrives with the next event.
+
+A session is `{id, name, title, cwd, provider, state, parent?, pinned, draft, elsewhere}`. `draft` means the composer
+holds unsent text; `elsewhere` means another Marcode host owns the session, so it takes no messages here. Subagents,
+side chats and other devices' sessions are not listed. `state` is the first that applies:
+
+| `state` | Meaning |
+|---|---|
+| `waiting` | It, or one of its subagents, needs an approval or an answer |
+| `working` | A turn, queued message, background command or subagent is running |
+| `closed` | Nothing is running and no pane shows it |
+| `error` | Its last turn failed |
+| `idle` | Ready for a message |
+
+- `send` reopens a closed session. `send` and `start` put the session on screen if no pane shows it.
+- Messages look like the user typed them. Files staged in the composer and the editor context are left out.
+- `start` uses the first available provider and its defaults unless told otherwise, and refuses `mode: "bypass"`. A `model`,
+  `effort` or `mode` the provider does not have is `bad-request`.
+- A failure is `{ok:false, error, message}`. `error` is one of `bad-token`, `unsupported-version`, `bad-request`,
+  `unknown-session`, `owned-elsewhere`, `unavailable-provider` or `failed`; `message` is for people.
+- A connection that closes before the answer means "unknown": the message may have arrived, and requests are not
+  deduplicated. A Marcode too old for this protocol closes it every time, without an answer.
+- A request in progress keeps the daemon alive. A watcher does not; its connection closes when the daemon exits.
+
 ## Daemon or in-process
 
 When the TUI cannot use a daemon it runs the host in-process and its first notice line says

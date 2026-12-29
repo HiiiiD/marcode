@@ -125,4 +125,24 @@ suite('AgentSession attachments', () => {
     // Left for the next turn to drain.
     assert.deepStrictEqual(session.pendingAttachments.map((a) => a.id), ['a2']);
   });
+
+  test('keepStagedAttachments leaves the staged set for the next typed message', async () => {
+    const { session } = await makeSession();
+    session.addAttachments([att('a1')]);
+    session.send('auto', undefined, undefined, undefined, undefined, { keepStagedAttachments: true });
+    const auto = (await session.snapshot()).items.at(-1);
+    assert.strictEqual(auto?.role === 'user' && auto.text === 'auto' && auto.attachments === undefined, true);
+    assert.deepStrictEqual(session.pendingAttachments.map((a) => a.id), ['a1']);
+  });
+
+  test('keepStagedAttachments also holds while the session is busy', async () => {
+    const { session } = await makeSession();
+    session.send('first');
+    await settle();
+    session.addAttachments([att('a1')]);
+    session.send('auto', undefined, undefined, undefined, undefined, { keepStagedAttachments: true });
+    assert.strictEqual(session.state.queued?.length, 1);
+    assert.strictEqual(session.state.queued?.[0]?.attachments, undefined);
+    assert.deepStrictEqual(session.pendingAttachments.map((a) => a.id), ['a1']);
+  });
 });

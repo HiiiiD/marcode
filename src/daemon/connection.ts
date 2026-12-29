@@ -4,6 +4,8 @@ import type { HostToWebview, WebviewToHost } from '../protocol/messages';
 import type { PostClient } from '../host/post-bus';
 import { wantsFor } from './client-wants';
 import { createRemoteHooks } from './remote-hooks';
+import { isProgramLine } from './program-api/parse-request';
+import { ProgramConnection, type ProgramDeps } from './program-api/program-connection';
 import { encodeFrame, isHelloShape, LineDecoder, parseFrame } from './protocol';
 
 export type HelloFrame = Extract<ClientFrame, { f: 'hello' }>;
@@ -31,6 +33,8 @@ export interface ConnectionDeps {
   onRoots(roots: string[]): () => void;
   onShutdown(): void;
   onChange(): void;
+  /** Absent: scripts are not served. */
+  program?: ProgramDeps;
   maxBuffered?: number;
   askTimeoutMs?: number;
 }
@@ -44,6 +48,7 @@ export class DaemonConnection {
   private hello: HelloFrame | undefined;
   private router: ConnectionRouter | undefined;
   private hooks: RemoteHooks | undefined;
+  private program: ProgramConnection | undefined;
   private unbus: (() => void) | undefined;
   private unroots: (() => void) | undefined;
   private closed = false;
@@ -58,9 +63,20 @@ export class DaemonConnection {
 
   get kind(): ClientKind | undefined { return this.hello?.clientKind; }
   get attached(): boolean { return this.unbus !== undefined && !this.closed; }
+  /** Past the handshake, as a UI client or as a script with a valid token. */
+  get engaged(): boolean { return this.attached || (this.program?.accepted === true && !this.closed); }
   act(op: ActOp, args: unknown[]): void { if (this.hello) { this.send({ f: 'act', op, args }); } }
 
   close(): void { this.socket.end(); this.teardown(); }
+
+  /** The peer closed its writing side; a script may still be waiting for an answer. */
+  inputEnded(): void {
+    if (this.closed) { return; }
+    // The last line may lack its newline.
+    if (!this.hello) { this.onChunk('\n'); }
+    if (this.closed) { return; }
+    if (this.program) { this.program.inputEnded(); } else { this.close(); }
+  }
 
   private send(frame: ServerFrame): void { if (!this.closed) { this.socket.write(encodeFrame(frame)); } }
 
@@ -69,6 +85,10 @@ export class DaemonConnection {
     let lines: string[];
     try { lines = this.decoder.push(chunk); } catch { this.close(); return; }
     for (const line of lines) {
+      if (this.serveProgram(line)) {
+        if (this.closed) { return; }
+        continue;
+      }
       const frame = parseFrame(line);
       if (!frame) { this.close(); return; }
       // A throwing dep must not escape the socket callback and take the whole daemon down.
@@ -78,6 +98,19 @@ export class DaemonConnection {
       }
       if (this.closed) { return; }
     }
+  }
+
+  private serveProgram(line: string): boolean {
+    const deps = this.deps.program;
+    if (!this.program && deps && !this.hello && isProgramLine(line)) {
+      this.program = new ProgramConnection({
+        write: (v) => { this.socket.write(`${JSON.stringify(v)}\n`); },
+        close: () => this.close(),
+        buffered: () => this.socket.buffered(),
+      }, deps);
+    }
+    this.program?.handle(line);
+    return this.program !== undefined;
   }
 
   private onFrame(frame: ClientFrame): void {
@@ -170,6 +203,7 @@ export class DaemonConnection {
   private teardown(): void {
     if (this.closed) { return; }
     this.closed = true;
+    this.program?.dispose();
     this.unbus?.();
     this.unroots?.();
     try { this.router?.dispose?.(); } catch (err) { console.error('[marcode] daemon: router dispose failed', err); }

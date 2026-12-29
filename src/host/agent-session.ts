@@ -389,14 +389,17 @@ export class AgentSession {
   send(
     text: string, context?: EditorContext, refs?: SessionRef[], fileRefs?: FileRef[],
     from?: { sessionId: SessionId; name: string },
+    /** `keepStagedAttachments`: this message was not typed here, so the composer's staged files stay put. */
+    opts?: { keepStagedAttachments?: boolean },
   ): void {
+    const takeAttachments = () => (opts?.keepStagedAttachments ? [] : this.drainLiveAttachments());
     // A run that queues natively (currently: Claude, via the SDK's streaming-
     // input command queue) takes a send at any time — busy or not — and
     // orders it itself. Parking it here as well would just add a second,
     // redundant queue the run's own would never see, so this session never
     // populates `_state.queued` and `cancelQueued` has nothing to drop.
     if (this.run.queuesNatively) {
-      this.deliver(text, context, refs, fileRefs, this.drainLiveAttachments(), from);
+      this.deliver(text, context, refs, fileRefs, takeAttachments(), from);
       return;
     }
     if (!this.busy) { this.drainQueued(); }
@@ -405,7 +408,7 @@ export class AgentSession {
       // the turn being composed, and this message is the turn in progress —
       // an attachment added after this point belongs to whatever is
       // composed next, not to the message already parked here.
-      const attachments = this.drainLiveAttachments();
+      const attachments = takeAttachments();
       const entry: QueuedMessage = {
         id: nextId('qm'),
         text,
@@ -420,7 +423,7 @@ export class AgentSession {
       this.sink.changed();
       return;
     }
-    this.deliver(text, context, refs, fileRefs, this.drainLiveAttachments(), from);
+    this.deliver(text, context, refs, fileRefs, takeAttachments(), from);
   }
 
   /**
