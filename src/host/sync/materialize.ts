@@ -1,8 +1,10 @@
+import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 import type { SessionState, TranscriptItem } from '../../protocol/messages';
 import type { AgentProvider } from '../../providers/types';
 import { threadKey } from '../../shared/thread-key';
 import { buildSeed } from '../replay';
+import { MOVE_ATTACHMENT_PREFIX, storedImages } from '../transcript-images';
 import { TranscriptStore } from '../transcript-store';
 import { mirrorStoreDir, readAttachments, readThread } from './remote-roster';
 import { rewriteThreadPaths } from './thread-paths';
@@ -23,12 +25,20 @@ export async function materialize(input: { row: SessionState; root: string; mirr
   const { row, root, provider } = input;
   const remote = row.remote!;
   const cwd = remote.relCwd === '.' ? root : path.join(root, ...remote.relCwd.split('/'));
-  const { items } = await new TranscriptStore(mirrorStoreDir(input.mirrorRoot, remote.deviceId)).tail(row.id, Number.MAX_SAFE_INTEGER);
+  const mirror = new TranscriptStore(mirrorStoreDir(input.mirrorRoot, remote.deviceId));
+  const { items } = await mirror.tail(row.id, Number.MAX_SAFE_INTEGER);
   const { remote: _remote, ...rest } = row;
   const base = { ...rest, cwd, status: 'idle' as const, updatedAt: Date.now() };
   const token = provider ? row.resumeTokens[threadKey(provider.id, provider.threadScope, row.cwd)] : undefined;
   const files = await readThread(input.mirrorRoot, remote.deviceId, row.id);
   const attachments = await readAttachments(input.mirrorRoot, remote.deviceId, row.id);
+  // The images that synced with the transcript: all a take over has, since its owner uploaded none for a move.
+  for (const { file } of storedImages(items)) {
+    const key = `${MOVE_ATTACHMENT_PREFIX}${path.parse(file).name}`;
+    if (attachments.has(key)) { continue; }
+    const bytes = await fs.readFile(path.join(mirror.imagesDir(row.id), file)).catch(() => undefined);
+    if (bytes) { attachments.set(key, { name: file, bytes }); }
+  }
   if (provider?.importThread && token && files) {
     const from = sourceRoot(row.cwd, remote.relCwd);
     const to = { root, sep: path.sep as '/' | '\\' };

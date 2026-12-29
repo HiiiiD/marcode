@@ -1,8 +1,10 @@
 import * as fs from 'fs/promises';
 import * as path from 'path';
 import type { TranscriptOp } from '../sync/session-records';
-import type { PaneLayout, SessionId, SessionState, TranscriptItem } from '../protocol/messages';
+import type { PaneLayout, SessionId, SessionState, ToolOutput, TranscriptItem } from '../protocol/messages';
 import { writeFileAtomic } from './atomic-file';
+import { findToolImage } from './tool-images';
+import { copyImages, hasInlineImages, installImage, readImage, slimItem, slimOutput } from './transcript-images';
 
 /**
  * Bumped when a persisted `TranscriptItem` shape changes in a way an older
@@ -139,6 +141,39 @@ export class TranscriptStore {
 
   private sessionFile(id: SessionId): string {
     return path.join(this.rootDir, 'sessions', `${id}.jsonl`);
+  }
+
+  /** Where a session's tool images live, beside its JSONL. */
+  imagesDir(id: SessionId): string { return path.join(this.rootDir, 'images', id); }
+
+  slimOutput(id: SessionId, output: ToolOutput): ToolOutput {
+    return this.foreign.has(id) ? output : slimOutput(this.imagesDir(id), output);
+  }
+
+  /** The image a `ToolImageRef` names, as a data URI, whether `items` hold it inline or as a file. */
+  async toolImage(id: SessionId, items: readonly TranscriptItem[], itemId: string, index: number): Promise<string | undefined> {
+    const found = findToolImage(items, itemId, index);
+    return typeof found === 'object' ? readImage(this.imagesDir(id), found) : found;
+  }
+
+  copyImages(from: SessionId, to: SessionId, items: readonly TranscriptItem[]): Promise<void> {
+    return copyImages(this.imagesDir(from), this.imagesDir(to), items);
+  }
+
+  installImage(id: SessionId, file: string, bytes: Buffer): Promise<void> {
+    return installImage(this.imagesDir(id), file, bytes);
+  }
+
+  /** Swaps by identity: an item replaced while its images were being saved keeps its replacement. */
+  private async slimInPlace(id: SessionId, lists: TranscriptItem[][]): Promise<void> {
+    for (const item of new Set(lists.flat())) {
+      if (!hasInlineImages(item)) { continue; }
+      const slim = await slimItem(this.imagesDir(id), item);
+      for (const list of lists) {
+        const at = list.indexOf(item);
+        if (at >= 0) { list[at] = slim; }
+      }
+    }
   }
 
   private async ensureLoaded(id: SessionId, opts: { dropTornTail?: boolean } = {}): Promise<TranscriptItem[]> {
@@ -297,12 +332,15 @@ export class TranscriptStore {
    * fresh queue that the next flush writes.
    */
   private async flushOne(sessionId: SessionId): Promise<void> {
+    const waiting = this.pending.get(sessionId);
+    if (waiting) { await this.slimInPlace(sessionId, [waiting, this.cache.get(sessionId) ?? []]); }
     if (this.dirty.has(sessionId)) {
       // ensureLoaded() awaits, but anything appended/replaced during it is
       // still in the queues we take below (append() only touches
       // pending/cache; replace() lands in `replacements`, which
       // ensureLoaded() itself applies to the items it returns).
       const items = await this.ensureLoaded(sessionId);
+      await this.slimInPlace(sessionId, [items]);
 
       // --- no awaits from here to the write ---
       const queued = this.pending.get(sessionId) ?? [];
@@ -439,6 +477,7 @@ export class TranscriptStore {
       // A crash between writeAtomic()'s writeFile and its rename can leave
       // this behind; don't let it outlive the session it belonged to.
       await fs.rm(`${this.sessionFile(id)}.tmp`, { force: true });
+      await fs.rm(this.imagesDir(id), { recursive: true, force: true });
     });
     this.report(this.removedListeners, id);
     // Drop the chain entry now that removal has actually run: nothing is

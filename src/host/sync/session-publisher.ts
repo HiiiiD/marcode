@@ -2,9 +2,14 @@ import type { SessionId, SessionState } from '../../protocol/messages';
 import { isShareableProject } from '../../sync/memory-records';
 import { opsPayloads, publishedState, type TranscriptOp } from '../../sync/session-records';
 import type { SyncState } from '../../sync/sync-state';
+import { bytes } from '../../sync/payload-size';
+import { MEMORY_PAYLOAD_CAP } from '../../sync/memory-records';
+import { inlineImages, storedImages } from '../transcript-images';
 import type { TranscriptStore } from '../transcript-store';
 
 const BRANCH_TTL_MS = 30_000;
+// The record around an op: its type, ids and rev.
+const RECORD_MARGIN = 1024;
 
 export interface SessionPublisherDeps {
   store: TranscriptStore;
@@ -81,7 +86,7 @@ export class SessionPublisher {
     if (!state) { return; }
     // A session's first write after pairing sends everything before it too; the ops are in there.
     if (!this.deps.state.wasBackfilled(id)) { await this.full(id, state); return; }
-    this.enqueueOps(id, ops);
+    await this.enqueueOps(id, ops);
   }
 
   private async full(id: SessionId, known?: SessionState): Promise<boolean> {
@@ -89,13 +94,21 @@ export class SessionPublisher {
     if (!state || this.deps.state.wasBackfilled(id)) { return false; }
     await this.meta(id, state);
     const { items } = await this.deps.store.tail(id, Number.MAX_SAFE_INTEGER);
-    this.enqueueOps(id, items.map((item): TranscriptOp => ({ op: 'append', item })));
+    await this.enqueueOps(id, items.map((item): TranscriptOp => ({ op: 'append', item })));
     this.deps.state.markBackfilled(id);
     return true;
   }
 
-  private enqueueOps(id: SessionId, ops: TranscriptOp[]): void {
-    if (ops.length === 0) { return; }
+  private async withImages(id: SessionId, op: TranscriptOp): Promise<TranscriptOp> {
+    if (storedImages([op.item]).length === 0) { return op; }
+    const room = MEMORY_PAYLOAD_CAP - RECORD_MARGIN - bytes(op);
+    return { op: op.op, item: await inlineImages(this.deps.store.imagesDir(id), op.item, room) };
+  }
+
+  private async enqueueOps(id: SessionId, raw: TranscriptOp[]): Promise<void> {
+    if (raw.length === 0) { return; }
+    const ops: TranscriptOp[] = [];
+    for (const op of raw) { ops.push(await this.withImages(id, op)); }
     const records = opsPayloads(id, 0, ops);
     const first = this.deps.state.nextRevs(id, records.length);
     records.forEach((r, i) => { this.deps.state.enqueue({ ...r, rev: first + i }); });

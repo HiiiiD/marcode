@@ -19,7 +19,6 @@ import { MAX_PENDING } from './attachment-store';
 import { claimedPaths } from './claim-paths';
 import { profileNoiseIn } from './profile-noise';
 import { persistableAnswers } from './question-persistence';
-import { findToolImage } from './tool-images';
 import type { TranscriptStore } from './transcript-store';
 import { detectWorktreeAdd } from './worktree-detect';
 import { lifecycleDebug } from '../shared/lifecycle-debug';
@@ -1040,7 +1039,7 @@ export class AgentSession {
   /** Bytes behind a `ToolImageRef`. A running subagent's children are only in the buffer, not in the store. */
   async toolImage(itemId: string, index: number): Promise<string | undefined> {
     const { items } = await this.store.tail(this._state.id, Infinity);
-    return findToolImage([...[...this.childrenByParent.values()].flat(), ...items], itemId, index);
+    return this.store.toolImage(this._state.id, [...[...this.childrenByParent.values()].flat(), ...items], itemId, index);
   }
 
   async loadMore(beforeItemId: string) {
@@ -1219,7 +1218,7 @@ export class AgentSession {
         const settled: TranscriptItem = {
           ...existing,
           state: event.ok ? 'ok' : 'error',
-          output: event.output,
+          output: this.store.slimOutput(this._state.id, event.output),
           // A provider that only learns the real arguments on completion says
           // so by sending them again — see `AgentEvent`'s `tool-end`. Absent,
           // the tool-start call stands.
