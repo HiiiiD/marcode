@@ -1,7 +1,7 @@
 import { TriangleAlertIcon } from 'lucide-react';
 import { needsYouDetail } from '../lib/needs-you-detail';
 import { SessionJumpMenu } from './session-jump-menu';
-import { useStore } from '../store';
+import { usePane } from '../store';
 import type { SessionState } from '../../protocol/messages';
 
 // The outline variant sets its own dark border and fill, so the tint has to name `dark:` too.
@@ -10,14 +10,17 @@ const TINT = 'border-attention/60 bg-attention/10 text-foreground hover:bg-atten
 
 /** "N needs you": sessions blocked on an answer or an approval. */
 export function NeedsYouMenu({ sessions }: { sessions: SessionState[] }) {
-  const { state } = useStore();
   return (
     <SessionJumpMenu
       sessions={sessions}
       icon={<TriangleAlertIcon aria-hidden />}
       verb={{ one: 'needs you', many: 'need you' }}
-      detail={(s) => needsYouDetail(s, state.byId[s.id])}
+      detail={(s) => <Detail session={s} />}
       className={TINT}
     />
   );
+}
+
+function Detail({ session }: { session: SessionState }) {
+  return <>{needsYouDetail(session, usePane(session.id))}</>;
 }

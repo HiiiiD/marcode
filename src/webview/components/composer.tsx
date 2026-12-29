@@ -15,8 +15,8 @@ import { promptHistory } from "../lib/prompt-history";
 import { useDraft } from "../lib/use-draft";
 import { useDraftSync } from "../lib/use-draft-sync";
 import { usePromptHistory } from "../lib/use-prompt-history";
-import type { PaneState } from "../reducer";
-import { useStore } from "../store";
+import type { PaneShell } from "../lib/client-store";
+import { useGetPane, useStore } from "../store";
 import { ShellCue } from "./shell-cue";
 import { McpDialog } from "./mcp/mcp-dialog";
 import { ComposerAttachments } from "./composer-attachments";
@@ -36,7 +36,7 @@ export function Composer({
   models,
   unavailableReason,
 }: {
-  pane: PaneState;
+  pane: PaneShell;
   model: ModelInfo | undefined;
   models: ModelInfo[];
   /**
@@ -49,6 +49,7 @@ export function Composer({
   unavailableReason?: string;
 }) {
   const { state, post } = useStore();
+  const getPane = useGetPane();
   const [text, setText] = useDraft(pane.summary.id);
   useDraftSync(pane.summary.id, text, post);
   /** The selected entry's arg hint. Presentation only; never sent. */
@@ -70,7 +71,7 @@ export function Composer({
   // to is bound on the textarea, so a menu opened by a click that left focus
   // on the button would be unreachable by keyboard.
   const box = useRef<HTMLTextAreaElement | null>(null);
-  const recall = usePromptHistory(promptHistory(pane.items), text, setText, box);
+  const recall = usePromptHistory(() => promptHistory(getPane(pane.summary.id)?.items ?? []), text, setText, box);
   const running = pane.summary.status === "running" || pane.summary.status === "awaiting-approval";
   const backgroundTasks = pane.summary.backgroundTasks;
   const stopLabel = backgroundTasks === undefined ? "Stop" : "Stop background task";

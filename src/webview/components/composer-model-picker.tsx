@@ -4,7 +4,7 @@ import {
 } from "@/components/ui/combobox";
 import type { ModelInfo } from "../../protocol/messages";
 import { expandedDisplayName } from "../../shared/model-catalog";
-import type { PaneState } from "../reducer";
+import type { PaneShell } from "../lib/client-store";
 import { useStore } from "../store";
 
 export function ComposerModelPicker({
@@ -14,7 +14,7 @@ export function ComposerModelPicker({
   readOnly,
   blockedReasonId,
 }: {
-  pane: PaneState;
+  pane: PaneShell;
   model: ModelInfo | undefined;
   pickerModels: ModelInfo[];
   readOnly: boolean;

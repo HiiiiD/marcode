@@ -1,7 +1,7 @@
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { Clock, Loader, TriangleAlert, X } from "lucide-react";
-import type { PaneState } from "../reducer";
+import type { PaneShell } from "../lib/client-store";
 import { useStore } from "../store";
 import { AttachmentChip } from "./attachment-chips";
 
@@ -10,7 +10,7 @@ export function ComposerNotices({
   blockedReason,
   blockedReasonId,
 }: {
-  pane: PaneState;
+  pane: PaneShell;
   blockedReason: string | undefined;
   blockedReasonId: string;
 }) {

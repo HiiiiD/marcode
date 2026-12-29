@@ -1,6 +1,6 @@
 import { Button } from "@/components/ui/button";
 import { SendHorizontal, Square } from "lucide-react";
-import type { PaneState } from "../reducer";
+import type { PaneShell } from "../lib/client-store";
 import { useStore } from "../store";
 import { CacheTimer } from "./cache-timer";
 import { ContextRing } from "./context-ring";
@@ -17,7 +17,7 @@ export function ComposerSendCluster({
   contextOpen,
   setContextOpen,
 }: {
-  pane: PaneState;
+  pane: PaneShell;
   running: boolean;
   disabled: boolean;
   hasText: boolean;

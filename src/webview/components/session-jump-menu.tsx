@@ -13,7 +13,7 @@ interface SessionJumpMenuProps {
   icon: ReactNode;
   /** What follows one session's name, and what follows the count of several. */
   verb: { one: string; many: string };
-  detail(session: SessionState): string;
+  detail(session: SessionState): ReactNode;
   className?: string;
   /** What a wide toolbar shows: `name` names a lone session, `count` never does, `number` leaves the words out. */
   label?: 'name' | 'count' | 'number';

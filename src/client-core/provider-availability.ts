@@ -14,7 +14,7 @@ import type { ClientState } from "./reducer";
  * and telling a user their install is broken while we are still asking would
  * be wrong; telling them nothing at all, with a dead composer, would be worse.
  */
-export function unavailabilityFor(state: ClientState, providerId: string): string | undefined {
+export function unavailabilityFor(state: Pick<ClientState, 'catalog' | 'unavailable'>, providerId: string): string | undefined {
   if (state.catalog.some((p) => p.id === providerId)) {
     return undefined;
   }

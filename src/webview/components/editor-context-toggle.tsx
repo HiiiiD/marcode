@@ -3,7 +3,7 @@ import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 import { EditorContextLabel, contextTitle, lineSpan } from './editor-context-chip';
 import { useStore } from '../store';
-import type { PaneState } from '../reducer';
+import type { PaneShell } from '../lib/client-store';
 
 /**
  * Attach-or-not for the next message, and a preview of what would be
@@ -25,7 +25,7 @@ import type { PaneState } from '../reducer';
  * both the file and the line span either way, so collapsing the visible
  * label to the icon costs nothing to a screen reader.
  */
-export function EditorContextToggle({ pane }: { pane: PaneState }) {
+export function EditorContextToggle({ pane }: { pane: PaneShell }) {
   const { state, post } = useStore();
   const ctx = state.editorContext;
   if (!ctx) { return null; }

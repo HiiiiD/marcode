@@ -5,7 +5,7 @@ import type { SessionMentionPayload } from "../../client-core/mentions/session-m
 import { parseShellCommand } from "../../client-core/shell-command";
 import { sideChatText } from "../../client-core/side-chat-command";
 import type { settingsFor } from "../components/session-create-settings";
-import type { PaneState } from "../reducer";
+import type { PaneShell } from "./client-store";
 import { useStore } from "../store";
 import { interceptFor } from "./intercepts";
 
@@ -15,7 +15,7 @@ export function useComposerSubmit({
   pane, text, setText, setGhost, refs, setRefs, menu, refMenu, recall, handoffSettings,
   openHandoff, setContextOpen, setMcpOpen,
 }: {
-  pane: PaneState;
+  pane: PaneShell;
   text: string;
   setText: (text: string) => void;
   setGhost: (ghost: string) => void;
