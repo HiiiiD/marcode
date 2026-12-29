@@ -1,3 +1,4 @@
+import * as os from 'node:os';
 import { createHost, type HostHandle } from '../host/create-host';
 import type { HostConfig } from '../host/host-config';
 import { focusSession } from '../host/focus-session';
@@ -116,6 +117,7 @@ export async function runDaemon(opts: RunDaemonOptions): Promise<RunningDaemon> 
   const programApi = new ProgramApi({
     manager: host.manager,
     reveal: (id) => focusSession(host.manager, id, config.layout.autoGrid ? host.manager.autoGrid() : undefined),
+    cwd: () => opts.initialRoots[0] ?? os.homedir(),
   });
 
   let favorites = config.favoriteModels;

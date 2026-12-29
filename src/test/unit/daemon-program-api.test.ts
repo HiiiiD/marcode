@@ -73,6 +73,14 @@ suite('daemon program API', function () {
     assert.strictEqual((await ask({ do: 'send', session: 'nope', text: 'x' })).error, 'unknown-session');
   });
 
+  test('models, usage and read answer over the socket', async () => {
+    await start();
+    const { session } = await ask({ do: 'start', cwd: dir, text: 'go' });
+    assert.strictEqual((await ask({ do: 'models' })).providers[0].provider, 'fake');
+    assert.strictEqual(Array.isArray((await ask({ do: 'usage' })).usage), true);
+    assert.deepStrictEqual((await ask({ do: 'read', session })).messages[0].text, 'go');
+  });
+
   test('watch sees a session work and finish', async () => {
     await start();
     const { session } = await ask({ do: 'start', cwd: dir, text: 'go' });

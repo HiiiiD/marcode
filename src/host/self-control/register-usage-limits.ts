@@ -1,5 +1,6 @@
 import type { McpServer } from '@modelcontextprotocol/server';
 import { z } from 'zod';
+import { usageRows } from '../usage-rows';
 import type { ToolDeps } from './tool-deps';
 
 export function registerUsageLimitsTool(mcp: McpServer, { sessionManager, caller }: ToolDeps): void {
@@ -18,19 +19,7 @@ export function registerUsageLimitsTool(mcp: McpServer, { sessionManager, caller
     async ({ provider }) => {
       if (!sessionManager.usageSnapshot) { return { isError: true, content: [{ type: 'text' as const, text: 'Usage is not available in this window.' }] }; }
       await sessionManager.refreshUsage?.(caller()?.cwd ?? '');
-      const names = sessionManager.usageDisplayNames?.() ?? {};
-      const snapshot = Object.entries(sessionManager.usageSnapshot())
-        .filter(([id]) => provider === undefined || id === provider)
-        .map(([id, windows]) => ({
-          provider: id,
-          ...(names[id] ? { name: names[id] } : {}),
-          windows: windows.map((w) => ({
-            id: w.id,
-            label: w.label,
-            usedPercent: Math.round(w.usedPercent),
-            ...(w.resetsAt !== undefined ? { resetsAt: new Date(w.resetsAt).toISOString() } : {}),
-          })),
-        }));
+      const snapshot = usageRows(sessionManager.usageSnapshot(), sessionManager.usageDisplayNames?.() ?? {}, provider);
       if (provider !== undefined && snapshot.length === 0) {
         return { isError: true, content: [{ type: 'text' as const, text: `No usage reported for provider: ${provider}` }] };
       }

@@ -31,6 +31,26 @@ suite('program API request parsing', () => {
     assert.strictEqual(code({ ...base, do: 'list' }), 'ok');
   });
 
+  test('read takes a whole number of messages from 1 to 200', () => {
+    const read = (over: object) => code({ ...base, do: 'read', session: 's', ...over });
+    assert.deepStrictEqual([{}, { limit: 1 }, { limit: 200 }].map(read), ['ok', 'ok', 'ok']);
+    assert.deepStrictEqual(
+      [{ limit: 0 }, { limit: 201 }, { limit: 1.5 }, { limit: '5' }, { limit: null }].map(read),
+      Array(5).fill('bad-request'),
+    );
+    assert.strictEqual(code({ ...base, do: 'read' }), 'bad-request');
+    const p = parseRequest(JSON.stringify({ ...base, do: 'read', session: 's', limit: 3 }), 'tok');
+    assert.deepStrictEqual(p, { ok: true, request: { do: 'read', session: 's', limit: 3 } });
+  });
+
+  test('models and usage take an optional provider', () => {
+    for (const verb of ['models', 'usage']) {
+      assert.strictEqual(code({ ...base, do: verb }), 'ok');
+      assert.strictEqual(code({ ...base, do: verb, provider: 'claude' }), 'ok');
+      assert.strictEqual(code({ ...base, do: verb, provider: 1 }), 'bad-request');
+    }
+  });
+
   test('a script cannot start a session that skips approvals', () => {
     assert.strictEqual(code({ ...base, do: 'start', cwd: '/w', text: 'x', mode: 'bypass' }), 'bad-request');
   });

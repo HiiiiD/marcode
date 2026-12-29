@@ -9,7 +9,7 @@ import { SessionManager } from '../../host/session-manager';
 import { SessionOwnership } from '../../host/session-ownership';
 import { TranscriptStore } from '../../host/transcript-store';
 import type { ProgramAnswer } from '../../protocol/program-api';
-import { FakeProvider } from '../../providers/fake/fake-provider';
+import { FakeProvider, type FakeReports } from '../../providers/fake/fake-provider';
 import type { AgentProvider } from '../../providers/types';
 
 const settle = () => new Promise((r) => setTimeout(r, 30));
@@ -20,10 +20,11 @@ suite('program API verbs', () => {
   let manager: SessionManager;
   let api: ProgramApi;
   let provider: FakeProvider;
+  let reports: FakeReports;
   const cleanups: (() => Promise<void>)[] = [];
 
   async function makeManager(): Promise<SessionManager> {
-    provider = new FakeProvider(() => [{ kind: 'text', delta: 'ok' }, { kind: 'turn-end', reason: 'done' }]);
+    provider = new FakeProvider(() => [{ kind: 'text', delta: 'ok' }, { kind: 'turn-end', reason: 'done' }], reports);
     const providers = new Map<string, AgentProvider>([['fake', provider]]);
     const m = new SessionManager(new TranscriptStore(dir), providers, () => {});
     cleanups.push(() => m.dispose());
@@ -37,13 +38,14 @@ suite('program API verbs', () => {
     await m.init();
     return m;
   }
-  const apiFor = (m: SessionManager) => new ProgramApi({ manager: m, reveal: (id) => focusSession(m, id) });
+  const apiFor = (m: SessionManager) => new ProgramApi({ manager: m, reveal: (id) => focusSession(m, id), cwd: () => dir });
   const panes = () => leafSessionIds(manager.layout().root);
   const userItems = async (id: string) =>
     (await (await manager.open(id)).snapshot()).items.filter((i) => i.role === 'user');
 
   setup(async () => {
     dir = await fs.mkdtemp(path.join(os.tmpdir(), 'mar-papi-'));
+    reports = {};
     manager = await makeManager();
     await manager.init();
     api = apiFor(manager);
@@ -100,7 +102,7 @@ suite('program API verbs', () => {
   test('a failed reveal does not fail a delivered send', async () => {
     const id = await used();
     const before = (await userItems(id)).length;
-    const broken = new ProgramApi({ manager, reveal: () => Promise.reject(new Error('no pane')) });
+    const broken = new ProgramApi({ manager, reveal: () => Promise.reject(new Error('no pane')), cwd: () => dir });
     const original = console.error;
     console.error = () => {};
     try {
@@ -214,8 +216,85 @@ suite('program API verbs', () => {
     await settle();
     usage = 0; // the end of a turn pulls usage on its own
     await api.run({ do: 'list' });
+    await api.run({ do: 'models' });
+    await api.run({ do: 'read', session });
     await api.run({ do: 'close', session });
     assert.deepStrictEqual([models, usage], [0, 0]);
+  });
+
+  test('models lists what start accepts, defaults first, without bypass', async () => {
+    provider.listPermissionModes = () => [{ id: 'default' }, { id: 'auto', default: true }, { id: 'bypass' }];
+    const answer = await api.run({ do: 'models' });
+    assert.strictEqual(answer.ok && answer.providers?.length, 1);
+    const row = answer.ok ? answer.providers![0] : undefined;
+    assert.deepStrictEqual([row?.provider, row?.name, row?.defaultMode], ['fake', 'Fake', 'auto']);
+    assert.deepStrictEqual(row?.models, [
+      { id: 'fake-large', name: 'Fake Large', efforts: ['low', 'medium', 'high'], defaultEffort: 'medium' },
+      { id: 'fake-small', name: 'Fake Small' },
+    ]);
+    assert.deepStrictEqual(row?.modes.map((m) => [m.id, m.name]), [['default', 'Ask'], ['auto', 'Auto']]);
+    assert.deepStrictEqual(await api.run({ do: 'models', provider: 'fake' }), answer);
+    assert.strictEqual(codeOf(await api.run({ do: 'models', provider: 'nope' })), 'unavailable-provider');
+  });
+
+  test('usage refreshes, then reports percentages', async () => {
+    reports.windows = [
+      { id: 'five_hour', label: '5-hour', usedPercent: 41.6, resetsAt: 4_000_000_000_000 },
+      { id: 'weekly', label: 'Weekly', usedPercent: 3 },
+    ];
+    const calls = provider.fetchUsageCalls.length;
+    const answer = await api.run({ do: 'usage' });
+    assert.deepStrictEqual(provider.fetchUsageCalls.slice(calls), [dir]);
+    const row = answer.ok ? answer.usage?.[0] : undefined;
+    assert.strictEqual(row?.provider, 'fake');
+    assert.deepStrictEqual(row?.windows.find((w) => w.id === 'five_hour'), {
+      id: 'five_hour', label: '5-hour', usedPercent: 42, resetsAt: new Date(4_000_000_000_000).toISOString(),
+    });
+    assert.strictEqual('resetsAt' in (row?.windows.find((w) => w.id === 'weekly') ?? {}), false);
+    assert.strictEqual(codeOf(await api.run({ do: 'usage', provider: 'nope' })), 'unavailable-provider');
+  });
+
+  test('usage falls back to the last known figures when a provider hangs', async () => {
+    reports.windows = [{ id: 'weekly', label: 'Weekly', usedPercent: 3 }];
+    await api.run({ do: 'usage' });
+    provider.fetchUsage = () => new Promise(() => {});
+    const quick = new ProgramApi({ manager, reveal: async () => {}, cwd: () => dir, usageTimeoutMs: 20 });
+    const answer = await quick.run({ do: 'usage' });
+    assert.strictEqual(answer.ok && answer.usage?.[0]?.windows[0]?.usedPercent, 3);
+  });
+
+  test('a provider that reports no usage has no row', async () => {
+    assert.deepStrictEqual(await api.run({ do: 'usage', provider: 'fake' }), { ok: true, usage: [] });
+  });
+
+  test('read returns the latest messages, open or closed, without opening anything', async () => {
+    const id = await used();
+    await api.run({ do: 'send', session: id, text: 'second' });
+    await settle();
+    const said = async (limit?: number) => {
+      const a = await api.run({ do: 'read', session: id, ...(limit ? { limit } : {}) });
+      return a.ok ? a.messages!.map((m) => [m.from, m.text]) : a.error;
+    };
+    const all = [['user', 'hi'], ['agent', 'ok'], ['user', 'second'], ['agent', 'ok']];
+    assert.deepStrictEqual(await said(), all);
+    assert.deepStrictEqual(await said(1), [['agent', 'ok']]);
+    await manager.close(id);
+    assert.deepStrictEqual(await said(), all);
+    assert.strictEqual(manager.get(id) === undefined, true);
+    assert.strictEqual(codeOf(await api.run({ do: 'read', session: 'nope' })), 'unknown-session');
+  });
+
+  test('read counts messages, not tool calls or the user\'s own shell commands', async () => {
+    const id = await used();
+    const run = provider.runs.at(-1)!;
+    for (let i = 0; i < 5; i++) {
+      run.emit({ kind: 'tool-start', id: `t${i}`, tool: { kind: 'command', label: 'ls', command: 'ls' } });
+      run.emit({ kind: 'tool-end', id: `t${i}`, ok: true, output: { kind: 'none' } });
+    }
+    await settle();
+    const a = await api.run({ do: 'read', session: id, limit: 2 });
+    assert.deepStrictEqual(a.ok && a.messages!.map((m) => m.text), ['hi', 'ok']);
+    assert.deepStrictEqual(a.ok && Object.keys(a.messages![0]).sort(), ['at', 'from', 'text']);
   });
 
   test('an unexpected throw is an answer', async () => {

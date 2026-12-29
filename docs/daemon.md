@@ -136,12 +136,27 @@ await ask(file, { do: 'send', session: 's-abc', text: 'The build is red' });
 | `list` | | `{ok:true, sessions}` |
 | `close` | `session` | `{ok:true}`. Stops whatever the session is doing, then closes its pane; the conversation is kept |
 | `watch` | optional `session` | `{ok:true, sessions}`, then one line per change until the script disconnects |
+| `read` | `session`, optional `limit` (1 to 200, default 30) | `{ok:true, messages}`: the latest messages, oldest first |
+| `models` | optional `provider` | `{ok:true, providers}`: what `start` accepts |
+| `usage` | optional `provider` | `{ok:true, usage}`: how much of each plan limit is used |
 
 A connection can carry several requests, answered in order. After `watch` it takes no more; use another connection.
 `watch` sends `{"event":"changed","session":{…}}` for a new or changed session and `{"event":"removed","session":"s-abc"}`
 for a deleted one. A session has finished when its `state` leaves `working`; with
 another message still waiting, it can read `idle` for a moment between the two turns. Typing in the composer is not broadcast, so
 a change of `draft` alone arrives with the next event.
+
+A message is `{from, text, at}`, with `from` either `user` or `agent`. Tool calls, reasoning and `!` commands are left
+out, and `read` looks no further back than the session's last 200 entries, tool calls included. While a session works,
+its last message may be unfinished. Reading a session does not open it, and works for one owned by another host.
+
+`models` gives `{provider, name, models, modes, defaultMode}` per available provider, each model as
+`{id, name, efforts?, defaultEffort?}` and each mode as `{id, name, description}`. Left to itself, `start` takes the first
+provider and its first model. A model without `efforts` takes no `effort`.
+
+`usage` gives `{provider, name?, windows}`, each window as `{id, label, usedPercent, resetsAt?}`. It asks the providers
+for fresh figures, so it can take a few seconds; after 15 it answers with the last known ones. A provider that reports no
+usage has no entry.
 
 A session is `{id, name, title, cwd, provider, state, parent?, pinned, draft, elsewhere}`. `draft` means the composer
 holds unsent text; `elsewhere` means another Marcode host owns the session, so it takes no messages here. Subagents,
