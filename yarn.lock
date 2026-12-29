@@ -5875,9 +5875,9 @@ __metadata:
   linkType: hard
 
 "serialize-javascript@npm:^7.1.1":
-  version: 7.1.1
-  resolution: "serialize-javascript@npm:7.1.1"
-  checksum: 10c0/a9209f0c3e946cc4421b705cfa502a28a7a5fed65eee22cb66b4200f374b2c3b8c9d0fadb6a00c75d7c0cd09c2780d1e0f390c75dce9d6dfb171f0b63c85014a
+  version: 7.1.7
+  resolution: "serialize-javascript@npm:7.1.7"
+  checksum: 10c0/fe7e5c7b54a5aa23e03a85d03ebfef45f7f965fdd9377951393b748d0ac50f8ccabe1a053c7d1c6a57ba96fb3ad5acfd43a87d129c13908d02af330884e96472
   languageName: node
   linkType: hard
 
