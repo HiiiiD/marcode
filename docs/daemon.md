@@ -157,7 +157,8 @@ side chats and other devices' sessions are not listed. `state` is the first that
 
 - `send` reopens a closed session. `send` and `start` put the session on screen if no pane shows it.
 - Messages look like the user typed them. Files staged in the composer and the editor context are left out.
-- `start` uses the first available provider and its defaults unless told otherwise, and refuses `mode: "bypass"`.
+- `start` uses the first available provider and its defaults unless told otherwise, and refuses `mode: "bypass"`. A `model`,
+  `effort` or `mode` the provider does not have is `bad-request`.
 - A failure is `{ok:false, error, message}`. `error` is one of `bad-token`, `unsupported-version`, `bad-request`,
   `unknown-session`, `owned-elsewhere`, `unavailable-provider` or `failed`; `message` is for people.
 - A connection that closes before the answer means "unknown": the message may have arrived, and requests are not

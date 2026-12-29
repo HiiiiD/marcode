@@ -5,6 +5,7 @@ import { resolveSpawn } from '../../host/self-control/spawn-support';
 import type { ProgramAnswer, ProgramRequest } from '../../protocol/program-api';
 import type { AgentSession } from '../../host/agent-session';
 import type { EffortLevel } from '../../providers/types';
+import { findModel } from '../../shared/model-catalog';
 import { defaultPermissionMode } from '../../shared/permission-catalog';
 import { failure } from './parse-request';
 import { programSessions } from './session-view';
@@ -63,8 +64,14 @@ export class ProgramApi {
       return failure('unavailable-provider', provider ? `Provider ${provider} is not available.` : 'No provider is available.');
     }
     const { cwd, model, mode } = request;
-    const resolved = resolveSpawn(manager, undefined, { provider: entry.id, model, effort: request.effort as EffortLevel, mode, cwd });
+    const resolved = resolveSpawn(manager, undefined, { provider: entry.id, model, effort: request.effort as EffortLevel | undefined, mode, cwd });
     if (!resolved.ok) { return failure('bad-request', resolved.error); }
+    const { effort } = request;
+    const chosen = model === undefined ? entry.models[0] : findModel(entry.models, model);
+    if (effort !== undefined && chosen && !chosen.effort?.levels.includes(effort as EffortLevel)) {
+      const levels = chosen.effort?.levels.join(', ');
+      return failure('bad-request', `Model ${chosen.id} has no effort ${effort}; it has ${levels ?? 'no effort levels'}.`);
+    }
     if (!await isDirectory(cwd)) { return failure('bad-request', `No such directory: ${cwd}`); }
     const { spawn } = resolved;
     const session = await manager.create(

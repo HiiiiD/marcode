@@ -157,6 +157,8 @@ suite('program API verbs', () => {
     assert.strictEqual(await start({ provider: 'nope' }), 'unavailable-provider');
     assert.strictEqual(await start({ model: 'nope' }), 'bad-request');
     assert.strictEqual(await start({ mode: 'nope' }), 'bad-request');
+    assert.strictEqual(await start({ effort: 'nope' }), 'bad-request');
+    assert.strictEqual(await start({ model: 'fake-small', effort: 'high' }), 'bad-request');
     assert.strictEqual(await start({ cwd: 'relative' }), 'bad-request');
     assert.strictEqual(await start({ cwd: path.join(dir, 'missing') }), 'bad-request');
     assert.strictEqual(manager.summaries().length, before);
@@ -167,6 +169,34 @@ suite('program API verbs', () => {
     assert.deepStrictEqual(await api.run({ do: 'close', session: id }), { ok: true });
     const listed = await api.run({ do: 'list' });
     assert.strictEqual(listed.ok && listed.sessions?.find((s) => s.id === id)?.state, 'closed');
+  });
+
+  test('a refused effort names the ones that work, and a listed one is used', async () => {
+    const refused = await api.run({ do: 'start', cwd: dir, text: 'go', effort: 'nope' });
+    assert.strictEqual(!refused.ok && refused.message, 'Model fake-large has no effort nope; it has low, medium, high.');
+    const answer = await api.run({ do: 'start', cwd: dir, text: 'go', effort: 'high' });
+    assert.strictEqual(manager.lookup(answer.ok ? answer.session! : '')?.effort, 'high');
+  });
+
+  test('closing a closed session leaves its time alone', async () => {
+    const id = await used();
+    const closeAt = async () => {
+      await new Promise((r) => setTimeout(r, 5));
+      assert.deepStrictEqual(await api.run({ do: 'close', session: id }), { ok: true });
+      return manager.lookup(id)?.updatedAt;
+    };
+    const first = await closeAt();
+    assert.strictEqual(await closeAt(), first);
+  });
+
+  test('closing a session whose pane is already gone leaves its time alone and ends its run', async () => {
+    const s = await manager.create('fake', dir);
+    s.send('hi');
+    await settle();
+    const before = manager.lookup(s.state.id)?.updatedAt;
+    assert.deepStrictEqual(await api.run({ do: 'close', session: s.state.id }), { ok: true });
+    assert.strictEqual(manager.lookup(s.state.id)?.updatedAt, before);
+    assert.strictEqual(manager.get(s.state.id) === undefined, true);
   });
 
   test('close on an unknown session says so', async () => {
