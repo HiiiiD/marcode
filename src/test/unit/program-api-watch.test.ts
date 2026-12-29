@@ -73,10 +73,18 @@ suite('program API watch', () => {
     assert.strictEqual(rig('nope').watch, undefined);
   });
 
-  test('stop unsubscribes, even with a check already scheduled', async () => {
+  test('a turn that starts and ends in one tick shows both states', () => {
+    const t = rig('a');
+    t.world.rows = [row('a')];
+    t.roster();
+    t.world.rows = [row('a', { status: 'running' })];
+    t.roster();
+    assert.deepStrictEqual(t.events.map((e) => e.event === 'changed' && e.session.state), ['idle', 'working']);
+  });
+
+  test('stop unsubscribes', async () => {
     const t = rig();
     t.world.rows = [];
-    t.roster();
     t.watch?.stop();
     t.roster();
     await tick();

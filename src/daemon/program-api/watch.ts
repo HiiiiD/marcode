@@ -17,12 +17,8 @@ export function watchSessions(
   if (only !== undefined && sessions.length === 0) { return undefined; }
 
   let sent = new Map(sessions.map((s) => [s.id, JSON.stringify(s)]));
-  let scheduled = false;
-  let stopped = false;
 
   const check = () => {
-    scheduled = false;
-    if (stopped) { return; }
     const before = sent;
     const now = read();
     sent = new Map(now.map((s) => [s.id, JSON.stringify(s)]));
@@ -34,10 +30,7 @@ export function watchSessions(
     }
   };
 
-  const unsubscribe = bus.add({
-    wants: RELEVANT,
-    // Waiting for the end of the tick skips states the host only passes through.
-    post: () => { if (!scheduled) { scheduled = true; setImmediate(check); } },
-  });
-  return { sessions, stop: () => { stopped = true; unsubscribe(); } };
+  // Checked on every message, not once per tick: a turn can start and end within one, and both must show.
+  const unsubscribe = bus.add({ wants: RELEVANT, post: check });
+  return { sessions, stop: unsubscribe };
 }

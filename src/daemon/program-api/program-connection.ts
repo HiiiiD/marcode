@@ -40,6 +40,11 @@ export class ProgramConnection {
       .finally(() => this.deps.onPending(-1));
   }
 
+  /** The script sends nothing more (`printf … | nc -U`): answer what it asked, then hang up. */
+  inputEnded(): void {
+    this.queue = this.queue.then(() => { if (!this.closed && !this.watching) { this.close(); } });
+  }
+
   dispose(): void {
     this.closed = true;
     this.watching?.stop();

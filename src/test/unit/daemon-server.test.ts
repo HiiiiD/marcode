@@ -40,6 +40,10 @@ suite('daemon server', () => {
       token: 'tok', identity: { protocolVersion: 1, appVersion: '1' }, loginRecipes: [],
       isBusy: () => false,
       makeRouter: () => { if (throwOnRouter) { throw new Error('boom'); } return { handle: async () => {} }; },
+      program: {
+        token: 'tok', watch: () => undefined, onPending: () => {},
+        run: async () => { await new Promise((r) => setTimeout(r, 150)); return { ok: true }; },
+      },
       onShutdown: () => {}, onChange: () => { if (throwOnChange) { throw new Error('change boom'); } },
     },
   });
@@ -210,5 +214,26 @@ suite('daemon server', () => {
     server = make();
     await server.listen();
     assert.strictEqual((fs.statSync(dir).mode & 0o777).toString(8), '700');
+  });
+
+  test('a program request outlives the hello deadline; a silent connection does not', async () => {
+    await server.close();
+    server = make(50);
+    await server.listen();
+    const program = await client(endpoint);
+    const silent = await client(endpoint);
+    program.sock.write('{"api":1,"token":"tok","do":"list"}\n');
+    await until(() => program.frames.length > 0);
+    assert.deepStrictEqual(program.frames, [{ ok: true }]);
+    assert.strictEqual(silent.closed(), true);
+    assert.strictEqual(server.clientCount(), 0);
+    program.sock.destroy();
+  });
+
+  test('a program that closes its writing side still gets the answer', async () => {
+    const program = await client(endpoint);
+    program.sock.end('{"api":1,"token":"tok","do":"list"}\n');
+    await until(() => program.closed());
+    assert.deepStrictEqual(program.frames, [{ ok: true }]);
   });
 });

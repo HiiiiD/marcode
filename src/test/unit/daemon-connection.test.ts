@@ -259,4 +259,58 @@ suite('daemon connection', () => {
     t.sock.end();
     assert.deepStrictEqual(await picked, []);
   });
+
+  suite('a program', () => {
+    const LIST = { api: 1, token: 'tok', do: 'list' };
+    const program = () => {
+      const pending: number[] = [];
+      return {
+        pending,
+        deps: { token: 'tok', run: async () => ({ ok: true as const, sessions: [] }), watch: () => undefined, onPending: (d: number) => { pending.push(d); } },
+      };
+    };
+    const tick = () => new Promise((r) => setTimeout(r, 5));
+
+    test('is answered without a welcome, a bus registration or roots', async () => {
+      const t = setup({ program: program().deps });
+      t.sock.feed(LIST);
+      t.sock.feed(LIST);
+      await tick();
+      assert.deepStrictEqual(t.sock.out as unknown[], [{ ok: true, sessions: [] }, { ok: true, sessions: [] }]);
+      assert.deepStrictEqual([t.bus.length, t.state.roots.length, t.conn.attached, t.conn.engaged], [0, 0, false, true]);
+    });
+
+    test('never becomes a UI client, even with a hello', async () => {
+      const t = setup({ program: program().deps });
+      t.sock.feed(LIST);
+      t.sock.feed(HELLO);
+      await tick();
+      assert.strictEqual((t.sock.out[1] as unknown as { error: string }).error, 'unsupported-version');
+      assert.strictEqual(t.conn.attached, false);
+    });
+
+    test('a UI client cannot send program requests', () => {
+      const t = setup({ program: program().deps });
+      t.sock.feed(HELLO);
+      t.sock.feed(LIST);
+      assert.strictEqual(t.sock.ended, true);
+    });
+
+    test('that stops writing still gets its answers, then the connection ends', async () => {
+      const t = setup({ program: program().deps });
+      t.sock.feed(LIST);
+      t.conn.inputEnded();
+      assert.strictEqual(t.sock.ended, false);
+      await tick();
+      assert.strictEqual(t.sock.out.length, 1);
+      assert.strictEqual(t.sock.ended, true);
+    });
+
+    test('a UI client that stops writing is ended at once', () => {
+      const t = setup();
+      t.sock.feed(HELLO);
+      t.conn.inputEnded();
+      assert.strictEqual(t.sock.ended, true);
+    });
+  });
 });

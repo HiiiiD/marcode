@@ -16,6 +16,14 @@ const FIELDS = {
   watch: { required: [], optional: ['session'] },
 } satisfies Record<ProgramRequest['do'], { required: string[]; optional: string[] }>;
 
+/** Tells a script's first line from a UI client's `hello`. */
+export function isProgramLine(line: string): boolean {
+  try {
+    const v: unknown = JSON.parse(line);
+    return typeof v === 'object' && v !== null && 'api' in v && !('f' in v);
+  } catch { return false; }
+}
+
 export function parseRequest(line: string, token: string): Parsed {
   let raw: unknown;
   try { raw = JSON.parse(line); } catch { return refuse('bad-request', 'Not valid JSON.'); }

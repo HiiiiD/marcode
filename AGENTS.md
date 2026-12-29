@@ -79,6 +79,8 @@ router. See `docs/daemon.md`.
 | `src/daemon/idle-monitor.ts` | `isBusy` (any session not `idle`/`error`) and the idle-exit timer |
 | `src/daemon/client-wants.ts`, `remote-hooks.ts` | `wantsFor(clientKind)`, the bus gating per client; the router's editor, picker, file-search and config hooks proxied to the client as `ctx`/`act`/`req` |
 | `src/daemon/connection.ts` | One connection's state machine: hello, version and token checks, ask timeout, slow-client drop (a reply the client asked for never counts against it), `shutdown` (accepted before `hello`) |
+| `src/protocol/program-api.ts`, `src/daemon/program-api/` | The protocol for scripts, apart from the UI's: `parse-request.ts`, `program-api.ts` (`send`, `start`, `list`, `close` straight on the manager), `session-view.ts` (`SessionState` → `ProgramSession`), `watch.ts` (roster diffs off the bus), `program-connection.ts` (one connection, answers in order). A connection is a script's when its first line has `api` |
+| `src/host/open-owned.ts` | Opens a session this host may write to, or says `unknown` / `foreign`; shared by the router and the program API |
 | `src/daemon/daemon-server.ts`, `probe-endpoint.ts` | `net.Server` on the endpoint: hello deadline, attached-only client count, roots union, POSIX socket-dir vetting; a POSIX socket path is unlinked only after a probe-connect finds nobody listening |
 | `src/daemon/run-daemon.ts`, `dispose-within.ts` | `runDaemon`: refuses beside a live daemon (at startup and again before listening), `createHost` + server, `daemon.json` lifecycle, idle exit; a host dispose that hangs is abandoned after 10s |
 | `src/daemon/visible-sets.ts` | Each connection's `set-visible` kept apart; the host shows their union, recomputed when a client leaves and kept when the last one does |
@@ -214,6 +216,9 @@ These are not style preferences. Breaking one breaks the design.
 - **Nothing under `src/tui/` or `src/client-core/` imports `vscode`; `src/client-core/` has no React or DOM.**
 - **The daemon is `createHost` plus a transport; nothing under `src/daemon/` or `src/daemon-client/`
   imports `vscode`.**
+- **Scripts use the program API, never the UI protocol.** It speaks of sessions and messages only: no panes, layout,
+  snapshots or catalog. Every request gets an answer or a coded error, and none hydrates or probes a provider. It has
+  its own version, and `PROTOCOL_VERSION` does not cover it.
 - **A client never touches a session's JSONL or the manager directly when a daemon is attached.**
   Everything goes over the socket as messages, including what used to be a direct call (the
   attachment path is the `request-attachment-path` / `attachment-path` pair).
