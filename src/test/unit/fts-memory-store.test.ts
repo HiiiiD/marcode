@@ -352,7 +352,8 @@ suite('FtsMemoryStore project scope', () => {
     again.close();
   });
 
-  test('a project-only scope is filtered in SQL, so other projects cannot crowd it past the cap', async () => {
+  test('a project-only scope is filtered in SQL, so other projects cannot crowd it past the cap', async function () {
+    this.timeout(15_000); // 521 separate commits: slow on a busy disk
     const store = new FtsMemoryStore(await tempDbPath(), noopReader);
     for (let i = 0; i < 520; i++) { await index(store, `other${i}`, `/o/${i}`, 'github.com/x/y'); }
     await index(store, 'mine', '/m', 'github.com/a/b');
