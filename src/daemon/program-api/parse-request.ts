@@ -16,12 +16,12 @@ const FIELDS = {
   watch: { required: [], optional: ['session'] },
 } satisfies Record<ProgramRequest['do'], { required: string[]; optional: string[] }>;
 
-/** Tells a script's first line from a UI client's `hello`. */
+/** UI frames carry `f`. Anything else on a new connection is a script, so its mistakes get an answer too. */
 export function isProgramLine(line: string): boolean {
   try {
     const v: unknown = JSON.parse(line);
-    return typeof v === 'object' && v !== null && 'api' in v && !('f' in v);
-  } catch { return false; }
+    return typeof v !== 'object' || v === null || !('f' in v);
+  } catch { return true; }
 }
 
 export function parseRequest(line: string, token: string): Parsed {

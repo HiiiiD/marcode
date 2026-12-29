@@ -72,6 +72,9 @@ export class DaemonConnection {
   /** The peer closed its writing side; a script may still be waiting for an answer. */
   inputEnded(): void {
     if (this.closed) { return; }
+    // The last line may lack its newline.
+    if (!this.hello) { this.onChunk('\n'); }
+    if (this.closed) { return; }
     if (this.program) { this.program.inputEnded(); } else { this.close(); }
   }
 

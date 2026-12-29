@@ -19,12 +19,12 @@ suite('program API verbs', () => {
   let dir: string;
   let manager: SessionManager;
   let api: ProgramApi;
+  let provider: FakeProvider;
   const cleanups: (() => Promise<void>)[] = [];
 
   async function makeManager(): Promise<SessionManager> {
-    const providers = new Map<string, AgentProvider>([
-      ['fake', new FakeProvider(() => [{ kind: 'text', delta: 'ok' }, { kind: 'turn-end', reason: 'done' }])],
-    ]);
+    provider = new FakeProvider(() => [{ kind: 'text', delta: 'ok' }, { kind: 'turn-end', reason: 'done' }]);
+    const providers = new Map<string, AgentProvider>([['fake', provider]]);
     const m = new SessionManager(new TranscriptStore(dir), providers, () => {});
     cleanups.push(() => m.dispose());
     return m;
@@ -121,13 +121,34 @@ suite('program API verbs', () => {
     const answer = await api.run({ do: 'start', cwd: dir, text: 'go' });
     const id = answer.ok ? answer.session! : '';
     const state = manager.lookup(id);
-    const provider = manager.catalog()[0];
+    const entry = manager.catalog()[0];
     assert.deepStrictEqual(
       [state?.providerId, state?.model, state?.permissionMode, state?.includeEditorContext, state?.cwd],
-      [provider.id, provider.models[0].id, 'default', false, dir],
+      [entry.id, entry.models[0].id, 'default', false, dir],
     );
     assert.strictEqual(panes().includes(id), true);
     assert.strictEqual((await userItems(id)).length, 1);
+  });
+
+  test('start uses the mode the provider marks as its default', async () => {
+    provider.listPermissionModes = () => [{ id: 'default' }, { id: 'auto', default: true }];
+    const answer = await api.run({ do: 'start', cwd: dir, text: 'go' });
+    assert.strictEqual(manager.lookup(answer.ok ? answer.session! : '')?.permissionMode, 'auto');
+  });
+
+  test('send during a close waits for it, then runs in the reopened session', async () => {
+    const id = await used();
+    const run = provider.runs.at(-1)!;
+    const dispose = run.dispose.bind(run);
+    run.dispose = async () => { await new Promise((r) => setTimeout(r, 80)); await dispose(); };
+    const closing = manager.close(id);
+    await new Promise((r) => setTimeout(r, 30));
+    assert.deepStrictEqual(await api.run({ do: 'send', session: id, text: 'two' }), { ok: true });
+    await closing;
+    await settle();
+    const { items } = await (await manager.open(id)).snapshot();
+    assert.deepStrictEqual(items.map((i) => i.role), ['user', 'assistant', 'user', 'assistant']);
+    assert.strictEqual(panes().includes(id), true);
   });
 
   test('a start that cannot work creates nothing', async () => {

@@ -9,8 +9,9 @@ export type OwnedSession = { ok: true; session: AgentSession } | { ok: false; re
  * while it still holds on, the dormant copy would park a message and sit busy with nothing ever running it.
  */
 export async function openOwned(
-  manager: Pick<SessionManager, 'get' | 'open' | 'isForeign'>, id: SessionId,
+  manager: Pick<SessionManager, 'get' | 'open' | 'isForeign' | 'whenHidden'>, id: SessionId,
 ): Promise<OwnedSession> {
+  await manager.whenHidden(id);
   let session = manager.get(id);
   if (!session || manager.isForeign(id)) {
     try { session = await manager.open(id); } catch { session = undefined; }

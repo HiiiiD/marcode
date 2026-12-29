@@ -296,6 +296,34 @@ suite('daemon connection', () => {
       assert.strictEqual(t.sock.ended, true);
     });
 
+    test('gets an answer to a broken first line, and can carry on', async () => {
+      const t = setup({ program: program().deps });
+      t.sock.feed('{bad\n');
+      t.sock.feed(LIST);
+      await tick();
+      const out = t.sock.out as unknown as { ok: boolean; error?: string }[];
+      assert.deepStrictEqual(out.map((a) => a.error ?? 'ok'), ['bad-request', 'ok']);
+    });
+
+    test('that forgets `api` or the token is told so', async () => {
+      const noApi = setup({ program: program().deps });
+      noApi.sock.feed({ token: 'tok', do: 'list' });
+      const noToken = setup({ program: program().deps });
+      noToken.sock.feed({ do: 'list' });
+      await tick();
+      const errorOf = (t: typeof noApi) => (t.sock.out[0] as unknown as { error: string }).error;
+      assert.deepStrictEqual([errorOf(noApi), errorOf(noToken)], ['unsupported-version', 'bad-token']);
+    });
+
+    test('may leave out the last newline', async () => {
+      const t = setup({ program: program().deps });
+      t.sock.feed(JSON.stringify(LIST));
+      t.conn.inputEnded();
+      await tick();
+      assert.strictEqual(t.sock.out.length, 1);
+      assert.strictEqual(t.sock.ended, true);
+    });
+
     test('that stops writing still gets its answers, then the connection ends', async () => {
       const t = setup({ program: program().deps });
       t.sock.feed(LIST);

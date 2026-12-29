@@ -5,6 +5,7 @@ import { resolveSpawn } from '../../host/self-control/spawn-support';
 import type { ProgramAnswer, ProgramRequest } from '../../protocol/program-api';
 import type { AgentSession } from '../../host/agent-session';
 import type { EffortLevel } from '../../providers/types';
+import { defaultPermissionMode } from '../../shared/permission-catalog';
 import { failure } from './parse-request';
 import { programSessions } from './session-view';
 
@@ -57,15 +58,18 @@ export class ProgramApi {
     const { manager } = this.deps;
     const catalog = manager.catalog();
     const provider = request.provider ?? catalog[0]?.id;
-    if (!provider || !catalog.some((p) => p.id === provider)) {
+    const entry = catalog.find((p) => p.id === provider);
+    if (!entry) {
       return failure('unavailable-provider', provider ? `Provider ${provider} is not available.` : 'No provider is available.');
     }
     const { cwd, model, mode } = request;
-    const resolved = resolveSpawn(manager, undefined, { provider, model, effort: request.effort as EffortLevel, mode, cwd });
+    const resolved = resolveSpawn(manager, undefined, { provider: entry.id, model, effort: request.effort as EffortLevel, mode, cwd });
     if (!resolved.ok) { return failure('bad-request', resolved.error); }
     if (!await isDirectory(cwd)) { return failure('bad-request', `No such directory: ${cwd}`); }
     const { spawn } = resolved;
-    const session = await manager.create(spawn.providerId, cwd, spawn.model, spawn.effort, spawn.mode, undefined, false);
+    const session = await manager.create(
+      spawn.providerId, cwd, spawn.model, spawn.effort, spawn.mode ?? defaultPermissionMode(entry.permissionModes), undefined, false,
+    );
     await this.deliver(session, request.text);
     return { ok: true, session: session.state.id };
   }

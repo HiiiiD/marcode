@@ -134,12 +134,13 @@ await ask(file, { do: 'send', session: 's-abc', text: 'The build is red' });
 | `send` | `session`, `text` | `{ok:true}` once the session has taken or queued the message |
 | `start` | `cwd` (absolute), `text`, optional `provider`, `model`, `effort`, `mode` | `{ok:true, session}` once the session exists and has the message |
 | `list` | | `{ok:true, sessions}` |
-| `close` | `session` | `{ok:true}`; the same as the pane's X, even while the session works |
+| `close` | `session` | `{ok:true}`. Stops whatever the session is doing, then closes its pane; the conversation is kept |
 | `watch` | optional `session` | `{ok:true, sessions}`, then one line per change until the script disconnects |
 
 A connection can carry several requests, answered in order. After `watch` it takes no more; use another connection.
 `watch` sends `{"event":"changed","session":{…}}` for a new or changed session and `{"event":"removed","session":"s-abc"}`
-for a deleted one. A session has finished when its `state` leaves `working`. Typing in the composer is not broadcast, so
+for a deleted one. A session has finished when its `state` leaves `working`; with
+another message still waiting, it can read `idle` for a moment between the two turns. Typing in the composer is not broadcast, so
 a change of `draft` alone arrives with the next event.
 
 A session is `{id, name, title, cwd, provider, state, parent?, pinned, draft, elsewhere}`. `draft` means the composer
@@ -160,7 +161,7 @@ side chats and other devices' sessions are not listed. `state` is the first that
 - A failure is `{ok:false, error, message}`. `error` is one of `bad-token`, `unsupported-version`, `bad-request`,
   `unknown-session`, `owned-elsewhere`, `unavailable-provider` or `failed`; `message` is for people.
 - A connection that closes before the answer means "unknown": the message may have arrived, and requests are not
-  deduplicated. A Marcode too old for this protocol closes it every time.
+  deduplicated. A Marcode too old for this protocol closes it every time, without an answer.
 - A request in progress keeps the daemon alive. A watcher does not; its connection closes when the daemon exits.
 
 ## Daemon or in-process

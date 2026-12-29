@@ -10,6 +10,7 @@ function host(over: { live?: boolean; foreign?: boolean[]; open?: () => Promise<
   let opened = 0;
   return {
     opened: () => opened,
+    whenHidden: async () => {},
     get: () => (over.live ? session : undefined),
     isForeign: () => (answers.length > 1 ? answers.shift()! : answers[0] ?? false),
     open: () => { opened++; return over.open ? over.open() : Promise.resolve(session); },
