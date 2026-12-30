@@ -4,6 +4,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { createHost } from '../../host/create-host';
 import { defaultHostConfig } from '../../host/host-config';
+import type { SessionManagerLike } from '../../host/self-control-mcp-server';
 import type { HostToWebview } from '../../protocol/messages';
 
 suite('createHost', () => {
@@ -54,6 +55,16 @@ suite('createHost', () => {
     const adapter = (h.selfControlServer as unknown as { sessionManager: { summaries(o?: { includeSubagents?: boolean }): unknown } }).sessionManager;
     adapter.summaries({ includeSubagents: true });
     assert.deepStrictEqual(seen, [{ includeSubagents: true }]);
+  });
+
+  test('the self-control adapter forwards parentId, so a spawned or handed-off session keeps its parent', async () => {
+    const h = await build();
+    await h.init();
+    await h.manager.refreshModels(dir);
+    const adapter = (h.selfControlServer as unknown as { sessionManager: SessionManagerLike }).sessionManager;
+    const parent = await h.manager.create('fake', dir);
+    const child = await adapter.create('fake', dir, undefined, undefined, undefined, undefined, true, parent.state.id);
+    assert.strictEqual(h.manager.summaries().find((s) => s.id === child.state.id)?.parentId, parent.state.id);
   });
 
   test('only the enabled providers are registered', async () => {

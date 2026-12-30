@@ -210,8 +210,8 @@ export async function createHost(opts: CreateHostOptions): Promise<HostHandle> {
   // `satisfies Required<...>`: every optional member must be wired here, or the build fails.
   const selfControlManager = {
     catalog: () => manager.catalog(),
-    create: (providerId, cwd, model, effort, mode, worktree, includeEditorContext) =>
-      manager.create(providerId, cwd, model, effort, mode, worktree, includeEditorContext),
+    create: (providerId, cwd, model, effort, mode, worktree, includeEditorContext, parentId) =>
+      manager.create(providerId, cwd, model, effort, mode, worktree, includeEditorContext, parentId as SessionId | undefined),
     setVisible: (ids) => manager.setVisible(ids as SessionId[]),
     reveal: (id) => focusSession(manager, id as SessionId, config.layout.autoGrid ? manager.autoGrid() : undefined),
     summaries: (opts) => manager.summaries(opts),
