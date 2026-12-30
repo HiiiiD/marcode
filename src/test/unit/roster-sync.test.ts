@@ -130,6 +130,13 @@ suite('mergeRoster', () => {
     assert.strictEqual(r.adopt[0].waitingOn, undefined);
   });
 
+  test('an unleased row drops the background counts its last owner left', () => {
+    const r = mergeRoster({
+      ours: new Map(), disk: [s('a', { backgroundCommands: 2, backgroundTasks: 1 })], owners: new Map(), knownOnDisk: new Set(),
+    });
+    assert.deepStrictEqual([r.adopt[0].backgroundCommands, r.adopt[0].backgroundTasks], [undefined, undefined]);
+  });
+
   test('a free row taken from disk settles: a second merge reports no change', () => {
     const local = s('a', { title: 'old', updatedAt: 1 });
     const disk = [s('a', { title: 'new', updatedAt: 5, status: 'running' })];

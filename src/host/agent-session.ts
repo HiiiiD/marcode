@@ -19,6 +19,7 @@ import { MAX_PENDING } from './attachment-store';
 import { claimedPaths } from './claim-paths';
 import { profileNoiseIn } from './profile-noise';
 import { persistableAnswers } from './question-persistence';
+import { clearRunState } from './run-state';
 import type { TranscriptStore } from './transcript-store';
 import { detectWorktreeAdd } from './worktree-detect';
 import { lifecycleDebug } from '../shared/lifecycle-debug';
@@ -288,9 +289,7 @@ export class AgentSession {
       refuse: (message) => { void this.noteError(message); },
     });
     this._state.activityLabel = this.activityLabelFor(this._state.status);
-    delete this._state.backgroundTasks;
-    delete this._state.backgroundCommands;
-    delete this._state.waitingOn;
+    clearRunState(this._state);
   }
 
   get state(): SessionState { return this._state; }

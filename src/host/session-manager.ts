@@ -17,6 +17,7 @@ import { nativeFork, planNativeFork, type NativeForkPlan } from './native-fork';
 import { hasOwnTurns } from './side-chat';
 import { buildSideChatDigest, SIDE_CHAT_HEADER } from './side-chat-digest';
 import { mergeRoster } from './roster-sync';
+import { clearRunState } from './run-state';
 import type { MoveService } from './sync/move-service';
 import type { RemoteSessions } from './sync/remote-sessions';
 import type { OwnClaim, OwnerInfo, SessionOwnership } from './session-ownership';
@@ -272,6 +273,7 @@ export class SessionManager implements SessionSink {
   async init(): Promise<void> {
     const index = await this.store.readIndex();
     for (const state of index.sessions) {
+      clearRunState(state);
       this.meta.set(state.id, {
         ...state,
         status: 'idle',
@@ -892,7 +894,7 @@ export class SessionManager implements SessionSink {
     const session = this.live.get(id);
     if (session) { await session.dispose(); this.live.delete(id); }
     const state = this.meta.get(id);
-    if (state) { state.status = 'idle'; }
+    if (state) { state.status = 'idle'; clearRunState(state); }
     await this.ownership?.release(id);
     this.changed();
   }
@@ -2282,6 +2284,7 @@ export class SessionManager implements SessionSink {
     if (state && !wasForeign) {
       // A failure outlives its pane: the history tab's "Needs attention" is the only place it surfaces once hidden.
       if (state.status !== 'error') { state.status = 'idle'; }
+      clearRunState(state);
       if (wasInUse) { state.updatedAt = Date.now(); }
     }
     this.visible.delete(id);
@@ -2655,6 +2658,7 @@ export class SessionManager implements SessionSink {
     }
     for (const d of merged.update) {
       const mine = this.meta.get(d.id) as SessionState;
+      clearRunState(mine);
       Object.assign(mine, d);
       if (d.owner) { this.store.markForeign(d.id); } else { delete mine.queued; }
     }
@@ -2663,6 +2667,7 @@ export class SessionManager implements SessionSink {
       if (!owners.has(id) && mine.owner) {
         delete mine.owner;
         delete mine.queued;
+        clearRunState(mine);
         mine.status = 'idle';
         if (!this.foreign.has(id)) { this.store.clearForeign(id); }
         changed = true;

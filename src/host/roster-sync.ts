@@ -1,4 +1,5 @@
 import type { SessionId, SessionState } from '../protocol/messages';
+import { clearRunState } from './run-state';
 
 type Owner = NonNullable<SessionState['owner']>;
 
@@ -31,8 +32,10 @@ function stripOwner(state: SessionState): SessionState {
 
 // Nothing runs a session nobody holds a lease on: a 'running' row there is a crashed owner's last word.
 function unleased(state: SessionState): SessionState {
-  const { owner: _owner, queued: _queued, waitingOn: _waitingOn, ...rest } = state;
-  return { ...rest, status: 'idle' } as SessionState;
+  const { owner: _owner, queued: _queued, ...rest } = state;
+  const free = { ...rest, status: 'idle' } as SessionState;
+  clearRunState(free);
+  return free;
 }
 
 // Key-by-key over the disk copy's keys: our in-memory copy carries local-only fields
@@ -41,6 +44,8 @@ function differs(ours: SessionState, disk: SessionState, owner: Owner | undefine
   const mine = ours as unknown as Record<string, unknown>;
   const theirs = disk as unknown as Record<string, unknown>;
   return Object.keys(theirs).some((k) => JSON.stringify(mine[k]) !== JSON.stringify(theirs[k]))
+    // A finished command only removes the key, which the disk copy's own keys cannot show.
+    || ours.backgroundCommands !== disk.backgroundCommands
     || JSON.stringify(ours.owner) !== JSON.stringify(owner);
 }
 
