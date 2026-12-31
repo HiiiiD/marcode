@@ -43,9 +43,14 @@ cannot use the daemon it runs its own host and shows daemon-owned sessions read-
 
 ## VS Code extension
 
-- **Spawn.** The extension runs its bundled `dist/daemon.js` with `process.execPath` and
+- **Spawn.** The extension runs its own copy of `dist/daemon.js` (see Runtime copy) with `process.execPath` and
   `ELECTRON_RUN_AS_NODE=1`, detached, logging to `daemon.log`. Checked against VS Code's Electron 42 / Node 24:
   the bundle starts, `node:sqlite` has FTS5, and `memory.sqlite` is created.
+- **Runtime copy.** VS Code deletes the old extension folder on update, while a busy daemon keeps running and loads the
+  Claude SDK and CLI on demand. So at activation the extension copies `daemon.js` and the SDK to
+  `~/.marcode/runtime/<version>-<platform>-<arch>-<hash>` and spawns from there. The copy is copy-on-write where the
+  filesystem supports it, otherwise about 330 MB. After connecting, copies not used for a day whose version no live
+  daemon runs are removed. If copying fails, or in a development host, the daemon runs from the extension folder.
 - **Connections.** One per surface: the sidebar at activation, and the Changes, Fleet and History tabs when they
   open or are restored. A window's mode (daemon or in-process) is decided once, by the sidebar connection.
 - **Reload.** Closing or reloading a window closes its sockets only; running turns continue and the next window
