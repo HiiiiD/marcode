@@ -5,7 +5,7 @@ import type {
 import { readCredentials, removeCredentials, writeCredentials, type SyncCredentials } from '../../sync/credentials';
 import { REVOKED_ERROR } from '../../sync/http';
 import { SyncClient, type Result, type SyncClientOptions } from '../../sync/sync-client';
-import { loadConfig, patchConfig } from '../config-file';
+import { LEFT_SYNC, loadConfig, patchConfig, patchSyncConfig } from '../config-file';
 import type { ProjectOverride } from '../host-config';
 import type { ProjectRef } from '../project/project-resolver';
 import { applyProjectChoice, projectRows } from './project-rows';
@@ -125,7 +125,7 @@ export class SyncService {
           return { state: 'unpaired', defaultName: this.defaultName(), error: { ...(field ? { field } : {}), message: result.error } };
         }
         await writeCredentials(this.deps.home, result.value);
-        await this.patchSync({ server: result.value.server, deviceName: result.value.deviceName });
+        await patchSyncConfig(this.deps.configFile, { server: result.value.server, deviceName: result.value.deviceName });
         this.setStatus('ok');
         return this.panel();
       }
@@ -162,7 +162,7 @@ export class SyncService {
       case 'sync-leave': {
         const result = await client.leave();
         await removeCredentials(this.deps.home);
-        await this.patchSync({});
+        await patchSyncConfig(this.deps.configFile, LEFT_SYNC);
         this.pairing = undefined;
         this.lastPaired = undefined;
         this.setStatus('off');
@@ -202,10 +202,6 @@ export class SyncService {
 
   private async rawConfig(): Promise<Record<string, unknown>> {
     try { return ((await loadConfig(this.deps.configFile)).raw ?? {}) as Record<string, unknown>; } catch { return {}; }
-  }
-
-  private async patchSync(sync: Record<string, unknown>): Promise<void> {
-    await patchConfig(this.deps.configFile, { sync });
   }
 
   /** Applied to the overrides on disk at write time, so another window's or a hand edit since startup survives. */

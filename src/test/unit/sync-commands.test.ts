@@ -35,6 +35,16 @@ function io(home: string) {
 const home = () => fs.mkdtemp(path.join(os.tmpdir(), 'marcode-sync-home-'));
 
 suite('marcode sync', () => {
+  test('leave forgets the server and accepting work, and keeps the other sync settings', async () => {
+    const s = await server();
+    const desk = io(await home());
+    const file = path.join(desk.home, 'config.json');
+    await runSyncCommand({ kind: 'sync', action: 'setup', args: [s.url, s.code, '--name', 'desk'] }, desk);
+    await fs.writeFile(file, JSON.stringify({ sync: { server: s.url, deviceName: 'desk', acceptWork: true, excludeProjects: ['x'] } }));
+    assert.strictEqual(await runSyncCommand({ kind: 'sync', action: 'leave', args: [] }, desk), 0);
+    assert.deepStrictEqual(JSON.parse(await fs.readFile(file, 'utf8')), { sync: { excludeProjects: ['x'] } });
+  });
+
   test('setup, pair, join, devices and revoke work end to end', async () => {
     const s = await server();
     const desk = io(await home());

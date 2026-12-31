@@ -60,6 +60,19 @@ suite('SyncService', () => {
     assert.deepStrictEqual(await handle({ t: 'sync-open' }), { state: 'unpaired', defaultName: 'desk' });
   });
 
+  test('joining and leaving keep the other sync settings', async () => {
+    const s = await server();
+    const { home, handle } = await service();
+    const read = async () => JSON.parse(await fs.readFile(configPath(home), 'utf8')) as { sync: Record<string, unknown>; theme: unknown };
+    await fs.writeFile(configPath(home), JSON.stringify({ sync: { excludeProjects: ['x'], takeOverAfterMinutes: 30, acceptWork: true }, theme: {} }));
+    await handle({ t: 'sync-setup', server: s.url, code: s.code, name: 'desk' });
+    assert.deepStrictEqual(await read(), {
+      sync: { excludeProjects: ['x'], takeOverAfterMinutes: 30, acceptWork: true, server: s.url, deviceName: 'desk' }, theme: {},
+    });
+    await handle({ t: 'sync-leave' });
+    assert.deepStrictEqual(await read(), { sync: { excludeProjects: ['x'], takeOverAfterMinutes: 30 }, theme: {} });
+  });
+
   test('setup errors land on the field they are about', async () => {
     const s = await server();
     const { handle } = await service();

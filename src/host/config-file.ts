@@ -66,6 +66,16 @@ export async function patchConfig(file: string, patch: Record<string, unknown>):
   await writeFileAtomic(file, JSON.stringify({ ...(raw ?? {}), ...patch }, null, 2));
 }
 
+/** Changes some `sync` keys and keeps the rest; an `undefined` value removes its key. */
+export async function patchSyncConfig(file: string, patch: Record<string, unknown>): Promise<void> {
+  const { sync } = (await loadConfig(file)).raw;
+  const previous = typeof sync === 'object' && sync !== null && !Array.isArray(sync) ? sync : {};
+  await patchConfig(file, { sync: { ...previous, ...patch } });
+}
+
+/** What leaving a server forgets; the other sync settings are the user's own. */
+export const LEFT_SYNC = { server: undefined, deviceName: undefined, acceptWork: undefined };
+
 /** In-memory favorites that every re-hydrate reads, written through to config.json one write at a time. */
 export function favoriteModelsSource(
   file: string, initial: string[], warn: (message: string) => void,
