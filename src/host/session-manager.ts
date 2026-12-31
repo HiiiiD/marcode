@@ -2619,6 +2619,7 @@ export class SessionManager implements SessionSink {
   }
 
   async persistNow(): Promise<void> { await this.persist(); }
+  async flushSession(id: SessionId): Promise<void> { await this.store.flush(id); }
 
   private reconcileChain: Promise<unknown> = Promise.resolve();
 

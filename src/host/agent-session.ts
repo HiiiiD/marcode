@@ -653,6 +653,9 @@ export class AgentSession {
     this.sink.changed();
   }
 
+  pendingPermission(requestId: string): PermissionRequest | undefined { return this.pending.get(requestId); }
+  pendingQuestion(requestId: string): QuestionRequest | undefined { return this.pendingQuestions.get(requestId); }
+
   respondToPermission(requestId: string, decision: ToolDecision): void {
     if (!this.pending.delete(requestId)) { return; }
     const delegate = this.delegates.get(requestId);
