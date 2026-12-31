@@ -6,13 +6,16 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { suite, teardown, test } from 'mocha';
 import { configPath } from '../../host/config-file';
-import { createHost } from '../../host/create-host';
+import { createHost, type HostHandle } from '../../host/create-host';
 import { defaultHostConfig } from '../../host/host-config';
 import { MessageRouter } from '../../host/message-router';
+import { openSync } from '../../host/sync/open-sync';
+import { readRemoteRoster } from '../../host/sync/remote-roster';
 import { resolveWorkspaceDir } from '../../host/workspace-dir';
 import type { SessionState } from '../../protocol/messages';
 import { type SyncCredentials, writeCredentials } from '../../sync/credentials';
 import { encodeCode } from '../../sync/pairing-code';
+import { publishedState } from '../../sync/session-records';
 import { SyncClient } from '../../sync/sync-client';
 import { hashSecret } from '../../sync-server/auth';
 import { startSyncServer } from '../../sync-server/server';
@@ -49,20 +52,23 @@ async function world() {
   if (!code.ok) { throw new Error(code.error); }
   const laptop = await SyncClient.join(server.url, code.value.code, 'laptop');
   if (!laptop.ok) { throw new Error(laptop.error); }
-  const boot = async (creds: SyncCredentials, sync: object) => {
-    const home = await tmp('marcode-cmd-home-');
-    const repo = await clone();
+  interface Machine { host: HostHandle; creds: SyncCredentials; home: string; repo: string; router: MessageRouter; row(id: string): SessionState | undefined; dispose(): Promise<void>; again(): Promise<Machine> }
+  const boot = async (creds: SyncCredentials, sync: object, at?: { home: string; repo: string }): Promise<Machine> => {
+    const home = at?.home ?? await tmp('marcode-cmd-home-');
+    const repo = at?.repo ?? await clone();
     await writeCredentials(home, creds);
     await fs.writeFile(configPath(home), JSON.stringify({ sync }));
     const host = await createHost({
       workspaceDir: await resolveWorkspaceDir(home, repo), hostKind: 'tui', workspaceRoots: () => [repo], emit: () => {},
       notify: { warn: () => {} }, marcodeHome: home, config: { ...defaultHostConfig(), enabledProviders: ['fake'] }, pollMs: 100,
     });
-    cleanups.push(() => host.dispose());
+    let done: Promise<void> | undefined;
+    const dispose = () => (done ??= host.dispose());
+    cleanups.push(dispose);
     await host.init();
     const router = new MessageRouter(host.manager, () => {}, repo);
     const row = (id: string): SessionState | undefined => host.manager.summaries().find((s) => s.id === id);
-    return { host, home, repo, router, row };
+    return { host, creds, home, repo, router, row, dispose, again: () => boot(creds, sync, { home, repo }) };
   };
   return { stop, desk: await boot(desk.value, { acceptWork: true }), laptop: await boot(laptop.value, {}) };
 }
@@ -99,5 +105,24 @@ suite("commands to another device's session (end to end)", function () {
     const last = laptop.row(id)?.outgoing?.find((o) => o.text === 'nobody listens');
     assert.strictEqual(last?.state, 'failed', last?.reason);
     assert.strictEqual((await said(desk)).length, 2);
+  });
+
+  test('a machine started again stops reading as busy, without anyone opening the session', async () => {
+    const { desk, laptop } = await world();
+    const session = await desk.host.manager.create('fake', desk.repo);
+    const id = session.state.id;
+    session.send('hello');
+    await until('seen', () => laptop.row(id)?.remote?.online === true);
+    await desk.dispose();
+    // What a machine that lost power mid-turn last said.
+    const sync = openSync(desk.home, false)!;
+    const payload = { type: 'session-meta' as const, v: 1 as const, sessionId: id, projectId: session.state.projectId!, relCwd: '.', branch: 'main', state: publishedState({ ...session.state, status: 'running' }) };
+    sync.state.setMetaFingerprint(id, JSON.stringify(payload));
+    sync.close();
+    assert.strictEqual((await new SyncClient(desk.creds).pushRecords([{ recordId: randomBytes(16).toString('hex'), payload }])).ok, true);
+    await until('the laptop heard it', async () => (await readRemoteRoster(path.join(laptop.home, 'sync', 'mirror'))).rows.some((r) => r.state.id === id && r.state.status === 'running'));
+    const back = await desk.again();
+    await until('idle on the laptop', () => laptop.row(id)?.remote?.online === true && laptop.row(id)?.status === 'idle');
+    assert.strictEqual(back.host.manager.get(id) === undefined, true);
   });
 });

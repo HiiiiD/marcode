@@ -405,9 +405,7 @@ export async function createHost(opts: CreateHostOptions): Promise<HostHandle> {
       await manager.init();
       void publisher?.backfill().catch((err: unknown) => { console.error('[mar-code] sync: backfill failed', err); });
       void sessionPublisher?.backfill(manager.publishableStates())
-        .catch((err: unknown) => { console.error('[mar-code] sync: session backfill failed', err); })
-        // A host that died mid-turn left other devices reading "working"; this one knows better.
-        .then(() => sessionPublisher.publishMeta(manager.publishableStates()));
+        .catch((err: unknown) => { console.error('[mar-code] sync: session backfill failed', err); });
       manager.startRosterSync(opts.pollMs);
       machine?.start();
     },

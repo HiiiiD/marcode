@@ -72,6 +72,58 @@ try {
     await until('recall hit on laptop', async () => (await get(laptop, '/recall?q=zebra billing')).includes(live), 40_000);
   });
 
+  const client = (message) => post(laptop, '/client', { message });
+  const count = async (base, id, text) => (await texts(base, id)).filter((t) => t === text).length;
+  const settled = (id) => until('the desk confirmed it', async () => { const r = await row(laptop, id); return r?.remote && !r.outgoing; }, 45_000);
+  const refusal = (id) => until('a refusal', async () => (await row(laptop, id))?.outgoing?.find((c) => c.state !== 'sending'), 45_000);
+
+  let worked;
+  await step("laptop messages desk's session and reads the answer; one turned off refuses", async () => {
+    ({ id: worked } = await post(desk, '/session', { text: 'started on desk' }));
+    await until('the desk refuses work at first', async () => (await row(laptop, worked))?.remote?.reach === 'closed');
+    await client({ t: 'send', id: worked, text: 'too early' });
+    const early = await refusal(worked);
+    if (early.state !== 'failed' || !early.reason.includes('does not accept work')) { throw new Error(JSON.stringify(early)); }
+    await client({ t: 'discard-command', id: worked, commandId: early.id });
+    await post(desk, '/accept', { on: true });
+    await until('the desk takes work', async () => (await row(laptop, worked))?.remote?.reach === 'ok', 90_000);
+    await client({ t: 'send', id: worked, text: 'typed on the laptop' });
+    await settled(worked);
+    const seen = await texts(laptop, worked);
+    if (seen.at(-2) !== 'typed on the laptop' || seen.at(-1) !== 'ok') { throw new Error(JSON.stringify(seen)); }
+    if (await count(desk, worked, 'too early') !== 0) { throw new Error('a refused message ran'); }
+  });
+
+  await step('laptop approves one request on desk and stops another', async () => {
+    const { id: approved } = await post(desk, '/ask', { text: 'rm -rf build' });
+    await until('waiting on laptop', async () => (await row(laptop, approved))?.status === 'awaiting-approval');
+    const ask = await until('the request on laptop', async () => (await get(laptop, `/items?id=${approved}`)).find((i) => i.role === 'permission'));
+    await client({ t: 'permission-decision', id: approved, requestId: ask.requestId, decision: { allow: true } });
+    await settled(approved);
+    await until('done on desk', async () => (await row(desk, approved)).status === 'idle');
+    const { id: stopped } = await post(desk, '/ask', { text: 'rm -rf dist' });
+    await until('waiting on laptop', async () => (await row(laptop, stopped))?.status === 'awaiting-approval');
+    await client({ t: 'interrupt', id: stopped });
+    await settled(stopped);
+    await until('stopped on desk', async () => (await row(desk, stopped)).status === 'idle');
+  });
+
+  await step('desk is killed as a message arrives; it runs once or says it cannot tell', async () => {
+    await client({ t: 'send', id: worked, text: 'sent as the desk dies' });
+    compose('kill', 'desk');
+    compose('start', 'desk');
+    await until('desk driver back', async () => (await get(desk, '/health')).started, 60_000);
+    const end = await until('an outcome', async () => {
+      const r = await row(laptop, worked);
+      if (!r?.remote) { return undefined; }
+      return r.outgoing ? r.outgoing.find((c) => c.state !== 'sending') : { state: 'done' };
+    }, 90_000);
+    await sleep(3000);
+    const runs = await count(desk, worked, 'sent as the desk dies');
+    if (runs > 1 || (end.state === 'done' && runs !== 1) || (end.state === 'failed' && runs !== 0)) { throw new Error(`${end.state}, ran ${runs} times`); }
+    log(`      ${end.state}, ran ${runs} time(s)`);
+  });
+
   let moved;
   await step('a session moves from desk to laptop and continues there', async () => {
     ({ id: moved } = await post(desk, '/session', { text: 'please move me to the laptop' }));
