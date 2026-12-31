@@ -7,7 +7,7 @@ import { suite, teardown, test } from 'mocha';
 import { configPath } from '../../host/config-file';
 import type { ProjectRef } from '../../host/project/project-resolver';
 import { applyProjectChoice, projectRows } from '../../host/sync/project-rows';
-import { SyncService } from '../../host/sync/sync-service';
+import { SyncService, type SyncServiceDeps } from '../../host/sync/sync-service';
 import type { HostToWebview, SyncPanel } from '../../protocol/messages';
 import { readCredentials } from '../../sync/credentials';
 import { encodeCode } from '../../sync/pairing-code';
@@ -34,14 +34,14 @@ async function server(): Promise<Srv> {
   };
 }
 
-async function service(opts: { roots?: string[]; resolve?: (cwd: string) => Promise<ProjectRef | undefined>; healthMs?: number } = {}) {
+async function service(opts: { machine?: SyncServiceDeps['machine']; machines?: SyncServiceDeps['machines']; roots?: string[]; resolve?: (cwd: string) => Promise<ProjectRef | undefined>; healthMs?: number } = {}) {
   const home = await fs.mkdtemp(path.join(os.tmpdir(), 'marcode-sync-svc-home-'));
   await fs.writeFile(configPath(home), JSON.stringify({ theme: {} }));
   const broadcasts: HostToWebview[] = [];
   const svc = new SyncService({
     home, configFile: configPath(home), roots: () => opts.roots ?? [], overrides: [],
     resolve: opts.resolve ?? (async () => undefined), broadcast: (m) => { broadcasts.push(m); },
-    hostname: () => 'desk', healthMs: opts.healthMs ?? 60_000, clientOptions: { timeoutMs: 2000 },
+    hostname: () => 'desk', healthMs: opts.healthMs ?? 60_000, clientOptions: { timeoutMs: 2000 }, machine: opts.machine, machines: opts.machines,
   });
   cleanups.push(() => svc.dispose());
   const handle = (msg: Parameters<SyncService['handle']>[0]) => svc.handle(msg, () => {});
@@ -245,5 +245,110 @@ suite('project rows', () => {
       { path: '/w/z', project: 'own' }, { path: '/w/a', project: 'github.com/q/r' },
     ]);
     assert.deepStrictEqual(applyProjectChoice(start, '/w/a', 'shared'), [{ path: '/w/z', project: 'own' }]);
+  });
+});
+
+suite('accepting work from the Sync panel', () => {
+  /** A `marcode machine` that does what the real one does to config.json, unless told to fail. */
+  function program(opts: { installed?: boolean; failing?: string } = {}) {
+    const calls: string[] = [];
+    let file = '';
+    const write = async (acceptWork: boolean) => {
+      const raw = JSON.parse(await fs.readFile(file, 'utf8')) as { sync?: object };
+      await fs.writeFile(file, JSON.stringify({ ...raw, sync: { ...raw.sync, acceptWork } }));
+    };
+    const machine: SyncServiceDeps['machine'] = {
+      program: async () => { calls.push('program'); return opts.installed === false ? undefined : '/opt/marcode'; },
+      status: async () => { calls.push('status'); return { pid: 1, version: '1', startedAt: 1 }; },
+      run: async (at, action) => {
+        calls.push(`${at} ${action}`);
+        if (opts.failing) { return { ok: false, error: opts.failing }; }
+        await write(action === 'enable');
+        return { ok: true };
+      },
+    };
+    return { machine, runs: () => calls.filter((c) => c.startsWith('/')), calls, bind: (home: string) => { file = configPath(home); } };
+  }
+  async function desk(p: ReturnType<typeof program>, machines?: SyncServiceDeps['machines']) {
+    const s = await server();
+    const d = await service({ machine: p.machine, machines });
+    p.bind(d.home);
+    await d.handle({ t: 'sync-setup', server: s.url, code: s.code, name: 'desk' });
+    const onDisk = async () => (JSON.parse(await fs.readFile(configPath(d.home), 'utf8')) as { sync?: { acceptWork?: boolean } }).sync?.acceptWork ?? false;
+    return { ...d, onDisk, url: s.url };
+  }
+
+  test('turning it on runs the program, and the panel reads the setting back from disk', async () => {
+    const p = program();
+    const d = await desk(p);
+    const on = paired(await d.handle({ t: 'sync-accept-work', on: true }));
+    assert.deepStrictEqual(p.runs(), ['/opt/marcode enable']);
+    assert.deepStrictEqual(on.machine, { acceptsWork: true, listener: 'running', program: 'ok' });
+    assert.strictEqual(on.devices.find((x) => x.self)?.acceptsWork, true);
+    const off = paired(await d.handle({ t: 'sync-accept-work', on: false }));
+    assert.strictEqual(off.machine?.acceptsWork, false);
+  });
+
+  test('without the program it says what to install', async () => {
+    const p = program({ installed: false });
+    const d = await desk(p);
+    const panel = paired(await d.handle({ t: 'sync-accept-work', on: true }));
+    assert.deepStrictEqual([p.runs(), panel.machine?.acceptsWork, panel.machine?.program, panel.error?.message],
+      [[], false, 'missing', 'Install the marcode program on this PC first.']);
+  });
+
+  test('a program that fails leaves it off and passes on the reason', async () => {
+    const d = await desk(program({ failing: 'launchctl said no' }));
+    const panel = paired(await d.handle({ t: 'sync-accept-work', on: true }));
+    assert.deepStrictEqual([panel.machine?.acceptsWork, panel.error?.message], [false, 'launchctl said no']);
+  });
+
+  test('turning it off works without the program, or when the program fails', async () => {
+    for (const p of [program({ installed: false }), program({ failing: 'gone' })]) {
+      const d = await desk(p);
+      const raw = JSON.parse(await fs.readFile(configPath(d.home), 'utf8')) as { sync: object };
+      await fs.writeFile(configPath(d.home), JSON.stringify({ ...raw, sync: { ...raw.sync, acceptWork: true } }));
+      await d.handle({ t: 'sync-accept-work', on: false });
+      assert.strictEqual(await d.onDisk(), false);
+    }
+  });
+
+  test('on and then off ends off', async () => {
+    const d = await desk(program());
+    const [, last] = await Promise.all([d.handle({ t: 'sync-accept-work', on: true }), d.handle({ t: 'sync-accept-work', on: false })]);
+    assert.deepStrictEqual([paired(last).machine?.acceptsWork, await d.onDisk()], [false, false]);
+  });
+
+  test('a device says whether it accepts work, or nothing when it never did', async () => {
+    const p = program();
+    let laptopId = '';
+    const d = await desk(p, async () => ({ [laptopId]: { acceptsWork: true, providers: [], projects: [] } }));
+    for (const name of ['laptop', 'old']) {
+      const other = await service();
+      const code = paired(await d.handle({ t: 'sync-pair' })).pairing!.code;
+      await other.handle({ t: 'sync-join', server: d.url, code, name });
+      if (name === 'laptop') { laptopId = (await readCredentials(other.home))!.deviceId; }
+    }
+    const panel = paired(await d.handle({ t: 'sync-refresh' }));
+    assert.deepStrictEqual(Object.fromEntries(panel.devices.map((x) => [x.name, x.acceptsWork])), { desk: false, laptop: true, old: undefined });
+  });
+
+  test('leaving turns it off too, and still leaves when that fails', async () => {
+    for (const failing of [undefined, 'gone']) {
+      const p = program(failing ? { failing } : {});
+      const d = await desk(p);
+      const raw = JSON.parse(await fs.readFile(configPath(d.home), 'utf8')) as { sync: object };
+      await fs.writeFile(configPath(d.home), JSON.stringify({ ...raw, sync: { ...raw.sync, acceptWork: true } }));
+      const left = await d.handle({ t: 'sync-leave' });
+      assert.deepStrictEqual([left.state, p.runs(), await d.onDisk()], ['unpaired', ['/opt/marcode disable'], false]);
+    }
+  });
+
+  test('a machine that never paired looks for no program', async () => {
+    const p = program();
+    const d = await service({ machine: p.machine });
+    assert.strictEqual('machine' in await d.handle({ t: 'sync-open' }), false);
+    await d.handle({ t: 'sync-accept-work', on: true });
+    assert.deepStrictEqual(p.calls, []);
   });
 });

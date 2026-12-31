@@ -562,6 +562,8 @@ export type WebviewToHost =
   | { t: 'sync-setup'; server: string; code: string; name: string }
   | { t: 'sync-join'; server: string; code: string; name: string }
   | { t: 'sync-pair' } | { t: 'sync-revoke'; deviceId: string } | { t: 'sync-leave' } | { t: 'sync-forget' }
+  /** Lets this account's other devices reach this machine while no project is open. */
+  | { t: 'sync-accept-work'; on: boolean }
   | { t: 'sync-project'; path: string; choice: 'shared' | 'own' | { link: string } }
   | { t: 'ready' }
   /**
@@ -1126,7 +1128,11 @@ export interface MovePanel {
 }
 
 export type SyncConnection = 'checking' | 'connected' | 'unreachable' | 'revoked';
-export interface SyncDeviceView { deviceId: string; name: string; lastSeenAt: number; self: boolean; revoked: boolean; unfinishedRevoke?: true }
+export interface SyncDeviceView { deviceId: string; name: string; lastSeenAt: number; self: boolean; revoked: boolean; unfinishedRevoke?: true;
+  /** Absent when that device has not said. */
+  acceptsWork?: boolean }
+/** Whether other devices can reach this machine: the setting, the process behind it, and the program that runs it. */
+export interface SyncMachineView { acceptsWork: boolean; listener: 'running' | 'stopped'; program: 'ok' | 'missing' }
 /** One repo open in the window: whether its memory is shared with the other checkouts of its project. */
 export interface SyncProjectView { path: string; name: string; projectId?: string; choice: 'shared' | 'own' | 'linked' | 'none' }
 export interface SyncPairingView { code: string; expiresAt: number; joinCommand: string }
@@ -1136,7 +1142,7 @@ export type SyncPanel =
   | { state: 'unpaired'; defaultName: string; busy?: boolean; error?: { field?: SyncField; message: string } }
   | {
       state: 'paired'; server: string; deviceName: string; connection: SyncConnection; devices: SyncDeviceView[];
-      projects: SyncProjectView[]; pairing?: SyncPairingView; busy?: 'pair' | 'revoke' | 'leave' | 'refresh';
+      projects: SyncProjectView[]; pairing?: SyncPairingView; busy?: 'pair' | 'revoke' | 'leave' | 'refresh' | 'accept-work'; machine?: SyncMachineView;
       error?: { message: string };
     };
 export type SyncStatus = 'off' | 'ok' | 'offline' | 'revoked';

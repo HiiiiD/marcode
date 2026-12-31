@@ -28,7 +28,9 @@ import { SessionPublisher } from './sync/session-publisher';
 import { gitBranch } from './project/git-branch';
 import { checkoutsFor } from './sync/checkouts';
 import { MachinePublisher } from './sync/machine-publisher';
+import { machineControl } from './sync/machine-control';
 import { openSync } from './sync/open-sync';
+import { readMachines } from './sync/remote-roster';
 import { wireMoves } from './sync/wire-moves';
 import { readCredentials } from '../sync/credentials';
 import { configPath } from './config-file';
@@ -139,10 +141,12 @@ export async function createHost(opts: CreateHostOptions): Promise<HostHandle> {
   manager.setShellAliases(config.shell.aliases);
   const accountCache = opts.marcodeHome ? AccountCache.open(path.join(opts.marcodeHome, 'account.sqlite')) : undefined;
   if (accountCache) { manager.setAccountCache(accountCache, { pollMs: opts.pollMs }); }
+  const mirrorRoot = path.join(opts.marcodeHome ?? opts.workspaceDir, 'sync', 'mirror');
   const sync = opts.marcodeHome
     ? new SyncService({
       home: opts.marcodeHome, configFile: configPath(opts.marcodeHome), roots: opts.workspaceRoots,
       overrides: config.projects.overrides, resolve: (cwd) => projects.resolve(cwd), broadcast: opts.emit,
+      machine: machineControl(opts.marcodeHome), machines: () => readMachines(mirrorRoot),
     })
     : undefined;
   if (sync) {

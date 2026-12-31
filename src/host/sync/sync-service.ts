@@ -7,7 +7,9 @@ import { REVOKED_ERROR } from '../../sync/http';
 import { SyncClient, type Result, type SyncClientOptions } from '../../sync/sync-client';
 import { LEFT_SYNC, loadConfig, patchConfig, patchSyncConfig } from '../config-file';
 import type { ProjectOverride } from '../host-config';
+import type { MachineInfo } from '../../sync/machine-records';
 import type { ProjectRef } from '../project/project-resolver';
+import type { MachineControl } from './machine-control';
 import { applyProjectChoice, projectRows } from './project-rows';
 
 export type SyncMessage = Extract<WebviewToHost, { t: `sync-${string}` }>;
@@ -20,6 +22,9 @@ export interface SyncServiceDeps {
   overrides: ProjectOverride[];
   resolve: (cwd: string) => Promise<ProjectRef | undefined>;
   broadcast: (msg: HostToWebview) => void;
+  machine?: MachineControl;
+  /** What the other devices last said about themselves, by device id. */
+  machines?: () => Promise<Record<string, MachineInfo>>;
   hostname?: () => string;
   healthMs?: number;
   clientOptions?: SyncClientOptions;
@@ -44,7 +49,7 @@ export class SyncService {
   private timer: NodeJS.Timeout | undefined;
   private readonly inflight = new Map<string, Promise<SyncPanel>>();
   private lastPaired: Paired | undefined;
-  private projectWrites: Promise<unknown> = Promise.resolve();
+  private writes: Promise<unknown> = Promise.resolve();
 
   constructor(private readonly deps: SyncServiceDeps) {
     this.overrides = [...deps.overrides];
@@ -67,10 +72,11 @@ export class SyncService {
    * busy interim is sent at once from the last panel, so it can never arrive after the final one.
    */
   handle(msg: SyncMessage, interim: (panel: SyncPanel) => void): Promise<SyncPanel> {
-    if (msg.t === 'sync-project') {
-      const write = this.projectWrites.then(() => this.run(msg, interim))
+    if (msg.t === 'sync-project' || msg.t === 'sync-accept-work') {
+      if (msg.t === 'sync-accept-work' && this.lastPaired) { interim({ ...this.lastPaired, busy: 'accept-work' }); }
+      const write = this.writes.then(() => this.run(msg, interim))
         .catch((err: unknown) => this.panel({ message: err instanceof Error ? err.message : String(err) }));
-      this.projectWrites = write;
+      this.writes = write;
       return write;
     }
     const busyKind = msg.t === 'sync-pair' ? 'pair' : msg.t === 'sync-revoke' ? 'revoke' : msg.t === 'sync-leave' ? 'leave' : undefined;
@@ -130,6 +136,7 @@ export class SyncService {
         return this.panel();
       }
       case 'sync-forget':
+        await this.stopAccepting();
         await removeCredentials(this.deps.home);
         this.pairing = undefined;
         this.lastPaired = undefined;
@@ -159,9 +166,12 @@ export class SyncService {
         await writeCredentials(this.deps.home, result.value);
         return this.panel();
       }
+      case 'sync-accept-work':
+        return this.panel(await (msg.on ? this.startAccepting() : this.stopAccepting()));
       case 'sync-leave': {
         const result = await client.leave();
         await removeCredentials(this.deps.home);
+        await this.stopAccepting();
         await patchSyncConfig(this.deps.configFile, LEFT_SYNC);
         this.pairing = undefined;
         this.lastPaired = undefined;
@@ -173,13 +183,40 @@ export class SyncService {
     }
   }
 
+  private async acceptsWork(): Promise<boolean> {
+    return (await loadConfig(this.deps.configFile)).config.sync.acceptWork;
+  }
+
+  private async startAccepting(): Promise<{ message: string } | undefined> {
+    const program = await this.deps.machine?.program();
+    if (!program) { return { message: 'Install the marcode program on this PC first.' }; }
+    const result = await this.deps.machine!.run(program, 'enable');
+    return result.ok ? undefined : { message: result.error ?? 'marcode could not be set to start at login.' };
+  }
+
+  /** The setting goes first and by itself: the listener ends on it even when the program cannot be run. */
+  private async stopAccepting(): Promise<{ message: string } | undefined> {
+    if (!this.deps.machine || !await this.acceptsWork()) { return undefined; }
+    await patchSyncConfig(this.deps.configFile, { acceptWork: undefined });
+    const program = await this.deps.machine.program();
+    const result = program ? await this.deps.machine.run(program, 'disable') : { ok: true };
+    return result.ok ? undefined : { message: result.error ?? 'marcode still starts at login.' };
+  }
+
+  private async machineView(): Promise<Paired['machine']> {
+    if (!this.deps.machine) { return undefined; }
+    const [acceptsWork, program, listener] = await Promise.all([this.acceptsWork(), this.deps.machine.program(), this.deps.machine.status()]);
+    return { acceptsWork, listener: listener ? 'running' : 'stopped', program: program ? 'ok' : 'missing' };
+  }
+
   private async panel(error?: { message: string }): Promise<SyncPanel> {
     const creds = await readCredentials(this.deps.home);
     if (!creds) {
       return { state: 'unpaired', defaultName: this.defaultName(), ...(error ? { error } : {}) };
     }
     const client = this.client(creds);
-    const [devices, unfinished, projects] = await Promise.all([
+    const [machine, machines, devices, unfinished, projects] = await Promise.all([
+      this.machineView(), this.deps.machines?.(),
       client.devices(), client.unfinishedRevokes(), projectRows(this.deps.roots(), this.overrides, this.deps.resolve),
     ]);
     const connection = devices.ok ? 'connected' : devices.error === REVOKED_ERROR ? 'revoked' : 'unreachable';
@@ -191,9 +228,14 @@ export class SyncService {
         revoked: d.revokedAt !== undefined, ...(stale.has(d.deviceId) ? { unfinishedRevoke: true as const } : {}),
       }));
     }
+    this.lastDevices = this.lastDevices.map(({ acceptsWork: _, ...d }) => {
+      const accepts = d.self ? machine?.acceptsWork : machines?.[d.deviceId]?.acceptsWork;
+      return { ...d, ...(accepts !== undefined ? { acceptsWork: accepts } : {}) };
+    });
     if (this.pairing && this.pairing.expiresAt <= Date.now()) { this.pairing = undefined; }
     const panel: Paired = {
       state: 'paired', server: creds.server, deviceName: creds.deviceName, connection, devices: this.lastDevices, projects,
+      ...(machine ? { machine } : {}),
       ...(this.pairing ? { pairing: this.pairing } : {}),
     };
     this.lastPaired = panel;
