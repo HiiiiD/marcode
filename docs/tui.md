@@ -25,7 +25,9 @@ yarn build:tui:bin    # bin/marcode.exe (bin/marcode elsewhere): standalone, Bun
 | `marcode login <provider>` | hand the terminal to the provider's sign-in flow (`claude`, `codex`) |
 | `marcode config` | print the path of `config.json` and open it in `$EDITOR` |
 | `marcode migrate <old-dir>` | copy an old VS Code storage folder into the workspace directory |
-| `marcode daemon --status` / `--stop` | show or stop this workspace's background host (see [daemon.md](daemon.md)) |
+| `marcode daemon --status` / `--stop [--force]` | show or stop this workspace's background host (see [daemon.md](daemon.md)) |
+| `marcode update` | install the latest release now |
+| `marcode --version` | print the version |
 | `marcode -- <prompt...>` | a prompt that starts with a subcommand word |
 
 `MARCODE_HOME` overrides `~/.marcode`. Exit codes: 0 ok, 2 usage error, 1 other failure.
@@ -133,6 +135,17 @@ as owned by `daemon`. Changes to `config.json` are not applied live. In-process,
 keeps the config it was started with, so the notice says to run `marcode daemon --stop` once sessions
 finish. The next `marcode` also replaces an idle daemon started with an older `config.json` on its
 own, and attaches to a busy one with the same warning. See `config.md`.
+
+## Updates
+
+The `marcode-tui-<platform>-<arch>` program attached to each GitHub release keeps itself up to date. At most every six
+hours, a command you run starts a detached check. If there is a newer release it downloads the program, checks it against
+the release's `SHA256SUMS`, runs it once with `--version`, and only then swaps it in with a rename. The next launch uses it
+and says so. Whatever is running keeps the version it started with; an idle daemon is replaced by the next `marcode`.
+
+If anything fails the old program stays, and the next launch says why. A program in a folder you cannot write to is never
+updated. Set `update.auto` to `false` in `config.json` to turn this off; `marcode update` still works. Programs you build
+yourself never update.
 
 ## Runtime and limits
 

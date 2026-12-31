@@ -141,6 +141,7 @@ router. See `docs/daemon.md`.
 | `src/host/sync/move-responder.ts`, `move-service.ts`, `checkouts.ts`, `wire-moves.ts`, `src/host/project/checkout-state.ts` | The source answering a move (refusals, finish or cancel the turn, yield, reply with `lastRev`); the target's move here, take over and move panel; checkout choice and `git fetch` + `createWorktree`; the wiring in `createHost`; the "all pushed" check |
 | `src/client-core/sync/move-dialog.ts`, `src/history/move-dialog.tsx`, `src/tui/ui/move-dialog.tsx` | The move dialog's slice (`reduceMove`) and every word of it (`moveDialogView`, `moveMessage`), and its two renderings: "Move here…" on a remote History row, `m` in the TUI roster |
 | `src/tui/sync-commands.ts` | `marcode sync` setup, join, pair, devices, revoke, status, leave |
+| `src/tui/self-update/` | The released `marcode` updating itself: `release.ts` (latest version, checksum, download), `swap.ts` (rename over the executable, aside first on Windows), `update-state.ts` (`~/.marcode/update.json` and the updater lock), `self-update.ts` (the whole update, never rejects), `background.ts` (when to check; `marcode update`). `MARCODE_RELEASE_URL` is baked in by `publish.yml` only |
 | `src/memory/sqlite-driver.ts` | `openDatabase`: `bun:sqlite` under Bun, `node:sqlite` otherwise, behind the narrow `SqlDb` the FTS store uses; finalizes each statement after one use (Bun's `close()` otherwise leaves the file locked) and probes FTS5 at open |
 | `src/host/transcript-store.ts` | `index.json` + per-session JSONL under the workspace directory; append, load, page. Index writes are atomic; a foreign session's writes are refused |
 | `src/host/account-cache/` | `account-cache.ts`: machine-wide `~/.marcode/account.sqlite` (plan usage and model catalog rows, newest `fetchedAt` wins); `validate.ts`: shape checks on stored rows; `seed-from-workspaces.ts`: one-time import of per-workspace `usage.json`/`catalog.json` |
@@ -302,7 +303,7 @@ These are not style preferences. Breaking one breaks the design.
   elsewhere" from a missing index row that this host has not itself seen on disk.
 - **`config.json` is the single source of truth for host settings.** Every setting the host consumes
   (`enabledProviders`, `providerInstances`, `systemPrompts`, `codex.path`, `opencode.path`,
-  `usageMirrors`, `memory.*`, `projects.*`, `sync.*`, `review.*`, `favoriteModels`, `theme`, `claude.claudeAiConnectors`) lives in `~/.marcode/config.json`, read by
+  `usageMirrors`, `memory.*`, `projects.*`, `sync.*`, `review.*`, `favoriteModels`, `theme`, `claude.claudeAiConnectors`, and the terminal-only `update.auto`) lives in `~/.marcode/config.json`, read by
   `createHost`, the account-setup wizard and the favorites handler alike. Only pure-UI settings stay in
   VS Code (`marcode.debug`, `marcode.showCacheTimer`, `marcode.agentsMdNudge.excludePaths`). A change
   takes a window reload. See `docs/config.md`.
