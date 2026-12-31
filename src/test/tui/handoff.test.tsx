@@ -119,3 +119,17 @@ test('once there, the pane says so, with the machine in its title', async () => 
   expect(m!.frame()).toContain('Running on PC-desk. You can close this computer.');
   expect(m!.frame()).toContain('fixer PC-desk');
 });
+
+test('m on a session that is over there moves it back', async () => {
+  const remote: NonNullable<SessionState['remote']> = { deviceId: 'd', deviceName: 'PC-desk', online: true, lastSeenAt: 1, relCwd: '.', reach: 'ok', handedOff: true };
+  await app({ remote });
+  await m!.press('tab');
+  await m!.press('tab');
+  await m!.press('m');
+  expect(of('request-move-panel').length).toBe(1);
+  await m!.fromHost({ t: 'move-panel', panel: { id: 's1', mode: 'move', checkouts: [], back: { root: '/w/repo' }, thread: 'restored', ownerName: 'PC-desk', lastSeenAt: 1 } });
+  expect(m!.frame()).toContain('Move "fixer" back here');
+  expect(m!.frame()).toContain('The code goes back into repo');
+  await m!.press('return');
+  expect(of('move-session')).toEqual([{ t: 'move-session', id: 's1', target: { root: '/w/repo' }, cancelTurn: false }]);
+});

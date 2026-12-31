@@ -92,7 +92,7 @@ suite("handing a session off from the sidebar", () => {
 
   test("a session of another machine has no such entry", () => {
     renderApp();
-    hydrate({ remote: remote() });
+    hydrate({ remote: remote({ handedOff: undefined }) });
     assert.strictEqual(screen.queryByLabelText("More pane actions for Session a") === null, true);
   });
 });

@@ -95,10 +95,10 @@ export function HistoryRow({ session }: { session: SessionSummary }) {
                 variant="outline"
                 size="sm"
                 className="text-xs"
-                aria-label={offline ? `Take over ${session.name}` : `Move ${session.name} here`}
+                aria-label={offline ? `Take over ${session.name}` : `Move ${session.name} ${session.remote?.handedOff ? 'back here' : 'here'}`}
                 onClick={() => { requestMove(session.id); }}
               >
-                {offline ? 'Take over…' : 'Move here…'}
+                {offline ? 'Take over…' : session.remote?.handedOff ? 'Move back here…' : 'Move here…'}
               </Button>
             )}
             <Button

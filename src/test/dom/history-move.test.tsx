@@ -27,6 +27,12 @@ suite('history: moving a session here', () => {
     assert.deepStrictEqual(posted().filter((m) => m.t === 'request-move-panel'), [{ t: 'request-move-panel', id: 'r' }]);
   });
 
+  test('one that was handed off from here is moved back', async () => {
+    renderHistory();
+    sendFromHost({ t: 'hydrate', sessions: [summary('r', { name: 'fixer', title: 'Fix it', remote: { ...remote, handedOff: true } })] } as never);
+    assert.strictEqual(screen.getByRole('button', { name: 'Move fixer back here' }).textContent, 'Move back here…');
+  });
+
   test('the panel shows the title, the checkouts and the thread line, and moving posts the picked root', async () => {
     open();
     await userEvent.click(screen.getByRole('button', { name: 'Move fixer here' }));

@@ -86,3 +86,5 @@ export function handedOffNotice(s: Pick<SessionSummary, 'remote' | 'status'>): s
 
 export const canHandOff = (s: Pick<SessionSummary, 'remote' | 'owner' | 'kind' | 'handoff'>): boolean =>
   s.remote === undefined && s.owner === undefined && s.kind !== 'side' && !(s.handoff && 'step' in s.handoff);
+
+export const canMoveBack = (s: Pick<SessionSummary, 'remote'>): boolean => s.remote?.handedOff === true;
