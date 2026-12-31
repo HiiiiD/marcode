@@ -67,6 +67,14 @@ export class SyncEngine {
     await this.ownership.dispose().catch(() => { /* best effort */ });
   }
 
+  /** Resolves once everything queued is on the server, or this engine is not the one sending. */
+  async flush(): Promise<void> {
+    while (this.holding && this.deps.state.outboxSize() > 0) {
+      await this.push();
+      if (this.deps.state.outboxSize() > 0) { await new Promise((r) => setTimeout(r, 100)); }
+    }
+  }
+
   private scheduleClaim(): void {
     if (this.disposed) { return; }
     if (this.claimTimer) { clearTimeout(this.claimTimer); }

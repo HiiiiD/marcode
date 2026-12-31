@@ -12,6 +12,9 @@ export const startsUpdateCheck = (cmd: CliCommand): boolean =>
   cmd.kind === 'run' || cmd.kind === 'login' || cmd.kind === 'config' || cmd.kind === 'sync'
   || (cmd.kind === 'daemon' && cmd.action !== 'serve');
 
+/** The updater runs a staged download with `--version`, from a path that is gone a moment later. */
+export const namesTheProgram = (cmd: CliCommand): boolean => cmd.kind !== 'version' && cmd.kind !== 'help' && cmd.kind !== 'update';
+
 const spawnUpdater = (): void => {
   // Detached: `daemon --stop` exits long before a download of this size could finish.
   const child = spawn(process.execPath, ['update', '--background'], {

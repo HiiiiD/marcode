@@ -1,6 +1,7 @@
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 import { discover } from '../daemon-client/discover';
+import { probeEndpoint } from '../daemon/probe-endpoint';
 import { defaultLeaseDeps, isStale, readLease } from '../host/lease';
 import { readInbox, readJson } from '../host/sync/remote-roster';
 
@@ -52,7 +53,9 @@ export class WakeFinder {
   }
 
   private async hosted(workspaceDir: string, sessionId: string): Promise<boolean> {
-    if (await discover(workspaceDir)) { return true; }
+    const daemon = await discover(workspaceDir);
+    // After a crash its pid may belong to another program; one that is stopping has already closed its endpoint.
+    if (daemon && (daemon.stoppingAt !== undefined || await probeEndpoint(daemon.endpoint) !== 'free')) { return true; }
     try {
       const lease = await readLease(path.join(workspaceDir, 'sessions', `${sessionId}.lock`));
       return lease !== undefined && !isStale(lease, { ...defaultLeaseDeps, now: this.now });

@@ -1,8 +1,10 @@
 import * as assert from 'node:assert';
 import * as fs from 'node:fs/promises';
+import * as net from 'node:net';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { suite, test } from 'mocha';
+import { endpointFor } from '../../daemon/endpoint';
 import { defaultLeaseDeps } from '../../host/lease';
 import { readInbox } from '../../host/sync/remote-roster';
 import { TRANSCRIPT_VERSION } from '../../host/transcript-store';
@@ -62,14 +64,32 @@ suite('WakeFinder', () => {
     assert.deepStrictEqual((await r.settled()).map((w) => w.sessionId), ['stale']);
   });
 
-  test('a workspace whose daemon runs is never woken', async () => {
+  const daemonFile = (dir: string, endpoint: string, more = {}) => fs.writeFile(path.join(dir, 'daemon.json'), JSON.stringify({
+    pid: process.pid, endpoint, token: 't', protocolVersion: 1, appVersion: '1', startedAt: 1, ...more,
+  }));
+
+  test('a workspace whose daemon runs, or is stopping, is never woken', async () => {
     const r = await rig();
     const dir = await r.workspace('repo', [{ id: 's1', cwd: '/repo' }]);
     await r.ask('s1');
-    await fs.writeFile(path.join(dir, 'daemon.json'), JSON.stringify({
-      pid: process.pid, endpoint: '/x', token: 't', protocolVersion: 1, appVersion: '1', startedAt: 1,
-    }));
+    const endpoint = endpointFor(dir);
+    if (process.platform !== 'win32') { await fs.mkdir(path.dirname(endpoint), { recursive: true, mode: 0o700 }); }
+    const server = net.createServer((c) => c.destroy());
+    await new Promise<void>((resolve) => { server.listen(endpoint, resolve); });
+    try {
+      await daemonFile(dir, endpoint);
+      assert.deepStrictEqual(await r.settled(), []);
+    } finally { await new Promise((resolve) => { server.close(resolve); }); }
+    await daemonFile(dir, endpoint, { stoppingAt: Date.now() });
     assert.deepStrictEqual(await r.settled(), []);
+  });
+
+  test('a daemon file left behind by a crash, its pid now another program, does not keep it asleep', async () => {
+    const r = await rig();
+    const dir = await r.workspace('repo', [{ id: 's1', cwd: '/repo' }]);
+    await r.ask('s1');
+    await daemonFile(dir, endpointFor(dir));
+    assert.deepStrictEqual((await r.settled()).map((w) => w.sessionId), ['s1']);
   });
 
   test('what this machine cannot answer is ignored, and one broken workspace hides no other', async () => {

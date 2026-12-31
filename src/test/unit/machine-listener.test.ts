@@ -101,6 +101,40 @@ suite('runListener', function () {
     assert.strictEqual(await l.exit, 0);
   });
 
+  test('a file it cannot read for a moment never ends it, at the start or later', async () => {
+    const home = await paired();
+    const file = path.join(home, 'sync', 'credentials.json');
+    const good = await fs.readFile(file, 'utf8');
+    await accept(home, '{ half');
+    const l = listen(home);
+    await new Promise((r) => setTimeout(r, 200));
+    assert.strictEqual(l.ended(), false);
+    await accept(home);
+    await running(home);
+    await fs.writeFile(file, '{ half');
+    await new Promise((r) => setTimeout(r, 200));
+    assert.strictEqual(l.ended(), false);
+    await fs.writeFile(file, good);
+    await accept(home, {});
+    assert.strictEqual(await l.exit, 0);
+  });
+
+  test('turned off with nothing else open, it tells the other devices before it ends', async () => {
+    const { desk, laptop } = await twoDevices();
+    const home = await tmp('marcode-listener-');
+    await writeCredentials(home, desk);
+    await accept(home);
+    const l = listen(home);
+    const said = async () => {
+      const page = await new SyncClient(laptop).pull(desk.deviceId, 0);
+      return page.ok ? page.value.map((r) => (r.payload as { acceptsWork?: boolean }).acceptsWork) : [];
+    };
+    await until(async () => (await said()).includes(true));
+    await accept(home, {});
+    await l.exit;
+    assert.strictEqual((await said()).at(-1), false);
+  });
+
   test('leaving sync ends it', async () => {
     const home = await paired();
     const l = listen(home);

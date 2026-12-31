@@ -8,6 +8,7 @@ import type { LoginItemSpec } from '../../machine/login-item';
 import { readProgram, recordProgram } from '../../machine/program-record';
 import { type SyncCredentials, writeCredentials } from '../../sync/credentials';
 import { parseArgs, USAGE } from '../../tui/cli';
+import { namesTheProgram } from '../../tui/self-update/background';
 import { runMachineCommand } from '../../tui/machine-commands';
 import { runSyncCommand } from '../../tui/sync-commands';
 
@@ -106,6 +107,11 @@ suite('marcode machine', () => {
 });
 
 suite('program record', () => {
+  test('is not taken from a download the updater is still trying out', () => {
+    assert.deepStrictEqual(['--version', '--help', 'update'].map((a) => namesTheProgram(parseArgs([a]))), [false, false, false]);
+    assert.deepStrictEqual([namesTheProgram(parseArgs([])), namesTheProgram(parseArgs(['machine', 'serve']))], [true, true]);
+  });
+
   test('names the installed program until that file is gone', async () => {
     const { home } = await rig();
     const program = path.join(home, 'marcode');

@@ -64,6 +64,20 @@ suite('MachinePublisher', () => {
     assert.strictEqual(r.sent().length, 3);
   });
 
+  test('repeats itself once a day, for a device that could not read it when it was sent', async () => {
+    const r = await rig();
+    await r.write({});
+    let now = Date.UTC(2026, 0, 1, 12);
+    const publisher = new MachinePublisher({ home: r.home, state: r.state, now: () => now });
+    await publisher.publish();
+    now += 60 * 60_000;
+    await publisher.publish();
+    assert.strictEqual(r.sent().length, 1);
+    now += 24 * 60 * 60_000;
+    await publisher.publish();
+    assert.strictEqual(r.sent().length, 2);
+  });
+
   test('says nothing rather than "off" when config.json cannot be read', async () => {
     const r = await rig();
     await r.write('{ not json');

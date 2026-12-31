@@ -1,4 +1,7 @@
 import * as assert from 'node:assert';
+import * as fs from 'node:fs/promises';
+import * as os from 'node:os';
+import * as path from 'node:path';
 import { suite, test } from 'mocha';
 import { loginShellEnv } from '../../machine/login-env';
 
@@ -28,5 +31,19 @@ suite('loginShellEnv', () => {
     if (process.platform === 'win32') { this.skip(); }
     const env = await loginShellEnv({ ...process.env, SHELL: '/bin/sh', MARCODE_PROBE: 'x y' });
     assert.strictEqual(env.MARCODE_PROBE, 'x y');
+  });
+
+  test('a startup file that waits for an answer, or never ends, does not hold it up', async function () {
+    if (process.platform === 'win32') { this.skip(); }
+    this.timeout(15_000);
+    const home = await fs.mkdtemp(path.join(os.tmpdir(), 'marcode-login-env-'));
+    const profile = path.join(home, '.bash_profile');
+    const base = { ...process.env, HOME: home, SHELL: '/bin/bash', MARCODE_PROBE: 'x' };
+    await fs.writeFile(profile, 'read answer\nexport ASKED=1\n');
+    assert.strictEqual((await loginShellEnv(base, { timeoutMs: 5_000 })).ASKED, '1');
+    await fs.writeFile(profile, "trap '' TERM\nwhile :; do sleep 1; done\n");
+    const started = Date.now();
+    assert.deepStrictEqual(await loginShellEnv(base, { timeoutMs: 500 }), base);
+    assert.strictEqual(Date.now() - started < 4_000, true);
   });
 });

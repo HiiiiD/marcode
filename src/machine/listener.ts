@@ -11,7 +11,8 @@ import { MachinePublisher } from '../host/sync/machine-publisher';
 import { openSync, type SyncStores } from '../host/sync/open-sync';
 import { readJson } from '../host/sync/remote-roster';
 import { SyncEngine } from '../host/sync/sync-engine';
-import { readCredentials } from '../sync/credentials';
+import { withTimeout } from '../shared/with-timeout';
+import { hasCredentials } from '../sync/credentials';
 import { RESTART_EXIT_CODE } from './login-item';
 import { type Wake, WakeFinder } from './wake';
 
@@ -28,6 +29,9 @@ export interface ListenerOptions {
   graceMs?: number;
   signal?: AbortSignal;
 }
+
+const FAREWELL_MS = 5_000;
+const CONFIRM_MS = 250;
 
 const machineDir = (home: string): string => path.join(home, 'machine');
 const lockFile = (home: string): string => path.join(machineDir(home), 'listener.lock');
@@ -50,11 +54,23 @@ function pause(ms: number, signal?: AbortSignal): Promise<void> {
   });
 }
 
+/** Ending lasts until the next sign-in, so a file caught halfway through a save, empty for a moment, must not cause it. */
+async function turnedOff(home: string): Promise<boolean> {
+  await pause(CONFIRM_MS);
+  const { config, unreadable } = await loadConfig(configPath(home));
+  return !unreadable && !config.sync.acceptWork;
+}
+
 /** Keeps this machine reachable while no project is open. Resolves with the exit code. */
 export async function runListener(opts: ListenerOptions): Promise<number> {
   const { home } = opts;
-  const first = await loadConfig(configPath(home));
-  if (!first.config.sync.acceptWork || !await readCredentials(home)) { return 0; }
+  let first = await loadConfig(configPath(home));
+  while (first.unreadable || !first.config.sync.acceptWork) {
+    if (opts.signal?.aborted || (!first.unreadable && await turnedOff(home))) { return 0; }
+    await pause(opts.tickMs ?? 2_000, opts.signal);
+    first = await loadConfig(configPath(home));
+  }
+  if (!await hasCredentials(home)) { return 0; }
   await fs.mkdir(machineDir(home), { recursive: true });
   const claim = await claimLease(lockFile(home), { host: 'daemon', instance: randomUUID() });
   if (!claim.ok) { return 0; }
@@ -88,8 +104,8 @@ async function serve(opts: ListenerOptions, stores: SyncStores, withMemory: bool
     for (;;) {
       if (signal?.aborted || lost()) { return 0; }
       const { config, unreadable } = await loadConfig(configPath(home));
-      if (!unreadable && !config.sync.acceptWork) { return 0; }
-      if (!await readCredentials(home)) { return 0; }
+      if (!unreadable && !config.sync.acceptWork && await turnedOff(home)) { return 0; }
+      if (!await hasCredentials(home)) { return 0; }
       // The engine skips memory for good when it runs without a store, so it has to start again with one.
       if (!unreadable && config.memory.enabled !== withMemory) { return RESTART_EXIT_CODE; }
       if (await opts.programChanged().catch(() => false)) { return RESTART_EXIT_CODE; }
@@ -101,6 +117,11 @@ async function serve(opts: ListenerOptions, stores: SyncStores, withMemory: bool
       await pause(opts.tickMs ?? 2_000, signal);
     }
   } finally {
+    // Nobody else may be here to say that this machine stopped accepting work.
+    const { config, unreadable } = await loadConfig(configPath(home));
+    if (!unreadable && !config.sync.acceptWork) {
+      await withTimeout(publisher.publish().then(() => engine.flush()), FAREWELL_MS, 'offline').catch(() => { /* sent by the next host to open */ });
+    }
     await publisher.dispose();
     await engine.dispose();
     stores.close();

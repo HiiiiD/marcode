@@ -10,7 +10,7 @@ async function rig(platform: NodeJS.Platform, fail: (args: string[]) => string |
   const calls: string[][] = [];
   let runValue: string | undefined;
   const item = loginItem({
-    platform, userHome, uid: 501,
+    platform, userHome, uid: 501, retryMs: 1,
     exec: async (command, args) => {
       calls.push([command, ...args]);
       const err = fail(args);
@@ -42,6 +42,14 @@ suite('login item', () => {
     ]);
   });
 
+  test('macOS: turned off and on again at once, it waits for the old one to be gone', async () => {
+    let busy = 3;
+    const r = await rig('darwin', (args) => (args[0] === 'bootstrap' && busy-- > 0 ? 'Bootstrap failed: 5: Input/output error' : undefined));
+    await r.item.install({ program: '/m' });
+    assert.strictEqual(await r.item.installed(), true);
+    assert.strictEqual(r.calls.filter((c) => c[1] === 'bootstrap').length, 4);
+  });
+
   test('macOS: a custom home travels, escaped', async () => {
     const r = await rig('darwin');
     await r.item.install({ program: '/m', home: '/h<1>' });
@@ -55,6 +63,8 @@ suite('login item', () => {
     assert.strictEqual(unit.includes('ExecStart="/home/a b/100%%/R&D/marcode" machine serve\n'), true);
     assert.strictEqual(unit.includes('Environment="MARCODE_HOME=/h 1"\n'), true);
     assert.strictEqual(unit.includes('Restart=on-failure\n'), true);
+    // The daemons it woke are in its cgroup: without this, stopping it stops them mid-turn.
+    assert.strictEqual(/\[Service\][^[]*\nKillMode=process\n/.test(unit), true);
     assert.deepStrictEqual(r.calls, [
       ['systemctl', '--user', 'daemon-reload'], ['systemctl', '--user', 'enable', 'marcode-machine.service'],
       ['systemctl', '--user', 'restart', 'marcode-machine.service'],

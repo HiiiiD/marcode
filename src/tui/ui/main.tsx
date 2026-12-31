@@ -6,7 +6,7 @@ import { marcodeHome } from '../../host/workspace-dir';
 import { APP_VERSION } from '../../shared/app-version';
 import { bootHost, configChangedNotice, initialNotice, type Booted } from '../boot';
 import { parseArgs, USAGE, type CliCommand } from '../cli';
-import { maybeUpdateInBackground, runUpdate, startsUpdateCheck } from '../self-update/background';
+import { maybeUpdateInBackground, runUpdate, namesTheProgram, startsUpdateCheck } from '../self-update/background';
 import { takeUpdateNotice } from '../self-update/update-state';
 import { createShutdown, installExitSignals } from '../shutdown';
 import { runConfig, runDaemonCommand, runLogin, runMigrate } from '../subcommands';
@@ -139,7 +139,7 @@ async function runTui(cmd: Extract<CliCommand, { kind: 'run' }>): Promise<void> 
 async function main(): Promise<void> {
   const cmd = parseArgs(process.argv.slice(2));
   const program = compiledProgram();
-  if (program) { await recordProgram(marcodeHome(), program, APP_VERSION).catch(() => { /* only the extension reads it */ }); }
+  if (program && namesTheProgram(cmd)) { await recordProgram(marcodeHome(), program, APP_VERSION).catch(() => { /* only the extension reads it */ }); }
   if (startsUpdateCheck(cmd)) { await maybeUpdateInBackground(marcodeHome()); }
   if (cmd.kind === 'run') { await runTui(cmd); return; }
   try {

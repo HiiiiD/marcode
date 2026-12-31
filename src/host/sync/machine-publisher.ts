@@ -14,7 +14,10 @@ export interface MachinePublisherDeps {
   /** Runs before each look, so checkouts opened since are included. */
   refresh?: () => Promise<void>;
   everyMs?: number;
+  now?: () => number;
 }
+
+const DAY_MS = 24 * 60 * 60_000;
 
 const isDirectory = (dir: string): Promise<boolean> => fs.stat(dir).then((s) => s.isDirectory(), () => false);
 
@@ -67,7 +70,8 @@ export class MachinePublisher {
     }
     if (this.disposed) { return; }
     const payload: MachineInfoPayload = { type: 'machine-info', v: 1, acceptsWork: config.sync.acceptWork, providers, projects };
-    const fingerprint = JSON.stringify([creds.deviceId, payload]);
+    // The day too: a device on an older build skips the record for good, and would never hear it after updating.
+    const fingerprint = JSON.stringify([creds.deviceId, payload, Math.floor((this.deps.now ?? Date.now)() / DAY_MS)]);
     if (state.machineFingerprint() === fingerprint) { return; }
     state.enqueue(payload);
     state.setMachineFingerprint(fingerprint);

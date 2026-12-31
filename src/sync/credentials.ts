@@ -31,6 +31,11 @@ export async function readCredentials(home: string): Promise<SyncCredentials | u
   }
 }
 
+/** Only when the file is really gone: one that cannot be read for a moment says nothing about sync being left. */
+export async function hasCredentials(home: string): Promise<boolean> {
+  return fs.access(credentialsPath(home)).then(() => true, (err: NodeJS.ErrnoException) => err.code !== 'ENOENT');
+}
+
 /** Written with 0600 then chmod-ed, as `daemon.json` is: the file holds the device token and every sync key. */
 export async function writeCredentials(home: string, creds: SyncCredentials): Promise<void> {
   const file = credentialsPath(home);

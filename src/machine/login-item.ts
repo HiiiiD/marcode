@@ -9,7 +9,7 @@ export interface LoginItemSpec { program: string; home?: string }
 export interface LoginItem { install(spec: LoginItemSpec): Promise<void>; remove(): Promise<void>; installed(): Promise<boolean> }
 export type Exec = (command: string, args: string[]) => Promise<{ ok: boolean; err: string }>;
 export interface LoginItemDeps {
-  platform?: NodeJS.Platform; userHome?: string; uid?: number; exec?: Exec; start?: (program: string, args: string[]) => void;
+  platform?: NodeJS.Platform; userHome?: string; uid?: number; exec?: Exec; start?: (program: string, args: string[]) => void; retryMs?: number;
 }
 
 /** The listener's "start me again"; a clean exit means it is not wanted any more. */
@@ -70,6 +70,7 @@ Description=Marcode: lets your other devices reach this machine
 ExecStart=${quoted(program)} machine serve
 ${home ? `Environment=${quoted(`MARCODE_HOME=${home}`)}\n` : ''}Restart=on-failure
 RestartSec=5
+KillMode=process
 
 [Install]
 WantedBy=default.target
@@ -78,7 +79,7 @@ WantedBy=default.target
 const exists = (file: string): Promise<boolean> => fs.access(file).then(() => true, () => false);
 
 export function loginItem(deps: LoginItemDeps = {}): LoginItem {
-  const { platform = process.platform, userHome = os.homedir(), uid = process.getuid?.() ?? 0, exec = run, start = startDetached } = deps;
+  const { platform = process.platform, userHome = os.homedir(), uid = process.getuid?.() ?? 0, exec = run, start = startDetached, retryMs = 500 } = deps;
   const must = async (command: string, args: string[]): Promise<void> => {
     const result = await exec(command, args);
     if (!result.ok) { throw new Error(result.err || `${command} failed`); }
@@ -110,7 +111,14 @@ export function loginItem(deps: LoginItemDeps = {}): LoginItem {
       install: (spec) => undoOnFailure(item, async () => {
         await writeFileAtomic(file, plist(spec));
         await exec('launchctl', ['bootout', `${domain}/${LABEL}`]);
-        await must('launchctl', ['bootstrap', domain, file]);
+        // Refused while launchd is still stopping the one `bootout` ended.
+        const bootstrap = () => exec('launchctl', ['bootstrap', domain, file]);
+        let started = await bootstrap();
+        for (let left = 20; !started.ok && left > 0; left--) {
+          await new Promise((r) => setTimeout(r, retryMs));
+          started = await bootstrap();
+        }
+        if (!started.ok) { throw new Error(started.err || 'launchctl failed'); }
       }),
       remove: async () => {
         if (!(await exists(file))) { return; }
