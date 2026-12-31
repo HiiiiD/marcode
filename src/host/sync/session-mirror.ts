@@ -82,9 +82,9 @@ export class SessionMirror {
     }
   }
 
-  async applyMachine(deviceId: string, { acceptsWork, providers, projects }: MachineInfo): Promise<void> {
+  async applyMachine(deviceId: string, { acceptsWork, providers, projects, commands }: MachineInfo): Promise<void> {
     const machines = await readMachines(this.root);
-    await writeFileAtomic(path.join(this.root, MACHINES_FILE), JSON.stringify({ ...machines, [deviceId]: { acceptsWork, providers, projects } }));
+    await writeFileAtomic(path.join(this.root, MACHINES_FILE), JSON.stringify({ ...machines, [deviceId]: { acceptsWork, providers, projects, commands } }));
   }
 
   private owners: OwnerRecord[] | undefined;

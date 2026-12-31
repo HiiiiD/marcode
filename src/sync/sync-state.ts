@@ -1,5 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import type { DigestMeta } from '../memory/types';
+import type { CommandReplyPayload } from './command-records';
 import { openPlainDatabase, type SqlDb } from '../memory/sqlite-driver';
 
 type PublishedKey = Pick<DigestMeta, 'forUpdatedAt' | 'source' | 'summarizerVersion'>;
@@ -20,6 +21,7 @@ export class SyncState {
       CREATE TABLE IF NOT EXISTS last_checkout (projectId TEXT PRIMARY KEY, root TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS checkouts (projectId TEXT PRIMARY KEY, root TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS machine_pub (id INTEGER PRIMARY KEY CHECK (id = 1), fingerprint TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS commands (commandId TEXT PRIMARY KEY, claimedAt INTEGER NOT NULL, reply TEXT);
       CREATE TABLE IF NOT EXISTS thread_pub (sessionId TEXT NOT NULL, name TEXT NOT NULL, generation INTEGER NOT NULL, offset INTEGER NOT NULL, PRIMARY KEY (sessionId, name));
       CREATE TABLE IF NOT EXISTS session_pub (sessionId TEXT PRIMARY KEY, rev INTEGER NOT NULL DEFAULT 0, fingerprint TEXT, backfilled INTEGER NOT NULL DEFAULT 0);
     `);
@@ -159,6 +161,25 @@ export class SyncState {
 
   setMachineFingerprint(value: string): void {
     this.db.prepare('INSERT INTO machine_pub (id, fingerprint) VALUES (1, ?) ON CONFLICT(id) DO UPDATE SET fingerprint = excluded.fingerprint').run(value);
+  }
+
+  /** True for the one caller, in any process, that may run this command. A day outlives every expiry and retry. */
+  claimCommand(commandId: string): boolean {
+    this.db.prepare('DELETE FROM commands WHERE claimedAt < ?').run(Date.now() - 24 * 60 * 60_000);
+    return this.db.prepare('INSERT OR IGNORE INTO commands (commandId, claimedAt) VALUES (?, ?) RETURNING commandId').get(commandId, Date.now()) !== undefined;
+  }
+
+  commandReply(commandId: string): CommandReplyPayload | undefined {
+    const row = this.db.prepare('SELECT reply FROM commands WHERE commandId = ?').get(commandId) as { reply: string | null } | undefined;
+    return row?.reply ? JSON.parse(row.reply) as CommandReplyPayload : undefined;
+  }
+
+  commandClaimedAt(commandId: string): number | undefined {
+    return (this.db.prepare('SELECT claimedAt FROM commands WHERE commandId = ?').get(commandId) as { claimedAt: number } | undefined)?.claimedAt;
+  }
+
+  setCommandReply(reply: CommandReplyPayload): void {
+    this.db.prepare('UPDATE commands SET reply = ? WHERE commandId = ?').run(JSON.stringify(reply), reply.commandId);
   }
 
   close(): void {

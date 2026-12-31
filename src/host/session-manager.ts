@@ -2875,7 +2875,8 @@ export class SessionManager implements SessionSink {
     if (old) { await old.dispose(); this.live.delete(id); }
     const provider = this.providers.get(input.state.providerId);
     if (!provider) { throw new Error(`Unknown provider: ${input.state.providerId}`); }
-    const { remote: _remote, ...state } = input.state;
+    // Its parked messages and open approvals belong to the device it came from, which may already have run them.
+    const { remote: _remote, queued: _queued, waitingOn: _waitingOn, ...state } = input.state;
     this.store.clearForeign(id);
     // Listed as this host's before the first write: the publisher only sends a session it can see is ours.
     this.meta.set(id, state as SessionState);

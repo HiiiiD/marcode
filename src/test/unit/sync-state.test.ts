@@ -22,6 +22,18 @@ suite('SyncState', () => {
     s.close();
   });
 
+  test('a command is claimed once, by whichever host asks first, and its reply is kept', async () => {
+    const file = await dbPath();
+    const x = new SyncState(file);
+    const y = new SyncState(file);
+    assert.deepStrictEqual([x.claimCommand('a'), y.claimCommand('a'), x.claimCommand('a'), y.claimCommand('b')], [true, false, false, true]);
+    assert.strictEqual(y.commandReply('a'), undefined);
+    const reply = { type: 'command-reply', v: 1, commandId: 'a', to: 'd', sessionId: 's', ok: true } as const;
+    x.setCommandReply(reply);
+    assert.deepStrictEqual(y.commandReply('a'), reply);
+    x.close(); y.close();
+  });
+
   test('checkouts keep the newest root per project', async () => {
     const s = new SyncState(await dbPath());
     s.recordCheckout('p2', '/b');
