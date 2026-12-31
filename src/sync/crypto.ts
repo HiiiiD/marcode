@@ -107,6 +107,16 @@ export function decryptRecord(rec: { nonce: string; ciphertext: string }, key: s
   return gcmDecrypt(Buffer.from(key, 'base64'), Buffer.from(rec.nonce, 'base64'), Buffer.from(rec.ciphertext, 'base64'), aadOf(aad));
 }
 
+/** One chunk of a blob, as raw bytes: what it belongs to and where in it goes into the AAD, so chunks cannot be moved around. */
+export function encryptChunk(plain: Buffer, key: string, label: string): Buffer {
+  const { nonce, body } = gcmEncrypt(Buffer.from(key, 'base64'), plain, Buffer.from(label));
+  return Buffer.concat([nonce, body]);
+}
+
+export function decryptChunk(raw: Buffer, key: string, label: string): Buffer | undefined {
+  return gcmDecrypt(Buffer.from(key, 'base64'), raw.subarray(0, NONCE), raw.subarray(NONCE), Buffer.from(label));
+}
+
 function mac(key: string, message: string): Buffer {
   return createHmac('sha256', Buffer.from(key, 'base64')).update(message).digest();
 }

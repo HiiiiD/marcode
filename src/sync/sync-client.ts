@@ -1,8 +1,9 @@
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import type { DeviceRow, OwnerRecord, ServedRecord, SyncEvent } from './api-types';
+import { BLOB_CHUNK, BLOB_LIMIT, type BlobRef } from './blobs';
 import type { SyncCredentials } from './credentials';
 import {
-  admissionTag, decryptRecord, encryptRecord, epochTag, generateDeviceKeys, generateSyncKey, unwrapWithSecret, wrapWithSecret,
+  admissionTag, decryptChunk, decryptRecord, encryptChunk, encryptRecord, epochTag, generateDeviceKeys, generateSyncKey, unwrapWithSecret, wrapWithSecret,
 } from './crypto';
 import { readEvents } from './event-stream';
 import { isUnreachable, request, type Reply } from './http';
@@ -22,6 +23,7 @@ export interface SyncClientOptions { fetch?: typeof fetch; random?: () => number
 const ENVELOPE_VERSION = 1;
 const PAIRING_TTL_SEC = 900;
 const PUSH_ATTEMPTS = 3;
+const BLOB_TIMEOUT_MS = 60_000;
 const ROTATE_ATTEMPTS = 5;
 // The server pings every 25 s; three missed pings means the connection is dead even if TCP never said so.
 const IDLE_MS = 75_000;
@@ -31,6 +33,9 @@ type KeyState = { keys: Array<{ epoch: number; sealed: string; tag: string }>; h
 const fail = <T>(error: string): Result<T> => ({ ok: false, error });
 const asResult = <T>(reply: Reply, value: (json: Record<string, unknown>) => T): Result<T> =>
   (reply.ok ? { ok: true, value: value(reply.json) } : reply);
+
+const blobLabel = (from: string, { id, epoch, chunks }: Pick<BlobRef, 'id' | 'epoch' | 'chunks'>, index: number): string =>
+  `blob:${from}:${id}:${index}/${chunks}:${epoch}`;
 
 async function guarded<T>(work: () => Promise<Result<T>>): Promise<Result<T>> {
   try { return await work(); } catch (err) { return fail(err instanceof Error ? err.message : String(err)); }
@@ -304,6 +309,62 @@ export class SyncClient {
     } catch {
       return { ...base, unreadable: true };
     }
+  }
+
+  /** Whether this server keeps blobs: one from before them has nowhere to put unpushed work. */
+  async hasBlobs(): Promise<Result<boolean>> {
+    return asResult(await this.call('GET', '/v1/info'), (json) => json.blobs === true);
+  }
+
+  private async chunk(method: string, id: string, index: number, raw?: Buffer): Promise<Reply> {
+    let reply: Reply = { ok: false, error: 'not sent' };
+    for (let attempt = 0; attempt < PUSH_ATTEMPTS; attempt++) {
+      reply = await request(this.doFetch, this.creds.server, method, `/v1/blobs/${id}/${index}`, {
+        ...(raw ? { raw } : {}), token: this.creds.token, timeoutMs: this.timeoutMs ?? BLOB_TIMEOUT_MS,
+      });
+      if (reply.ok || reply.refused) { break; }
+    }
+    return reply;
+  }
+
+  /** Encrypted here in chunks; the server deletes it after seven days, or once the receiver says it is done. */
+  putBlob(bytes: Buffer): Promise<Result<BlobRef>> {
+    return guarded(async () => {
+      if (bytes.length > BLOB_LIMIT) { return { ok: false, error: 'too large', refused: true }; }
+      const { epoch, key } = newestKey(this.creds.syncKeys);
+      const id = randomBytes(16).toString('hex');
+      const chunks = Math.max(1, Math.ceil(bytes.length / BLOB_CHUNK));
+      for (let i = 0; i < chunks; i++) {
+        const plain = bytes.subarray(i * BLOB_CHUNK, (i + 1) * BLOB_CHUNK);
+        const reply = await this.chunk('PUT', id, i, encryptChunk(plain, key, blobLabel(this.creds.deviceId, { id, epoch, chunks }, i)));
+        if (!reply.ok) { void this.deleteBlob(id); return reply; }
+      }
+      return { ok: true, value: { id, epoch, chunks, bytes: bytes.length, sha256: createHash('sha256').update(bytes).digest('hex') } };
+    });
+  }
+
+  /** `from`: the device that put it there, which its chunks are bound to. */
+  getBlob(from: string, ref: BlobRef): Promise<Result<Buffer>> {
+    return guarded(async () => {
+      if (!this.creds.syncKeys.some((k) => k.epoch === ref.epoch)) { await this.refreshKeys(); }
+      const key = this.creds.syncKeys.find((k) => k.epoch === ref.epoch)?.key;
+      if (!key) { return fail('This device does not have the key for these files.'); }
+      const parts: Buffer[] = [];
+      for (let i = 0; i < ref.chunks; i++) {
+        const reply = await this.chunk('GET', ref.id, i);
+        if (!reply.ok) { return reply.status === 404 ? fail('The files are no longer on the sync server.') : reply; }
+        const plain = reply.bytes && decryptChunk(reply.bytes, key, blobLabel(from, ref, i));
+        if (!plain) { return fail('The files from the sync server could not be read.'); }
+        parts.push(plain);
+      }
+      const bytes = Buffer.concat(parts);
+      const whole = bytes.length === ref.bytes && createHash('sha256').update(bytes).digest('hex') === ref.sha256;
+      return whole ? { ok: true, value: bytes } : fail('The files from the sync server are damaged.');
+    });
+  }
+
+  async deleteBlob(id: string): Promise<Result<void>> {
+    return asResult(await this.call('DELETE', `/v1/blobs/${id}`), () => undefined);
   }
 
   async owners(): Promise<Result<OwnerRecord[]>> {
