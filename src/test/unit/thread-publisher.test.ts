@@ -37,7 +37,7 @@ suite('ThreadPublisher', () => {
   test('a turn end uploads the thread from the start, then only what was appended', async () => {
     const r = await rig();
     await fs.writeFile(r.file, 'a'.repeat(1000));
-    assert.deepStrictEqual(await r.pub.turnEnded('s1'), { generation: 1, bytes: 1000 });
+    assert.deepStrictEqual(await r.pub.turnEnded('s1'), { generation: 1, bytes: 1000, name: 'tok.jsonl' });
     await fs.appendFile(r.file, 'b'.repeat(10 * 1024));
     await r.pub.turnEnded('s1');
     const all = r.chunks();
@@ -50,7 +50,7 @@ suite('ThreadPublisher', () => {
     await fs.writeFile(r.file, 'a'.repeat(1000));
     await r.pub.turnEnded('s1');
     await fs.writeFile(r.file, 'c'.repeat(10));
-    assert.deepStrictEqual(await r.pub.turnEnded('s1'), { generation: 2, bytes: 10 });
+    assert.deepStrictEqual(await r.pub.turnEnded('s1'), { generation: 2, bytes: 10, name: 'tok.jsonl' });
     assert.deepStrictEqual(r.chunks().at(-1) && [r.chunks().at(-1)!.offset, r.chunks().at(-1)!.generation], [0, 2]);
   });
 
@@ -60,7 +60,7 @@ suite('ThreadPublisher', () => {
     await r.pub.turnEnded('s1');
     r.sync.restartThreads('s1');
     await fs.writeFile(r.file, 'b'.repeat(2000));
-    assert.deepStrictEqual(await r.pub.turnEnded('s1'), { generation: 2, bytes: 2000 });
+    assert.deepStrictEqual(await r.pub.turnEnded('s1'), { generation: 2, bytes: 2000, name: 'tok.jsonl' });
     assert.deepStrictEqual(r.chunks().at(-1) && [r.chunks().at(-1)!.offset, r.chunks().at(-1)!.generation], [0, 2]);
   });
 

@@ -43,6 +43,7 @@ export interface MoveServiceDeps {
   excluded?: string[];
   /** The checkout a session was handed off from, as it was then. */
   leftFrom?: (id: SessionId) => Original | undefined;
+  warn?: (message: string) => void;
 }
 
 export interface Offer { sessionId: SessionId; from: string; offerId: string; prompt: string; cancelTurn: boolean }
@@ -67,7 +68,7 @@ export class MoveService {
     this.arrivals = new Arrivals({
       manager: deps.manager, state: deps.state, mirrorRoot: deps.mirrorRoot, workspace: deps.workspace, lock: this.lock,
       client: async () => { const creds = await readCredentials(deps.home); return creds && this.client(creds); },
-      allowBypass: deps.allowBypass, ...(deps.retryMs !== undefined ? { retryMs: deps.retryMs } : {}),
+      allowBypass: deps.allowBypass, ...(deps.warn ? { warn: deps.warn } : {}), ...(deps.retryMs !== undefined ? { retryMs: deps.retryMs } : {}),
     });
   }
 
@@ -84,8 +85,9 @@ export class MoveService {
     const checkouts = row.projectId ? await checkoutsFor(row.projectId, this.deps.roots(), this.deps.projects) : [];
     const chosen = defaultCheckout(checkouts, remote.branch, row.projectId ? this.deps.state.lastCheckout(row.projectId) : undefined);
     const back = await this.returns.find(id);
+    const blocked = remote.online ? await back?.whyNot() : undefined;
     const base = {
-      id, checkouts, ...(back ? { back: { root: back.original.root, ...(back.why && remote.online ? { blocked: back.why } : {}) } } : {}), ...(chosen ? { defaultRoot: chosen.root } : {}), ...(remote.branch ? { branch: remote.branch } : {}),
+      id, checkouts, ...(back ? { back: { root: back.original.root, ...(blocked ? { blocked } : {}) } } : {}), ...(chosen ? { defaultRoot: chosen.root } : {}), ...(remote.branch ? { branch: remote.branch } : {}),
       thread: provider?.importThread ? 'restored' as const : 'restarted' as const, ownerName: remote.deviceName, lastSeenAt: remote.lastSeenAt,
     };
     if (!provider) { return { ...base, mode: 'unavailable', reason: `This device has no ${row.providerId} provider, so the session cannot run here.` }; }
@@ -166,13 +168,11 @@ export class MoveService {
       const reply = await this.awaitReply(requestId, row);
       if (!reply.ok) { a.requestId = ''; throw new MoveFailed(reply.reason); }
       onStatus({ state: 'waiting', step: 'transcript' });
-      await this.awaitMirror(row, reply.lastRev, reply.thread?.generation);
+      await this.awaitMirror(row, reply.lastRev, reply.thread);
       this.arrivals.save(a, { expect: reply.epoch ?? await this.ownerEpoch(id), baseRev: reply.lastRev });
       if (reply.code && main) {
         onStatus({ state: 'waiting', step: 'code' });
-        // Looked at again: the other device may have taken its time.
-        const why = back && await this.returns.whyNot(back.original);
-        await this.arrivals.land(a, main, reply.code, row.remote!.deviceName, back && { original: back.original, main, ...(why ? { why } : {}) });
+        await this.arrivals.land(a, main, reply.code, row.remote!.deviceName, back);
       } else {
         this.arrivals.save(a, { root: await this.targetRoot(row, ask.target) });
       }
@@ -281,14 +281,16 @@ export class MoveService {
     return reply;
   }
 
-  private async awaitMirror(row: SessionState, lastRev: number, generation: number | undefined): Promise<void> {
+  private async awaitMirror(row: SessionState, lastRev: number, thread: { generation: number; name?: string } | undefined): Promise<void> {
     const deviceId = row.remote!.deviceId;
     const ready = await this.until(this.deps.mirrorTimeoutMs ?? 2 * 60_000, async () => {
       const mirrored = (await readRemoteRoster(this.deps.mirrorRoot)).rows.find((r) => r.deviceId === deviceId && r.state.id === row.id);
       if (!mirrored || mirrored.rev < lastRev) { return undefined; }
-      if (generation === undefined) { return true; }
+      if (!thread) { return true; }
       const files = await readThread(this.deps.mirrorRoot, deviceId, row.id);
-      return files?.every((f) => f.generation >= generation) ? true : undefined;
+      // Files of threads it had before stay in the mirror as they were.
+      const sent = thread.name === undefined ? files : files?.filter((f) => f.name === thread.name);
+      return sent && sent.length > 0 && sent.every((f) => f.generation >= thread.generation) ? true : undefined;
     });
     if (!ready) { throw new MoveFailed(`The transcript from ${row.remote!.deviceName} did not arrive in time.`); }
   }

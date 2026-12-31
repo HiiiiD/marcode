@@ -15,6 +15,7 @@ export function HandoffStrip({ session, id }: { session: SessionSummary; id?: st
     return (
       <Strip text={back.text} failed={back.failed}>
         <Button id={moveBackButtonId(session.id)} variant="outline" size="xs" onClick={() => openMoveBack(session.id)}>{back.failed ? "Try again" : "Show"}</Button>
+        {back.failed && <Button variant="ghost" size="xs" onClick={() => openMoveBack(undefined)}>Dismiss</Button>}
       </Strip>
     );
   }

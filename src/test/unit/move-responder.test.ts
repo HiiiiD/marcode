@@ -162,7 +162,7 @@ suite('MoveResponder', function () {
     await r.ask();
     await until(() => r.replies().length === 1);
     const [reply] = r.replies();
-    assert.deepStrictEqual(reply.ok && reply.thread, { generation: 1, bytes: 8 });
+    assert.deepStrictEqual(reply.ok && reply.thread, { generation: 1, bytes: 8, name: 'tok.jsonl' });
   });
 
   test('a second request for a session already handed over is refused at once', async () => {

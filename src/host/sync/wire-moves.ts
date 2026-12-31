@@ -25,7 +25,7 @@ import { ThreadPublisher } from './thread-publisher';
 export function wireMoves(deps: {
   manager: SessionManager; stores: { state: SyncState; mirrorRoot: string }; creds: SyncCredentials; home: string;
   sessions: SessionPublisher; providers: Map<string, AgentProvider>; projects: ProjectResolver; roots: () => string[];
-  excluded: string[]; takeOverAfterMinutes: number; pollMs?: number; hostKind: LeaseHost; workspace: string; reveal: (id: string) => Promise<void>;
+  excluded: string[]; takeOverAfterMinutes: number; pollMs?: number; hostKind: LeaseHost; workspace: string; reveal: (id: string) => Promise<void>; warn: (message: string) => void;
 }): { resume(): Promise<void>; /** Sessions on their way in or out. */ active(): number; dispose(): Promise<void> } {
   const { manager, stores, creds } = deps;
   const publishable = (id: string) => manager.publishableSession(id);
@@ -64,7 +64,7 @@ export function wireMoves(deps: {
   };
   const moves = new MoveService({
     manager, state: stores.state, home: deps.home, mirrorRoot: stores.mirrorRoot, roots: deps.roots, projects: deps.projects, excluded: deps.excluded,
-    leftFrom: (id) => handedOff.marks().get(id)?.code, hostKind: deps.hostKind, workspace: deps.workspace, allowBypass: async () => (await settings()).allowBypass,
+    warn: deps.warn, leftFrom: (id) => handedOff.marks().get(id)?.code, hostKind: deps.hostKind, workspace: deps.workspace, allowBypass: async () => (await settings()).allowBypass,
     takeOverAfterMs: deps.takeOverAfterMinutes * 60_000, ...(deps.pollMs !== undefined ? { pollMs: deps.pollMs } : {}),
   });
   manager.setMoveService(moves);

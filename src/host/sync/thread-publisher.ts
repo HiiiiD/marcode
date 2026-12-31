@@ -14,6 +14,9 @@ export interface ThreadPublisherDeps {
   excluded: string[];
 }
 
+/** The last file sent; anything before it in the stream has arrived when this one has. */
+export interface SentThread { generation: number; bytes: number; name: string }
+
 /**
  * Uploads a session's native agent thread at every turn end, so a take over finds it even when the owner
  * died. Only the bytes past the last upload go up, unless the file shrank (a rewrite): then a new generation.
@@ -23,7 +26,7 @@ export class ThreadPublisher {
 
   constructor(private readonly deps: ThreadPublisherDeps) {}
 
-  turnEnded(id: SessionId): Promise<{ generation: number; bytes: number } | undefined> {
+  turnEnded(id: SessionId): Promise<SentThread | undefined> {
     const next = (this.chains.get(id) ?? Promise.resolve()).then(() => this.upload(id)).catch((err: unknown) => {
       console.error('[mar-code] sync: could not upload the agent thread of', id, err);
       return undefined;
@@ -45,13 +48,13 @@ export class ThreadPublisher {
     }
   }
 
-  private async upload(id: SessionId): Promise<{ generation: number; bytes: number } | undefined> {
+  private async upload(id: SessionId): Promise<SentThread | undefined> {
     const state = this.deps.publishable(id);
     if (!state || !isShareableProject(state.projectId, this.deps.excluded)) { return undefined; }
     const provider = this.deps.providers.get(state.providerId);
     const token = provider && state.resumeTokens[threadKey(provider.id, provider.threadScope, state.cwd)];
     if (!provider?.threadFiles || !token) { return undefined; }
-    let result: { generation: number; bytes: number } | undefined;
+    let result: SentThread | undefined;
     for (const file of await provider.threadFiles({ resumeToken: token, cwd: state.cwd })) {
       const name = path.basename(file);
       const bytes = await fs.readFile(file);
@@ -63,7 +66,7 @@ export class ThreadPublisher {
         this.deps.state.enqueue(chunk);
       }
       this.deps.state.setThreadOffset(id, name, { generation, offset: bytes.length });
-      result = { generation, bytes: bytes.length };
+      result = { generation, bytes: bytes.length, name };
     }
     return result;
   }

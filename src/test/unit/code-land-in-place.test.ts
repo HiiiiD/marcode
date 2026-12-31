@@ -220,6 +220,50 @@ suite('updating the checkout a session left', function () {
     assert.deepStrictEqual(await look(t.here), t.before);
   });
 
+  test('a write that fails halfway puts the edited file back', async () => {
+    const t = await trip(async (there) => { await write(there, 'README.md', 'there\n'); await write(there, 'a.txt', 'a\n'); });
+    const git = gitIn(t.here);
+    const placed = await t.land(() => {
+      // Fails once, after git has already removed the old file.
+      const flag = path.join(t.laptop, '.git', 'once');
+      writeFileSync(flag, '');
+      git('config', 'filter.once.smudge', `sh -c 'if test -f "${flag}"; then rm "${flag}"; exit 1; fi; cat'`);
+      git('config', 'filter.once.clean', 'cat');
+      git('config', 'filter.once.required', 'true');
+      writeFileSync(path.join(t.laptop, '.git', 'info', 'attributes'), 'README.md filter=once\n');
+    });
+    assert.strictEqual(placed.ok, false);
+    assert.deepStrictEqual([await fs.readFile(path.join(t.here, 'README.md'), 'utf8'), await exists(t.here, 'a.txt')], ['one\nedited here\n', false]);
+  });
+
+  test('files hidden from git, or a git command at work, leave the checkout alone', async () => {
+    for (const flag of ['--skip-worktree', '--assume-unchanged']) {
+      const t = await trip(async (there) => { await write(there, 'a.txt', 'a\n'); });
+      gitIn(t.here)('update-index', flag, 'both.txt');
+      await write(t.here, 'both.txt', 'private\n');
+      assert.deepStrictEqual(await t.land(), { ok: false, reason: 'laptop hides files from git (sparse checkout, skip-worktree)' });
+      assert.strictEqual(gitIn(t.here)('status', '--porcelain', '--', 'both.txt'), '');
+    }
+    const t = await trip(async (there) => { await write(there, 'a.txt', 'a\n'); });
+    writeFileSync(path.join(t.here, '.git', 'index.lock'), '');
+    const placed = await t.land();
+    assert.match(placed.ok ? '' : placed.reason, /git command/);
+    assert.strictEqual(await exists(t.here, 'a.txt'), false);
+  });
+
+  test('an ignored file that turns up at the last moment is not overwritten', async () => {
+    const t = await trip(async (there) => { await write(there, '.gitignore', ''); await write(there, '.env', 'theirs\n'); commitAll(there, 'env'); });
+    const placed = await t.land(() => { writeFileSync(path.join(t.here, '.env'), 'mine\n'); });
+    assert.strictEqual(placed.ok, false);
+    assert.strictEqual(await fs.readFile(path.join(t.here, '.env'), 'utf8'), 'mine\n');
+  });
+
+  test('everything pushed over there comes back too', async () => {
+    const t = await trip(async (there) => { await write(there, 'a.txt', 'a\n'); commitAll(there, 'pushed'); gitIn(there)('push', '-q', 'origin', 'HEAD:refs/heads/pushed'); });
+    assert.strictEqual((await t.land()).ok, true);
+    assert.deepStrictEqual([gitIn(t.here)('log', '-1', '--format=%s').trim(), gitIn(t.here)('status', '--porcelain')], ['pushed', '']);
+  });
+
   test('what is kept goes after two weeks', async () => {
     const { dirs: [root] } = await originAndClones(['laptop']);
     const git = gitIn(root);

@@ -113,5 +113,5 @@ export function moveMessage(panel: MovePanel, choice: MoveChoice): WebviewToHost
 export function moveBackStrip(slice: MoveSlice | undefined, id: SessionId): { text: string; failed?: true } | undefined {
   if (slice?.id !== id || !slice.status) { return undefined; }
   if (slice.status.state === 'waiting') { return { text: `Moving back from ${slice.panel.ownerName}…` }; }
-  return slice.status.state === 'failed' ? { text: `Not moved back. ${slice.status.reason}`, failed: true } : undefined;
+  return slice.status.state === 'failed' ? { text: `Moving back did not finish. ${slice.status.reason}`, failed: true } : undefined;
 }

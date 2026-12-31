@@ -18,8 +18,8 @@ export interface ReturnTargetDeps {
   leftFrom: (id: string) => Original | undefined;
 }
 
-/** The checkout a session was handed off from, `main` the repository it belongs to. `why` its code cannot go back into it. */
-export interface ReturnTarget { original: Original; main: string; why?: string }
+/** The checkout a session was handed off from, `main` the repository it belongs to. `whyNot`: why its code cannot go back into it, as of now. */
+export interface ReturnTarget { original: Original; main: string; whyNot: () => Promise<string | undefined> }
 
 const real = (file: string): Promise<string> => fs.realpath(file).catch(() => path.resolve(file));
 
@@ -34,11 +34,10 @@ export class ReturnTargets {
     const list = await git(original.root, ['worktree', 'list', '--porcelain']);
     const main = list.ok ? /^worktree (.*)$/m.exec(list.out)?.[1] : undefined;
     if (!main) { return undefined; }
-    const why = await this.whyNot(original);
-    return { original, main: path.resolve(main), ...(why ? { why } : {}) };
+    return { original, main: path.resolve(main), whyNot: () => this.whyNot(original) };
   }
 
-  async whyNot(original: Original): Promise<string | undefined> {
+  private async whyNot(original: Original): Promise<string | undefined> {
     const name = await this.busyIn(original.root);
     return name ? `${name} is working in ${path.basename(original.root)}` : whyNotInPlace(original);
   }

@@ -11,10 +11,12 @@ import { snapshotTree } from './snapshot';
 import { dropRefs, objectAt, unpack } from './unpack';
 
 export type Original = CodeInfo & { root: string };
-type Placed = { ok: true; undo: InPlace } | { ok: false; reason: string };
+/** `kept`: the ref with what the user had changed meanwhile, when that had to be taken out of their files. */
+type Placed = { ok: true; undo: InPlace } | { ok: false; reason: string; kept?: string };
 
 const branchOf = async (root: string): Promise<string | undefined> => (await runGit(root, ['branch', '--show-current'])).out.trim() || undefined;
 const headRef = (branch: string | undefined): string => (branch ? `refs/heads/${branch}` : 'HEAD');
+const exists = (file: string): Promise<boolean> => fs.lstat(file).then(() => true, () => false);
 const listed = (paths: string[]): string => paths.map((p) => `${p}\0`).join('');
 
 async function must(root: string, args: string[], opts: { env?: Record<string, string>; input?: string } = {}): Promise<string> {
@@ -22,6 +24,8 @@ async function must(root: string, args: string[], opts: { env?: Record<string, s
   if (!run.ok) { throw new Error(run.err); }
   return run.out.trim();
 }
+
+const gitPath = (root: string, name: string): Promise<string> => must(root, ['rev-parse', '--path-format=absolute', '--git-path', name]);
 
 async function withTmp<T>(work: (tmp: string) => Promise<T>): Promise<T> {
   const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'marcode-place-'));
@@ -31,7 +35,7 @@ async function withTmp<T>(work: (tmp: string) => Promise<T>): Promise<T> {
 /** A throwaway index that says the checkout holds `tree`, and knows which files really do. */
 async function indexFor(root: string, tmp: string, tree: string): Promise<{ GIT_INDEX_FILE: string }> {
   const env = { GIT_INDEX_FILE: path.join(tmp, `index-${randomBytes(6).toString('hex')}`) };
-  await fs.copyFile(await must(root, ['rev-parse', '--path-format=absolute', '--git-path', 'index']), env.GIT_INDEX_FILE).catch(() => { /* none yet */ });
+  await fs.copyFile(await gitPath(root, 'index'), env.GIT_INDEX_FILE).catch(() => { /* none yet */ });
   // On top of the copy, so files that are the same need not be read again.
   await must(root, ['read-tree', '--reset', tree], { env });
   await runGit(root, ['update-index', '-q', '--refresh'], { env });
@@ -56,7 +60,7 @@ async function inTheWay(root: string, list: Change[]): Promise<string | undefine
   const going = new Set(list.filter((c) => c.after.mode === NONE).map((c) => c.path));
   const nested = await nestedRepos(root);
   for (const { path: file } of list.filter((c) => c.before.mode === NONE)) {
-    if (nested.some((dir) => file.startsWith(dir)) || await fs.lstat(path.join(root, file)).then(() => true, () => false)) { return file; }
+    if (nested.some((dir) => file.startsWith(dir)) || await exists(path.join(root, file))) { return file; }
     const parents = file.split('/').slice(0, -1).map((_, i, all) => all.slice(0, i + 1).join('/'));
     for (const parent of parents) {
       const stat = await fs.lstat(path.join(root, parent)).catch(() => undefined);
@@ -74,22 +78,26 @@ export async function whyNotInPlace(original: Original): Promise<string | undefi
   if (!top || await fs.realpath(top) !== await fs.realpath(root)) { return `${folder} is gone`; }
   if (await branchOf(root) !== branch) { return `${folder} is on another branch now`; }
   if (await objectAt(root, 'HEAD') !== head) { return `${folder} has other commits now`; }
+  if (await exists(await gitPath(root, 'index.lock'))) { return `another git command is running in ${folder}`; }
+  // Updating the index would forget those marks, and with them what the user keeps out of git's sight.
+  if (/^[a-zS] /m.test((await runGit(root, ['ls-files', '-v'])).out)) { return `${folder} hides files from git (sparse checkout, skip-worktree)`; }
   if (await carryRefusal(root) !== undefined) { return `${folder} is in the middle of something else`; }
   return await withTmp((tmp) => snapshotTree(root, tmp)) === tree ? undefined : `files in ${folder} have changed since`;
 }
 
 /** Puts returned code into the checkout it left, which is as it was whenever this says no. */
-export async function landInPlace({ original, bundle, code, note }: {
-  original: Original; bundle: Buffer; code: CodeInfo; note: (undo: InPlace) => void;
+export async function landInPlace({ original, bundle, code, note, whyNot = () => whyNotInPlace(original) }: {
+  original: Original; bundle: Buffer; code: CodeInfo; note: (undo: InPlace) => void; whyNot?: () => Promise<string | undefined>;
 }): Promise<Placed> {
   const { root, branch, head, tree } = original;
   const ref = `refs/marcode/in/${randomBytes(8).toString('hex')}`;
   let undo: InPlace | undefined;
+  let written = false;
   try {
     const unpacked = await unpack(root, bundle, code, ref);
     if (!unpacked.ok) { return unpacked; }
     // After the download: that is when it has to be true.
-    const why = await whyNotInPlace(original);
+    const why = await whyNot();
     if (why) { return { ok: false, reason: why }; }
     if (!(await runGit(root, ['merge-base', '--is-ancestor', head, code.head])).ok) { return { ok: false, reason: 'the work there no longer builds on the commit it left with' }; }
     const list = await changes(root, tree, code.tree);
@@ -104,8 +112,13 @@ export async function landInPlace({ original, bundle, code, note }: {
         kept: await keep(root, { head, tree, index }),
       };
       note(undo);
-      // Refuses, before it touches anything, when a file it would change is no longer the one looked at above.
-      await must(root, ['read-tree', '-m', '-u', tree, code.tree], { env });
+      // Again, as late as possible: git overwrites a file it ignores without asking.
+      const late = await inTheWay(root, list);
+      if (late) { throw new Error(`${late} is already here and is not in git`); }
+      const moved = await runGit(root, ['read-tree', '-m', '-u', tree, code.tree], { env });
+      // Git looks at every file before it writes any: this is a file that is no longer the one seen above.
+      written = !/not uptodate|would be (overwritten|removed)/.test(moved.err);
+      if (!moved.ok) { throw new Error(moved.err); }
       await putBackIgnored(root, tmp, list, tree);
       await must(root, ['update-ref', '-m', 'marcode: moved back', headRef(branch), code.head, head]);
       await must(root, ['read-tree', code.head]);
@@ -113,26 +126,17 @@ export async function landInPlace({ original, bundle, code, note }: {
       return { ok: true as const, undo };
     });
   } catch (err) {
-    if (undo && !await untouched(undo)) { await undoInPlace(undo); }
-    return { ok: false, reason: `updating ${path.basename(root)} failed: ${err instanceof Error ? err.message : String(err)}` };
+    const kept = undo && written ? await undoInPlace(undo) : undefined;
+    return { ok: false, reason: `updating ${path.basename(root)} failed: ${err instanceof Error ? err.message : String(err)}`, ...(kept ? { kept } : {}) };
   } finally {
     await dropRefs(root, ref);
   }
 }
 
-/** Git refuses before it writes anything: whatever is different here then is the user's. */
-async function untouched({ root, from, to }: InPlace): Promise<boolean> {
-  if (await objectAt(root, 'HEAD') !== from.head) { return false; }
-  const now = await withTmp((tmp) => snapshotTree(root, tmp));
-  if (now === undefined) { return false; }
-  const differs = new Set((await changes(root, now, to.tree)).map((c) => c.path));
-  return (await changes(root, from.tree, to.tree)).every((c) => differs.has(c.path));
-}
-
 /** What is staged, read from a copy: writing a tree from the real index would rewrite it. */
 async function indexTree(root: string, tmp: string): Promise<string> {
   const file = path.join(tmp, 'staged');
-  await fs.copyFile(await must(root, ['rev-parse', '--path-format=absolute', '--git-path', 'index']), file).catch(() => { /* nothing staged, ever */ });
+  await fs.copyFile(await gitPath(root, 'index'), file).catch(() => { /* nothing staged, ever */ });
   return must(root, ['write-tree'], { env: { GIT_INDEX_FILE: file } });
 }
 
@@ -147,13 +151,13 @@ async function putBackIgnored(root: string, tmp: string, list: Change[], tree: s
   await must(root, ['checkout-index', '-z', '--stdin'], { env, input: listed(ignored) });
 }
 
-/** Takes an update in place back, however far it got. Safe to repeat; what was edited here since is kept, never lost. */
-export async function undoInPlace(undo: InPlace): Promise<void> {
+/** Takes an update in place back, however far it got. Safe to repeat; what was edited here since goes to the ref this returns. */
+export async function undoInPlace(undo: InPlace): Promise<string | undefined> {
   const { root, branch, from, to } = undo;
   const head = await objectAt(root, 'HEAD');
   // Somebody went on from here: their work is worth more than the way back, and the kept ref still has it.
-  if (await branchOf(root) !== branch || (head !== from.head && head !== to.head)) { return; }
-  await withTmp(async (tmp) => {
+  if (await branchOf(root) !== branch || (head !== from.head && head !== to.head)) { return undefined; }
+  return withTmp(async (tmp) => {
     const now = await snapshotTree(root, tmp);
     if (now === undefined) { throw new Error(`${root} could not be read`); }
     const list = await changes(root, from.tree, to.tree);
@@ -161,17 +165,21 @@ export async function undoInPlace(undo: InPlace): Promise<void> {
     const here = await Promise.all(list.map(async (c) => ((await fs.lstat(path.join(root, c.path)).catch(() => undefined))?.isDirectory() === false ? [c.path] : [])));
     await must(root, ['update-index', '--add', '-z', '--stdin'], { env, input: listed(here.flat()) });
     const present = await must(root, ['write-tree'], { env });
-    if (present !== from.tree && present !== to.tree) { await keep(root, { head, tree: present, index: await indexTree(root, tmp) }); }
+    const edited = new Set((await changes(root, present, to.tree)).map((c) => c.path));
+    const mine = (await changes(root, present, from.tree)).some((c) => edited.has(c.path) && list.some((l) => l.path === c.path));
+    const kept = present !== from.tree && present !== to.tree ? await keep(root, { head, tree: present, index: await indexTree(root, tmp) }) : undefined;
     const wanted = { GIT_INDEX_FILE: path.join(tmp, 'wanted') };
     await must(root, ['read-tree', present], { env: wanted });
     await must(root, ['update-index', '--add', '--replace', '-z', '--index-info'], {
       env: wanted, input: listed(list.map((c) => `${c.before.mode === NONE ? '0' : c.before.mode} ${c.before.id}\t${c.path}`)),
     });
     await must(root, ['read-tree', '-m', '-u', present, await must(root, ['write-tree'], { env: wanted })], { env });
-    if (head !== to.head) { return; }
+    const told = mine ? kept : undefined;
+    if (head !== to.head) { return told; }
     await must(root, ['read-tree', from.index]);
     await runGit(root, ['update-index', '-q', '--refresh']);
     // Last: until then, doing all of this again finds the same start.
     await must(root, ['update-ref', '-m', 'marcode: move back undone', headRef(branch), from.head, to.head]);
+    return told;
   });
 }

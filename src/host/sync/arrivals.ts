@@ -12,6 +12,7 @@ import { landCode, undoLanding } from '../code/land';
 import { landInPlace, undoInPlace } from '../code/land-in-place';
 import type { SessionManager } from '../session-manager';
 import type { SessionOwnership } from '../session-ownership';
+import { CheckoutLocks } from './checkout-locks';
 import { claimOrConfirm } from './claim';
 import { materialize } from './materialize';
 import type { ReturnTarget } from './return-target';
@@ -31,6 +32,8 @@ export interface ArrivalsDeps {
   lock: SessionOwnership;
   allowBypass: () => Promise<boolean>;
   retryMs?: number;
+  /** Something the user has to know although no dialog may be open. */
+  warn?: (message: string) => void;
 }
 
 type Ready = Awaited<ReturnType<typeof materialize>>;
@@ -41,7 +44,9 @@ export class Arrivals {
   private readonly running = new Set<SessionId>();
   private readonly retryAt = new Map<SessionId, number>();
 
-  constructor(private readonly deps: ArrivalsDeps) {}
+  private readonly checkouts: CheckoutLocks;
+
+  constructor(private readonly deps: ArrivalsDeps) { this.checkouts = new CheckoutLocks(deps.lock); }
 
   active(): number { return this.deps.state.arrivals(this.deps.workspace).length; }
 
@@ -61,10 +66,28 @@ export class Arrivals {
 
   /** Nothing is claimed: whatever landed goes, and the owner need not wait any longer. */
   async giveUp(a: Arrival, reason: string): Promise<void> {
-    if (a.undo) { await ('kind' in a.undo ? undoInPlace(a.undo) : undoLanding(a.undo)); }
-    if (a.requestId) { this.deps.state.enqueue({ type: 'move-abort', v: 1, sessionId: a.sessionId, requestId: a.requestId, reason }); }
+    // First: it is certain, whatever becomes of the files here.
+    if (a.requestId) {
+      this.deps.state.enqueue({ type: 'move-abort', v: 1, sessionId: a.sessionId, requestId: a.requestId, reason });
+      this.save(a, { requestId: '' });
+    }
+    if (a.undo) {
+      const { undo } = a;
+      if ('kind' in undo) {
+        const undone = await this.checkouts.hold(undo.root, async () => ({ kept: await undoInPlace(undo) }));
+        // Still in the journal, so the next round tries again.
+        if (!undone) { throw new MoveFailed(`${path.basename(undo.root)} is being updated by another session.`); }
+        this.tell(a.sessionId, undo.root, undone.kept);
+      } else { await undoLanding(undo); }
+    }
     this.deps.state.dropArrival(a.sessionId);
     this.dropBlob(a);
+  }
+
+  private tell(id: SessionId, root: string, kept: string | undefined): void {
+    if (!kept) { return; }
+    const name = this.deps.manager.remoteRow(id)?.name ?? 'A session';
+    this.deps.warn?.(`"${name}" could not be moved back, so ${path.basename(root)} is as it was before. What you changed there meanwhile is saved: run "git stash apply ${kept}" in it.`);
   }
 
   /** `back`: the checkout the session was handed off from, which it returns to when nothing there has changed. */
@@ -73,10 +96,16 @@ export class Arrivals {
     const bundle = await (await this.client()).getBlob(a.from, code.blob);
     if (!bundle.ok) { throw new MoveFailed(`The code from ${sourceName} could not be downloaded: ${bundle.error}`); }
     const note = (undo: Landing | InPlace) => { this.save(a, { undo }); };
-    let why = back?.why;
-    if (back && !why) {
-      const placed = await landInPlace({ original: back.original, bundle: bundle.value, code, note });
-      if (!placed.ok) { why = placed.reason; }
+    let why: string | undefined;
+    if (back) {
+      const { original, whyNot } = back;
+      const placed = await this.checkouts.hold(original.root, () => landInPlace({ original, bundle: bundle.value, code, note, whyNot }))
+        ?? { ok: false as const, reason: `another session is just coming back to ${path.basename(original.root)}` };
+      if (!placed.ok) {
+        why = placed.reason;
+        this.save(a, { undo: undefined });
+        if ('kept' in placed) { this.tell(a.sessionId, original.root, placed.kept); }
+      }
     }
     if (back && !why) {
       a.root = back.original.root;
@@ -108,7 +137,8 @@ export class Arrivals {
       if (claim !== 'unknown') {
         throw new MoveFailed(`Moved to ${claim.conflict.deviceId === a.from ? row.remote?.deviceName : 'another device'} by another request.`);
       }
-      if (n === 3) { throw new Undecided('The sync server stopped answering. The move finishes by itself once it can be reached.'); }
+      if (n === 3) { throw new Undecided(`The sync server stopped answering. The move finishes by itself once it can be reached.${
+        a.undo && 'kind' in a.undo ? ` Its code is already in ${path.basename(a.root)}.` : ''}`); }
       await new Promise((r) => setTimeout(r, this.deps.retryMs ?? 2000));
     }
   }

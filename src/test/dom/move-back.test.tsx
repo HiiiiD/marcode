@@ -57,8 +57,14 @@ suite("moving a handed-off session back from the sidebar", () => {
     screen.getByText("Step 1 of 5 · Waiting for PC-desk to hand it over…");
     await userEvent.click(screen.getByRole("button", { name: "Hide" }));
     sendFromHost({ t: "move-status", id: "a", status: { state: "failed", reason: "PC-desk did not answer." } });
-    screen.getByText("Not moved back. PC-desk did not answer.");
+    screen.getByText("Moving back did not finish. PC-desk did not answer.");
     await userEvent.click(screen.getByRole("button", { name: "Try again" }));
+    assert.strictEqual(screen.queryByText(/did not answer/) === null, true);
+    // Failed with the dialog closed again: dismissed, it is gone for good.
+    await userEvent.click(screen.getByRole("button", { name: "Close" }));
+    sendFromHost({ t: "move-panel", panel });
+    sendFromHost({ t: "move-status", id: "a", status: { state: "failed", reason: "PC-desk did not answer." } });
+    await userEvent.click(screen.getByRole("button", { name: "Dismiss" }));
     assert.strictEqual(screen.queryByText(/did not answer/) === null, true);
   });
 });

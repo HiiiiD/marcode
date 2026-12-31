@@ -519,8 +519,8 @@ export function reduce(state: ClientState, msg: ClientAction): ClientState {
     case 'handoff-panel':
       return { ...state, handoffPanel: msg.panel };
     case 'local-move-back':
-      // How an earlier try ended is no news once it is open again; one still going is.
-      return { ...state, moveOpen: msg.id, move: msg.id === undefined || state.move?.status?.state === 'waiting' ? state.move : undefined };
+      // One still going is kept. A failure has been read by the time the dialog is opened, closed or its line dismissed.
+      return { ...state, moveOpen: msg.id, move: state.move?.status?.state === 'waiting' ? state.move : undefined };
     case 'local-handoff':
       // An old answer would offer machines and counts from the last time it was open.
       return { ...state, handoffOpen: msg.id, handoffPanel: undefined };

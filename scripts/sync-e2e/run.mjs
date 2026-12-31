@@ -250,10 +250,17 @@ try {
     compose('start', 'laptop');
     await until('laptop driver back', async () => (await get(laptop, '/health')).started, 60_000);
     log(`      killed at: ${at}`);
-    await sleep(5000);
-    if ((await row(laptop, id))?.remote) {
+    // The dead process's lock counts for 20 seconds; until then the folder may hold what it was in the middle of.
+    const settled = await until('it is here, or its folder is as it was left', async () => {
+      const r = await row(laptop, id);
+      if (!r) { throw new Error('not listed yet'); }
+      if (!r.remote) { return 'here'; }
       const tree = await get(laptop, '/tree');
       if (tree.head !== 'killed-return' || tree.loose !== 'killed-return\n') { throw new Error(`half updated: ${JSON.stringify(tree)}`); }
+      return 'as it was left';
+    }, 60_000);
+    log(`      after the restart: ${settled}`);
+    if (settled !== 'here') {
       // The desk has it again once it hears that the laptop gave up.
       await until('moved back on another try', async () => {
         const last = (await get(laptop, `/move?id=${id}`)).at(-1);

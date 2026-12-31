@@ -5,6 +5,7 @@ import { suite, teardown, test } from 'mocha';
 import { landCode } from '../../host/code/land';
 import { landInPlace } from '../../host/code/land-in-place';
 import { takeSnapshot } from '../../host/code/snapshot';
+import { CheckoutLocks } from '../../host/sync/checkout-locks';
 import { SessionOwnership } from '../../host/session-ownership';
 import type { SessionState } from '../../protocol/messages';
 import type { InPlace } from '../../sync/move-journal';
@@ -186,5 +187,49 @@ suite('moving a handed-off session back', function () {
     assert.strictEqual((await go(w))?.state, 'done');
     const at = w.state.threadOffset('mv1', 'tok.jsonl');
     assert.deepStrictEqual([at?.generation, (at?.offset ?? 0) > 1e12], [3, true]);
+  });
+
+  test('a session that starts to work there during the download keeps the checkout', async () => {
+    const w = await handedOff();
+    const session = await w.manager.create('fake', w.here);
+    session.state.name = 'csv';
+    const before = await w.look();
+    w.hooks.download = () => { session.state.status = 'running'; };
+    assert.strictEqual((await go(w))?.state, 'done');
+    assert.deepStrictEqual(await w.look(), before);
+    assert.match(await w.note(), /in a new worktree: csv is working in here\./);
+  });
+
+  test('two sessions coming back to one checkout at once do not mix', async () => {
+    const w = await handedOff();
+    const target = new CheckoutLocks(new SessionOwnership(path.join(w.home, 'locks'), 'vscode'));
+    const place = () => target.hold(w.here, async () => landInPlace({ original: w.left, bundle: w.back.bundle, code: w.back.code, note: () => {} }));
+    const results = await Promise.all([place(), place()]);
+    assert.deepStrictEqual(results.map((r) => r?.ok).sort(), [false, true]);
+    assert.deepStrictEqual(await w.look(), [`${w.back.code.head}\n`, 'feat/csv', ' M README.md\n', 'edited there\n']);
+    // Held by another window that never lets go: no waiting for ever.
+    const other = new SessionOwnership(path.join(w.home, 'locks'), 'daemon');
+    const slow = new CheckoutLocks(other);
+    let done = () => {};
+    const held = slow.hold(w.here, () => new Promise<void>((r) => { done = r; }));
+    await new Promise((r) => setTimeout(r, 50));
+    assert.strictEqual(await new CheckoutLocks(new SessionOwnership(path.join(w.home, 'locks'), 'vscode'), 100).hold(w.here, async () => 1), undefined);
+    done();
+    await held;
+  });
+
+  test('taken back late, the user is told where their edits are', async () => {
+    const w = await handedOff();
+    w.hooks.claim = async () => ({ ok: false, error: 'timeout' });
+    const last = await go(w);
+    assert.match(last?.state === 'failed' ? last.reason : '', /Its code is already in here\./);
+    await fs.writeFile(path.join(w.here, 'csv.txt'), 'typed since\n');
+    await new SyncClient(w.a).claimOwner('mv1', { epoch: 1, expect: 0, baseRev: 1 });
+    w.hooks.claim = undefined;
+    await until(async () => { await w.service.settle(); return w.service.active() === 0; });
+    assert.strictEqual(await fs.readFile(path.join(w.here, 'csv.txt'), 'utf8'), 'half\n');
+    const ref = /git stash apply (refs\/marcode\/kept\/\w+)/.exec(w.warned.join())?.[1];
+    assert.match(w.warned.join(), /"mover".*here/);
+    assert.strictEqual(gitIn(w.here)('show', `${ref}:csv.txt`), 'typed since\n');
   });
 });

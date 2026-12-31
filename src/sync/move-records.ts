@@ -13,7 +13,7 @@ export type MoveRequestPayload = { type: 'move-request'; v: 1; sessionId: string
   /** The offer this answers, for a session its owner is handing off. */
   offerId?: string };
 export type MoveReplyPayload =
-  | { type: 'move-reply'; v: 1; sessionId: string; requestId: string; ok: true; lastRev: number; thread?: { generation: number; bytes: number };
+  | { type: 'move-reply'; v: 1; sessionId: string; requestId: string; ok: true; lastRev: number; thread?: { generation: number; bytes: number; name?: string };
       /** The owner record it is handed over under; absent from a device that takes it back without a claim. */
       epoch?: number; code?: CodeInfo & { blob: BlobRef } }
   | { type: 'move-reply'; v: 1; sessionId: string; requestId: string; ok: false; reason: string };

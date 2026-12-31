@@ -137,7 +137,8 @@ The pane stays where it was. It follows the session live, you can [message it](#
 
 - The code goes back into the checkout it left when that is still as you left it: same branch, same commit, same files, and no other session at work in it. New commits land on the branch under the name it has here, and uncommitted changes arrive uncommitted.
 - Otherwise your checkout is not touched and the code gets a new worktree. The dialog says why, and so does a note in the transcript.
-- Before your checkout is updated, its files are saved in a hidden git ref for 14 days. `git for-each-ref refs/marcode/kept` lists them; `git stash apply <ref>` brings one back.
+- Before your checkout is updated, its files are saved in a hidden git ref for 14 days. `git for-each-ref refs/marcode/kept` lists them; `git stash apply <ref>` brings one back. If a move back is undone after you already changed files there, a message names the ref that has your changes.
+- A checkout that hides files from git (a sparse checkout, `skip-worktree`) is never updated in place.
 - The worktree on the other machine stays there. Moving back also works after that machine stopped accepting work.
 - If the other machine is offline you can take the session over after the usual wait. What was not pushed from there is then missing, and your folder is as you left it.
 
