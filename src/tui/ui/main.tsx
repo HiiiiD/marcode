@@ -10,6 +10,9 @@ import { maybeUpdateInBackground, runUpdate, startsUpdateCheck } from '../self-u
 import { takeUpdateNotice } from '../self-update/update-state';
 import { createShutdown, installExitSignals } from '../shutdown';
 import { runConfig, runDaemonCommand, runLogin, runMigrate } from '../subcommands';
+import { runMachineCommand } from '../machine-commands';
+import { recordProgram } from '../../machine/program-record';
+import { compiledProgram } from '../../daemon-client/spawn-daemon';
 import { runSyncCommand } from '../sync-commands';
 import { runSyncServer } from '../../sync-server/run';
 import { App } from './app';
@@ -39,6 +42,7 @@ async function runSubcommand(cmd: CliCommand): Promise<number | undefined> {
     case 'migrate': return runMigrate(cmd.oldDir, process.cwd());
     case 'daemon': return runDaemonCommand(cmd, process.cwd());
     case 'sync': return runSyncCommand(cmd);
+    case 'machine': return runMachineCommand(cmd);
     case 'sync-server': return runSyncServer(cmd.args, { out: (l) => console.log(l), err: (l) => console.error(l) });
     case 'run': return undefined;
   }
@@ -134,6 +138,8 @@ async function runTui(cmd: Extract<CliCommand, { kind: 'run' }>): Promise<void> 
 
 async function main(): Promise<void> {
   const cmd = parseArgs(process.argv.slice(2));
+  const program = compiledProgram();
+  if (program) { await recordProgram(marcodeHome(), program, APP_VERSION).catch(() => { /* only the extension reads it */ }); }
   if (startsUpdateCheck(cmd)) { await maybeUpdateInBackground(marcodeHome()); }
   if (cmd.kind === 'run') { await runTui(cmd); return; }
   try {
@@ -143,7 +149,7 @@ async function main(): Promise<void> {
     process.exitCode = 1;
   }
   // A stopped daemon's provider children or timers must not keep the process alive.
-  if ((cmd.kind === 'daemon' && cmd.action === 'serve') || cmd.kind === 'sync-server') { process.exit(process.exitCode ?? 0); }
+  if ((cmd.kind === 'daemon' && cmd.action === 'serve') || cmd.kind === 'sync-server' || cmd.kind === 'machine') { process.exit(process.exitCode ?? 0); }
 }
 
 main().catch((err: unknown) => {

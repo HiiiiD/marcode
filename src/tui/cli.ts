@@ -6,10 +6,23 @@ export type CliCommand =
   | { kind: 'daemon'; action: 'serve' | 'status' | 'stop'; workspaceDir?: string; roots: string[]; force?: true }
   | { kind: 'sync-server'; args: string[] }
   | { kind: 'sync'; action: SyncAction; args: string[] }
+  | { kind: 'machine'; action: MachineAction; detach?: true }
   | { kind: 'update'; background: boolean }
   | { kind: 'version' }
   | { kind: 'help' }
   | { kind: 'error'; message: string };
+
+export type MachineAction = 'status' | 'enable' | 'disable' | 'serve';
+const MACHINE_ACTIONS: readonly string[] = ['status', 'enable', 'disable', 'serve'] satisfies MachineAction[];
+
+/** `undefined` when it reads as a sentence: `marcode machine learning notes` is a prompt. */
+function parseMachine(args: string[]): CliCommand | undefined {
+  const [action, flag, ...rest] = args;
+  if (action === undefined) { return { kind: 'error', message: 'machine needs one of: status, enable, disable' }; }
+  if (!MACHINE_ACTIONS.includes(action) || rest.length > 0) { return undefined; }
+  if (flag === undefined) { return { kind: 'machine', action: action as MachineAction }; }
+  return action === 'serve' && flag === '--detach' ? { kind: 'machine', action, detach: true } : undefined;
+}
 
 export type SyncAction = 'setup' | 'join' | 'pair' | 'devices' | 'revoke' | 'status' | 'leave';
 const SYNC_OPERANDS: Record<SyncAction, number> = { setup: 2, join: 2, pair: 0, devices: 0, revoke: 1, status: 0, leave: 0 };
@@ -58,6 +71,7 @@ export const USAGE = [
   'marcode migrate <old-dir>     import a VS Code storage folder',
   'marcode daemon --status|--stop [--force]   show or stop this workspace\'s background host; --force interrupts running sessions',
   'marcode sync setup|join|pair|devices|revoke|status|leave   pair this machine with your sync server (docs/sync.md)',
+  'marcode machine status|enable|disable   let your other devices reach this PC while Marcode is closed',
   'marcode sync-server [--data dir] [--port 8787] [--host 127.0.0.1]   run your own sync server',
   'marcode update                install the latest release (release builds also do this on their own)',
   'marcode --version             print the version',
@@ -81,6 +95,10 @@ export function parseArgs(argv: string[]): CliCommand {
   }
   if (first === 'daemon') { return parseDaemon(rest); }
   if (first === 'sync') { return parseSync(rest); }
+  if (first === 'machine') {
+    const machine = parseMachine(rest);
+    if (machine) { return machine; }
+  }
   if (first === 'sync-server') { return { kind: 'sync-server', args: rest }; }
   let forceNew = false;
   const words: string[] = [];
