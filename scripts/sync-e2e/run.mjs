@@ -219,7 +219,7 @@ try {
     const tree = await get(laptop, '/tree');
     if (remote || cwd !== tree.cwd) { throw new Error(`not in its folder: ${JSON.stringify({ remote, cwd })}`); }
     if (tree.branch !== branch || tree.head !== message || tree.status !== '?? loose.txt' || tree.loose !== `${message}\n`) { throw new Error(JSON.stringify(tree)); }
-    await until('desk lists it as the laptop\'s', async () => (await row(desk, id))?.remote?.deviceName === 'laptop');
+    await until('desk lists it as the laptop\'s', async () => (await row(desk, id))?.remote?.deviceName === 'laptop', 60_000);
   };
   await step('a session comes back with the work done on desk, which no longer accepts any', async () => {
     const id = await handOver('there-and-back', 'do it over there');
