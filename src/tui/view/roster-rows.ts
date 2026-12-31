@@ -4,7 +4,7 @@ import { isUnseen } from '../../client-core/unseen-finished';
 
 export interface RosterRow {
   id: SessionId; title: string; glyph: '●' | '○' | '!' | '✗' | '◆';
-  suffix?: string; dim: boolean; focused: boolean; pinned: boolean; foreign: boolean; remote: boolean; leaf: boolean; squeezed: boolean;
+  suffix?: string; dim: boolean; focused: boolean; pinned: boolean; foreign: boolean; remote: boolean; /** Another device's, and not one handed off from here. */ elsewhere: boolean; leaf: boolean; squeezed: boolean;
 }
 
 const GLYPH: Record<SessionStatus, RosterRow['glyph']> = {
@@ -23,18 +23,19 @@ export function rosterRows(sessions: SessionSummary[], focusedId: SessionId | nu
     .map((s): RosterRow => ({
       id: s.id,
       title: s.name || s.title,
-      glyph: leafIds.has(s.id) && isUnseen(s) ? UNSEEN_GLYPH : GLYPH[displayStatus(s)],
+      glyph: (leafIds.has(s.id) || s.remote?.handedOff) && isUnseen(s) ? UNSEEN_GLYPH : GLYPH[displayStatus(s)],
       ...(s.remote ? { suffix: s.remote.deviceName } : s.owner ? { suffix: `${s.owner.host}·${s.owner.pid}` } : {}),
-      dim: s.owner !== undefined || s.remote !== undefined,
+      dim: s.owner !== undefined || (s.remote !== undefined && !s.remote.handedOff),
       focused: s.id === focusedId,
       pinned: s.pinned === true,
       foreign: s.owner !== undefined || s.remote !== undefined,
       remote: s.remote !== undefined,
+      elsewhere: s.remote !== undefined && !s.remote.handedOff,
       leaf: leafIds.has(s.id),
       squeezed: squeezedIds.has(s.id),
     }))
     .filter((row) => needle === '' || row.title.toLowerCase().includes(needle));
-  const local = rows.filter((r) => !r.remote);
+  const local = rows.filter((r) => !r.elsewhere);
   // Another device's sessions after this device's: they are read here, never run.
-  return [...local.filter((r) => r.pinned), ...local.filter((r) => !r.pinned), ...rows.filter((r) => r.remote)];
+  return [...local.filter((r) => r.pinned), ...local.filter((r) => !r.pinned), ...rows.filter((r) => r.elsewhere)];
 }

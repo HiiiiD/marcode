@@ -2,6 +2,7 @@ import { useKeyboard, useRenderer } from '@opentui/react';
 import { useEffect, useRef } from 'react';
 import { ownerReason } from '../../client-core/owner-reason';
 import { canStop, stuckCommand } from '../../client-core/remote-session';
+import { handoffStrip } from '../../client-core/sync/handoff-dialog';
 import type { SessionSummary } from '../../protocol/messages';
 import { actionFor, type Zone } from '../keymap';
 import type { PickerKind } from '../view/pickers';
@@ -20,6 +21,7 @@ export interface AppKeys {
   toggleRoster(): void;
   openDialog(): void;
   openPicker(kind: PickerKind): void;
+  openHandOff(id: string): void;
   cycleZone(): void;
   relocation: RelocationItem | undefined;
   runningShellId: string | undefined;
@@ -65,6 +67,15 @@ export function useAppKeys(k: AppKeys): void {
       key.preventDefault();
       post({ t: key.name === 'r' ? 'retry-command' : 'discard-command', id: k.summary.id, commandId: stuck.id });
       return;
+    }
+    const handoff = k.summary && !k.summary.remote ? k.summary.handoff : undefined;
+    if (k.summary && handoff && key.ctrl && (key.name === 'x' || key.name === 'r')) {
+      const { failed, canCancel } = handoffStrip(handoff);
+      if (key.name === 'x' ? failed || canCancel : failed) {
+        key.preventDefault();
+        if (key.name === 'x') { post({ t: 'dismiss-handoff', id: k.summary.id }); } else { k.openHandOff(k.summary.id); }
+        return;
+      }
     }
     // A session nothing can be sent to from here gets no switch; stopping one on another device needs less.
     const s = k.summary && ownerReason(k.summary) === undefined ? k.summary : undefined;
