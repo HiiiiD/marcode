@@ -196,6 +196,11 @@ export class SyncState {
       .run(sessionId, name, at.generation, at.offset);
   }
 
+  /** The agent thread here was replaced by another machine's copy: what was uploaded of the old one is no start for it. */
+  restartThreads(sessionId: string): void {
+    this.db.prepare('UPDATE thread_pub SET offset = ? WHERE sessionId = ?').run(Number.MAX_SAFE_INTEGER, sessionId);
+  }
+
   /** Ops of this session still waiting to go up. */
   hasOutboxOps(sessionId: string): boolean {
     return this.db.prepare("SELECT 1 AS x FROM outbox WHERE json_extract(payload, '$.sessionId') = ? AND json_extract(payload, '$.type') = 'session-ops' LIMIT 1")

@@ -3,16 +3,18 @@ import * as path from 'node:path';
 import type { SessionId, SessionState } from '../../protocol/messages';
 import { defaultPermissionMode } from '../../shared/permission-catalog';
 import { isWithin } from '../../shared/path-scope';
-import type { Arrival } from '../../sync/move-journal';
+import type { Arrival, InPlace, Landing } from '../../sync/move-journal';
 import type { CodeInfo } from '../../sync/move-records';
 import type { BlobRef } from '../../sync/blobs';
 import type { SyncClient } from '../../sync/sync-client';
 import type { SyncState } from '../../sync/sync-state';
 import { landCode, undoLanding } from '../code/land';
+import { landInPlace, undoInPlace } from '../code/land-in-place';
 import type { SessionManager } from '../session-manager';
 import type { SessionOwnership } from '../session-ownership';
 import { claimOrConfirm } from './claim';
 import { materialize } from './materialize';
+import type { ReturnTarget } from './return-target';
 
 export class MoveFailed extends Error {}
 /** The claim's answer never came: it may have been won, so nothing is undone and `settle` finds out. */
@@ -59,23 +61,37 @@ export class Arrivals {
 
   /** Nothing is claimed: whatever landed goes, and the owner need not wait any longer. */
   async giveUp(a: Arrival, reason: string): Promise<void> {
-    if (a.undo) { await undoLanding(a.undo); }
+    if (a.undo) { await ('kind' in a.undo ? undoInPlace(a.undo) : undoLanding(a.undo)); }
     if (a.requestId) { this.deps.state.enqueue({ type: 'move-abort', v: 1, sessionId: a.sessionId, requestId: a.requestId, reason }); }
     this.deps.state.dropArrival(a.sessionId);
     this.dropBlob(a);
   }
 
-  async land(a: Arrival, mainRoot: string, code: CodeInfo & { blob: BlobRef }, sourceName: string): Promise<void> {
+  /** `back`: the checkout the session was handed off from, which it returns to when nothing there has changed. */
+  async land(a: Arrival, mainRoot: string, code: CodeInfo & { blob: BlobRef }, sourceName: string, back?: ReturnTarget): Promise<void> {
     this.save(a, { blobId: code.blob.id });
     const bundle = await (await this.client()).getBlob(a.from, code.blob);
     if (!bundle.ok) { throw new MoveFailed(`The code from ${sourceName} could not be downloaded: ${bundle.error}`); }
-    const landed = await landCode({ mainRoot, bundle: bundle.value, code, note: (undo) => { this.save(a, { undo }); } });
-    if (!landed.ok) { throw new MoveFailed(landed.reason); }
-    const { landing, renamed } = landed;
-    a.notes.push(renamed ? `Its code is on ${landing.branch}, since ${code.branch} is already used here.` : `Its code is on ${landing.branch}, in a new worktree.`);
+    const note = (undo: Landing | InPlace) => { this.save(a, { undo }); };
+    let why = back?.why;
+    if (back && !why) {
+      const placed = await landInPlace({ original: back.original, bundle: bundle.value, code, note });
+      if (!placed.ok) { why = placed.reason; }
+    }
+    if (back && !why) {
+      a.root = back.original.root;
+      a.notes.push(`Its code is in ${path.basename(a.root)}, where it left from.`);
+    } else {
+      const landed = await landCode({ mainRoot, bundle: bundle.value, code, note });
+      if (!landed.ok) { throw new MoveFailed(landed.reason); }
+      const { landing, renamed } = landed;
+      a.root = landing.root;
+      a.notes.push(why ? `Its code is on ${landing.branch}, in a new worktree: ${why.replace(/\.$/, '')}.`
+        : renamed ? `Its code is on ${landing.branch}, since ${code.branch} is already used here.` : `Its code is on ${landing.branch}, in a new worktree.`);
+    }
     if (code.left) { a.notes.push(`Left on ${sourceName}, because they are repositories of their own: ${code.left.join(', ')}.`); }
     a.notes.push(`Files git ignores, like .env, stayed on ${sourceName}.`);
-    this.save(a, { root: landing.root });
+    this.save(a);
   }
 
   prepare(a: Arrival, row: SessionState): Promise<Ready> {
@@ -116,6 +132,7 @@ export class Arrivals {
     if (row.projectId && !a.undo) { state.setLastCheckout(row.projectId, a.root); }
     // First: it must not be summarized and put away for having no pane here.
     if (a.offer) { state.receive(a.sessionId, a.workspace); }
+    state.restartThreads(a.sessionId);
     await manager.adoptMoved({
       state: next, items: ready.items, ...(ready.seed ? { seed: ready.seed } : {}), attachments: ready.attachments,
       notice: [lead, thread, ...notes].join(' '), noticeId: `moved-${a.requestId || a.expect}`,

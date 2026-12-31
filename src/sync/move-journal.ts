@@ -46,7 +46,7 @@ export interface Arrival {
   expect: number; baseRev: number;
   /** Where the session will run. */
   root: string;
-  undo?: Landing;
+  undo?: Landing | InPlace;
   blobId?: string;
   prompt?: string;
   offer?: true;

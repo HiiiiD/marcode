@@ -54,6 +54,16 @@ suite('ThreadPublisher', () => {
     assert.deepStrictEqual(r.chunks().at(-1) && [r.chunks().at(-1)!.offset, r.chunks().at(-1)!.generation], [0, 2]);
   });
 
+  test('a session that came back sends its thread from the first byte, though the file only grew', async () => {
+    const r = await rig();
+    await fs.writeFile(r.file, 'a'.repeat(1000));
+    await r.pub.turnEnded('s1');
+    r.sync.restartThreads('s1');
+    await fs.writeFile(r.file, 'b'.repeat(2000));
+    assert.deepStrictEqual(await r.pub.turnEnded('s1'), { generation: 2, bytes: 2000 });
+    assert.deepStrictEqual(r.chunks().at(-1) && [r.chunks().at(-1)!.offset, r.chunks().at(-1)!.generation], [0, 2]);
+  });
+
   test('no thread hook, no token or a local project uploads nothing', async () => {
     const r = await rig(session({ projectId: 'local:/w' }));
     await fs.writeFile(r.file, 'a');

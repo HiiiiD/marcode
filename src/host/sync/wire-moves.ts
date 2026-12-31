@@ -3,6 +3,7 @@ import { readCredentials, type SyncCredentials } from '../../sync/credentials';
 import { ownerKey } from '../../sync/owner-key';
 import { SyncClient } from '../../sync/sync-client';
 import type { SyncState } from '../../sync/sync-state';
+import { pruneKept } from '../code/kept';
 import { configPath, loadConfig } from '../config-file';
 import type { ProjectResolver } from '../project/project-resolver';
 import type { LeaseHost } from '../lease';
@@ -63,7 +64,7 @@ export function wireMoves(deps: {
   };
   const moves = new MoveService({
     manager, state: stores.state, home: deps.home, mirrorRoot: stores.mirrorRoot, roots: deps.roots, projects: deps.projects, excluded: deps.excluded,
-    hostKind: deps.hostKind, workspace: deps.workspace, allowBypass: async () => (await settings()).allowBypass,
+    leftFrom: (id) => handedOff.marks().get(id)?.code, hostKind: deps.hostKind, workspace: deps.workspace, allowBypass: async () => (await settings()).allowBypass,
     takeOverAfterMs: deps.takeOverAfterMinutes * 60_000, ...(deps.pollMs !== undefined ? { pollMs: deps.pollMs } : {}),
   });
   manager.setMoveService(moves);
@@ -82,8 +83,11 @@ export function wireMoves(deps: {
     },
   });
   executor.start();
-  return { 
-    resume: async () => { await holds.resume(); moves.start(); handoffs.start(); },
+  return {
+    resume: async () => {
+      void Promise.all(deps.roots().map((root) => pruneKept(root))).catch(() => { /* the next start tries again */ });
+      await holds.resume(); moves.start(); handoffs.start();
+    },
     active: () => responder.active() + moves.active() + handoffs.active(),
     dispose: async () => { handoffs.dispose(); sender.dispose(); responder.dispose(); await executor.dispose(); await moves.dispose(); },
   };

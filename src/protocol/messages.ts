@@ -1159,6 +1159,8 @@ export interface MovePanel {
   thread: 'restored' | 'restarted'; ownerName: string; lastSeenAt: number;
   /** Unfinished code comes along, into a new worktree. */
   carries?: true;
+  /** It was handed off from this checkout and goes back there. `blocked`: why its code gets a new worktree instead. */
+  back?: { root: string; blocked?: string };
 }
 
 /** Where a session could be handed to and what would travel: the dialog's whole state, answered by the host. */
