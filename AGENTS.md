@@ -89,6 +89,7 @@ router. See `docs/daemon.md`.
 | `src/daemon-client/discover.ts`, `spawn-lock.ts`, `version-policy.ts` | `daemon.json` with a live pid; the `O_EXCL` spawn lock with serialized stale takeover; attach, replace or refuse-newer |
 | `src/daemon-client/daemon-link.ts`, `daemon-client.ts`, `outbox.ts` | One handshaken socket; `DaemonClient` (a `ClientTransport`) with reconnect, re-`ready` and an outbox for prompts and drafts typed while reconnecting |
 | `src/daemon-client/connect-or-spawn.ts`, `spawn-daemon.ts` | Discover, attach, replace or spawn, else a typed fallback reason; the detached spawn recipe for a Bun script or the compiled binary |
+| `src/daemon-client/daemon-runtime.ts` | The extension's daemon runs from a copy in `~/.marcode/runtime/<version>-<platform>-<arch>-<hash>`, since VS Code deletes the extension folder on update; copies no live daemon uses are pruned |
 | `src/tui/attachment-request.ts` | `request-attachment-path` / `attachment-path` round trip, so a daemon-attached TUI never reads the store itself |
 | `src/shared/app-version.ts` | `APP_VERSION`, advertised in `hello`/`welcome` and `daemon.json` |
 | `src/providers/types.ts` | `AgentProvider`, `AgentRun`, `AgentEvent`, `ModelInfo`, and the optional `moveThread` and `forkThread` hooks (`forkThread`: native thread fork, `false` falls back to `buildSeed`; `host/native-fork.ts` decides when to ask) |
