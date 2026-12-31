@@ -15,7 +15,11 @@ export interface DeviceRow {
 export interface WireRecord { recordId: string; epoch: number; nonce: string; ciphertext: string }
 
 /** A record as the server serves it back, with the seq it assigned in that device's stream. */
-export interface ServedRecord extends WireRecord { seq: number }
+export interface ServedRecord extends WireRecord {
+  seq: number;
+  /** Server clock; absent from a server older than this field. */
+  receivedAt?: number;
+}
 
 /** Who owns a session between devices. `key` is an HMAC of the session id; the server never sees the id. */
 export interface OwnerRecord { key: string; deviceId: string; epoch: number; baseRev: number; updatedAt: number }

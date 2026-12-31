@@ -1,4 +1,6 @@
 export const CHUNK_BYTES = 256 * 1024;
+/** Past this nobody is waiting for the answer any more. */
+export const MOVE_REQUEST_TTL_MS = 10 * 60_000;
 
 export type MoveRequestPayload = { type: 'move-request'; v: 1; sessionId: string; requestId: string; to: string; cancelTurn: boolean };
 export type MoveReplyPayload =

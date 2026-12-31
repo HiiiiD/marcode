@@ -14,7 +14,9 @@ import { checkServerUrl } from './server-url';
 export type { SyncCredentials } from './credentials';
 export type Result<T> = { ok: true; value: T } | { ok: false; error: string };
 /** `missingKey`: sealed under an epoch this device does not hold yet, unlike a tampered record it may become readable. */
-export interface PulledRecord { deviceId: string; seq: number; recordId: string; payload?: unknown; unreadable?: true; missingKey?: true }
+export interface PulledRecord { deviceId: string; seq: number; recordId: string; payload?: unknown; unreadable?: true; missingKey?: true;
+  /** How long the server has held it, by the server's own clock; absent when an older server sends no time. */
+  ageMs?: number }
 export interface SyncClientOptions { fetch?: typeof fetch; random?: () => number; timeoutMs?: number; idleMs?: number }
 
 const ENVELOPE_VERSION = 1;
@@ -280,12 +282,13 @@ export class SyncClient {
       if (!reply.ok) { return reply; }
       const rows = reply.json.records as ServedRecord[];
       if (rows.some((r) => !this.creds.syncKeys.some((k) => k.epoch === r.epoch))) { await this.refreshKeys(); }
-      return { ok: true, value: rows.map((r) => this.open(deviceId, r)) };
+      return { ok: true, value: rows.map((r) => this.open(deviceId, r, reply.json.now)) };
     });
   }
 
-  private open(deviceId: string, r: ServedRecord): PulledRecord {
-    const base = { deviceId, seq: r.seq, recordId: r.recordId };
+  private open(deviceId: string, r: ServedRecord, now: unknown): PulledRecord {
+    const age = typeof now === 'number' && typeof r.receivedAt === 'number' ? { ageMs: Math.max(0, now - r.receivedAt) } : {};
+    const base = { deviceId, seq: r.seq, recordId: r.recordId, ...age };
     const key = this.creds.syncKeys.find((k) => k.epoch === r.epoch)?.key;
     if (!key) { return { ...base, unreadable: true, missingKey: true }; }
     const plain = key ? decryptRecord(r, key, { deviceId, recordId: r.recordId, epoch: r.epoch }) : undefined;

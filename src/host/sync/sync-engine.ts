@@ -3,7 +3,7 @@ import type { RemoteMemory } from '../../memory/remote-memory';
 import { readCredentials, type SyncCredentials } from '../../sync/credentials';
 import { REVOKED_ERROR } from '../../sync/http';
 import { parseMemoryPayload } from '../../sync/memory-records';
-import { parseMovePayload } from '../../sync/move-records';
+import { MOVE_REQUEST_TTL_MS, parseMovePayload } from '../../sync/move-records';
 import { parseSessionPayload } from '../../sync/session-records';
 import { SyncClient, type SyncClientOptions } from '../../sync/sync-client';
 import type { SyncState } from '../../sync/sync-state';
@@ -216,7 +216,7 @@ export class SyncEngine {
         for (const record of page.value) {
           // A key not yet sealed for this device may arrive later; skipping now would lose the record for good.
           if (record.missingKey) { waiting = true; break; }
-          const outcome = await this.applyRecord(stream.deviceId, record.unreadable ? undefined : record.payload);
+          const outcome = await this.applyRecord(stream.deviceId, record.unreadable ? undefined : record.payload, record.ageMs);
           // A transcript op that failed to apply is retried next cycle: skipping it would leave a hole for good.
           if (outcome === 'failed') { waiting = true; break; }
           this.counts[outcome]++;
@@ -230,7 +230,7 @@ export class SyncEngine {
     void this.presence();
   }
 
-  private async applyRecord(deviceId: string, raw: unknown): Promise<'applied' | 'skipped' | 'failed'> {
+  private async applyRecord(deviceId: string, raw: unknown, ageMs = 0): Promise<'applied' | 'skipped' | 'failed'> {
     const memory = raw === undefined ? undefined : parseMemoryPayload(raw);
     if (memory) {
       if (!this.deps.remote) { return 'skipped'; }
@@ -240,6 +240,7 @@ export class SyncEngine {
     const move = raw === undefined ? undefined : parseMovePayload(raw);
     if (move && this.deps.mirror) {
       if ('newerFormat' in move) { this.deps.mirror.markNewerFormat(deviceId); return 'skipped'; }
+      if (move.type === 'move-request' && ageMs > MOVE_REQUEST_TTL_MS) { return 'skipped'; }
       try {
         await this.deps.mirror.applyMove(deviceId, move);
         return 'applied';
