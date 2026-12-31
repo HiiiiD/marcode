@@ -1,4 +1,7 @@
 import * as vscode from 'vscode';
+import { discover } from '../daemon-client/discover';
+import { stopDaemon } from '../daemon-client/stop-daemon';
+import { isStopping } from '../daemon/daemon-info';
 import { runAccountSetupWizard } from './account-setup-wizard';
 import { awaitMessage } from './await-message';
 import { openLoginTerminal } from './editor-actions';
@@ -7,12 +10,15 @@ import type { HistoryPanel } from './history-panel';
 import { runMemoryReindex, type ReindexIo } from './memory-reindex-flow';
 import { PANE_COMMANDS, paneCommandMessage } from './pane-commands';
 import type { PanelViewProvider } from './panel-view-provider';
+import { runRestartDaemon } from './restart-daemon-flow';
 import type { ReviewPanel } from './review-panel';
 import type { HostConnection, SurfaceLink } from './surface-link';
 import { KNOWN_PROVIDER_IDS } from '../shared/settings';
 
 export interface CommandDeps {
   configFile: string;
+  workspaceDir: string;
+  daemonEnabled: boolean;
   provider: PanelViewProvider;
   review: ReviewPanel;
   fleet: FleetPanel;
@@ -23,6 +29,8 @@ export interface CommandDeps {
 const ESTIMATE_WAIT_MS = 3_000;
 const STATUS_WAIT_MS = 5_000;
 const REINDEX_WAIT_MS = 30 * 60_000;
+const RECONNECT_WAIT_MS = 20_000;
+const RECONNECT_POLL_MS = 200;
 
 function reindexIo(link: SurfaceLink): ReindexIo {
   const { transport } = link;
@@ -68,6 +76,40 @@ async function reindexMemory(connection: HostConnection): Promise<void> {
   }
 }
 
+async function waitForDaemon(dir: string): Promise<boolean> {
+  const end = Date.now() + RECONNECT_WAIT_MS;
+  while (Date.now() < end) {
+    const info = await discover(dir);
+    if (info && !isStopping(info)) { return true; }
+    await new Promise((resolve) => setTimeout(resolve, RECONNECT_POLL_MS));
+  }
+  return false;
+}
+
+function restartDaemon(d: CommandDeps): Promise<void> {
+  const title = 'Restarting the background host…';
+  const progress = async <T>(work: () => Promise<T>): Promise<T> =>
+    vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title }, work);
+  return runRestartDaemon({
+    daemonEnabled: d.daemonEnabled,
+    mode: d.connection.mode,
+    stop: (force) => progress(() => stopDaemon(d.workspaceDir, { force })),
+    waitForNew: () => progress(() => waitForDaemon(d.workspaceDir)),
+    confirm: async (detail) => {
+      const restart = 'Restart';
+      return (await vscode.window.showWarningMessage('Restart the background host?', { modal: true, detail }, restart)) === restart;
+    },
+    offerReload: (message) => {
+      const reload = 'Reload window';
+      void vscode.window.showInformationMessage(message, reload).then((choice) => {
+        if (choice === reload) { void vscode.commands.executeCommand('workbench.action.reloadWindow'); }
+      });
+    },
+    info: (message) => { void vscode.window.showInformationMessage(message); },
+    error: (message) => { void vscode.window.showErrorMessage(message); },
+  });
+}
+
 export function registerCommands(d: CommandDeps): vscode.Disposable[] {
   const openConfig = () => { void vscode.commands.executeCommand('vscode.open', vscode.Uri.file(d.configFile)); };
   return [
@@ -84,6 +126,7 @@ export function registerCommands(d: CommandDeps): vscode.Disposable[] {
       if (typeof ctx?.selectedText === 'string') { void vscode.env.clipboard.writeText(ctx.selectedText); }
     }),
     vscode.commands.registerCommand('marcode.memory.reindex', () => reindexMemory(d.connection)),
+    vscode.commands.registerCommand('marcode.daemon.restart', () => restartDaemon(d)),
     vscode.commands.registerCommand('marcode.sync.open', async () => {
       // The sidebar may be collapsed or not yet resolved; a post to it would be dropped.
       await vscode.commands.executeCommand('mar-code.panel.focus');

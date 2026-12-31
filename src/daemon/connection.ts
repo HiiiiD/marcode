@@ -28,6 +28,8 @@ export interface ConnectionDeps {
   identity: DaemonIdentity;
   loginRecipes: LoginRecipeWire[];
   isBusy(): boolean;
+  /** Titles of the sessions that make it busy; empty when only a script's request does. */
+  busySessions(): string[];
   makeRouter(emit: (m: HostToWebview) => void, hooks: RemoteHooks, hello: HelloFrame): ConnectionRouter;
   addToBus(client: PostClient): () => void;
   onRoots(roots: string[]): () => void;
@@ -114,7 +116,7 @@ export class DaemonConnection {
   }
 
   private onFrame(frame: ClientFrame): void {
-    if (frame.f === 'shutdown') { this.onShutdownFrame(frame.token); return; }
+    if (frame.f === 'shutdown') { this.onShutdownFrame(frame.token, frame.force === true); return; }
     if (!this.hello) {
       if (frame.f !== 'hello') { this.reject('bad-hello'); return; }
       this.onHello(frame);
@@ -185,9 +187,12 @@ export class DaemonConnection {
     this.close();
   }
 
-  private onShutdownFrame(token: string): void {
+  private onShutdownFrame(token: string, force: boolean): void {
     if (token !== this.deps.token) { this.send({ f: 'refuse', reason: 'bad-token' }); return; }
-    if (this.deps.isBusy()) { this.send({ f: 'refuse', reason: 'busy' }); return; }
+    if (!force && this.deps.isBusy()) {
+      this.send({ f: 'refuse', reason: 'busy', sessions: this.deps.busySessions() });
+      return;
+    }
     this.send({ f: 'bye' });
     this.deps.onShutdown();
   }

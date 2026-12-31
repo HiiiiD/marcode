@@ -135,7 +135,7 @@ suite('daemon program API', function () {
     const stopper = await connect(daemon.info.endpoint);
     stopper.send({ f: 'shutdown', token: daemon.info.token });
     await until(() => stopper.lines.length > 0);
-    assert.deepStrictEqual(stopper.lines[0], { f: 'refuse', reason: 'busy' });
+    assert.deepStrictEqual(stopper.lines[0], { f: 'refuse', reason: 'busy', sessions: [] });
     release();
     await until(() => c.lines.length > 0);
     assert.strictEqual(c.lines[0].ok, true);

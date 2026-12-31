@@ -2,8 +2,12 @@ import { createCliRenderer, type CliRenderer } from '@opentui/core';
 import { createRoot } from '@opentui/react';
 import type { ClientStatus } from '../../daemon-client/daemon-client';
 import { watchConfig } from '../../host/config-file';
+import { marcodeHome } from '../../host/workspace-dir';
+import { APP_VERSION } from '../../shared/app-version';
 import { bootHost, configChangedNotice, initialNotice, type Booted } from '../boot';
 import { parseArgs, USAGE, type CliCommand } from '../cli';
+import { maybeUpdateInBackground, runUpdate, startsUpdateCheck } from '../self-update/background';
+import { takeUpdateNotice } from '../self-update/update-state';
 import { createShutdown, installExitSignals } from '../shutdown';
 import { runConfig, runDaemonCommand, runLogin, runMigrate } from '../subcommands';
 import { runSyncCommand } from '../sync-commands';
@@ -26,6 +30,8 @@ const STATUS_NOTICE: Record<ClientStatus, string> = {
 
 async function runSubcommand(cmd: CliCommand): Promise<number | undefined> {
   switch (cmd.kind) {
+    case 'version': console.log(APP_VERSION); return 0;
+    case 'update': return runUpdate(cmd.background, marcodeHome(), { out: (l) => console.log(l), err: (l) => console.error(l) });
     case 'help': console.log(USAGE); return 0;
     case 'error': console.error(`marcode: ${cmd.message}\n${USAGE}`); return 2;
     case 'login': return runLogin(cmd.provider, process.cwd());
@@ -64,6 +70,7 @@ async function runTui(cmd: Extract<CliCommand, { kind: 'run' }>): Promise<void> 
     process.exit(1);
   }
   booting = false;
+  const updateNotice = await takeUpdateNotice(marcodeHome());
   booted.onStatus((s) => { notices.notify(STATUS_NOTICE[s]); });
 
   const watcher = watchConfig(booted.configFile, booted.fileConfig, () => {
@@ -114,7 +121,7 @@ async function runTui(cmd: Extract<CliCommand, { kind: 'run' }>): Promise<void> 
             prompt={cmd.prompt}
             forceNew={cmd.forceNew}
             loginCommands={loginCommands}
-            initialNotice={initialNotice(booted)}
+            initialNotice={initialNotice(booted) ?? updateNotice}
             subscribeNotices={notices.subscribe}
             onQuit={() => { void shutdown(0); }}
           />
@@ -127,6 +134,7 @@ async function runTui(cmd: Extract<CliCommand, { kind: 'run' }>): Promise<void> 
 
 async function main(): Promise<void> {
   const cmd = parseArgs(process.argv.slice(2));
+  if (startsUpdateCheck(cmd)) { await maybeUpdateInBackground(marcodeHome()); }
   if (cmd.kind === 'run') { await runTui(cmd); return; }
   try {
     process.exitCode = await runSubcommand(cmd);

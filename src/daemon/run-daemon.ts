@@ -96,10 +96,15 @@ export async function runDaemon(opts: RunDaemonOptions): Promise<RunningDaemon> 
   const done = new Promise<void>((r) => { resolveDone = r; });
   let stopping: Promise<void> | undefined;
   let visible: VisibleSets | undefined;
+  let published: DaemonInfo | undefined;
   const stop = (): Promise<void> => (stopping ??= (async () => {
     stopped = true;
     monitor?.dispose();
     visible?.freeze();
+    if (published) {
+      await writeDaemonInfo(workspaceDir, { ...published, stoppingAt: Date.now() })
+        .catch((err: unknown) => log(`could not mark the daemon as stopping: ${errorText(err)}`));
+    }
     try {
       await server?.close();
       await disposeWithin(host, opts.disposeTimeoutMs ?? DISPOSE_TIMEOUT_MS, log);
@@ -113,7 +118,8 @@ export async function runDaemon(opts: RunDaemonOptions): Promise<RunningDaemon> 
   })());
 
   let programRequests = 0;
-  const busy = () => programRequests > 0 || isBusy(host.manager.summaries({ includeSubagents: true }));
+  const summaries = () => host.manager.summaries({ includeSubagents: true });
+  const busy = () => programRequests > 0 || isBusy(summaries());
   const programApi = new ProgramApi({
     manager: host.manager,
     reveal: (id) => focusSession(host.manager, id, config.layout.autoGrid ? host.manager.autoGrid() : undefined),
@@ -137,6 +143,7 @@ export async function runDaemon(opts: RunDaemonOptions): Promise<RunningDaemon> 
         token, identity,
         loginRecipes: toLoginRecipesWire(host.loginRecipes),
         isBusy: busy,
+        busySessions: () => summaries().filter((s) => isBusy([s])).map((s) => s.title || s.name),
         makeRouter: (emit, hooks, hello) => visible.scope(new MessageRouter(
           host.manager, emit, hello.defaultCwd, hooks.editor, host.attachments, hooks.picker,
           config.review.pollIntervalMs, hooks.fileSearch, favorites,
@@ -169,6 +176,7 @@ export async function runDaemon(opts: RunDaemonOptions): Promise<RunningDaemon> 
   };
   try {
     await writeDaemonInfo(workspaceDir, info);
+    published = info;
   } catch (err) {
     log(`startup failed: ${errorText(err)}`);
     await stop();

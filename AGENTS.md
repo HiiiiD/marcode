@@ -89,6 +89,7 @@ router. See `docs/daemon.md`.
 | `src/daemon-client/discover.ts`, `spawn-lock.ts`, `version-policy.ts` | `daemon.json` with a live pid; the `O_EXCL` spawn lock with serialized stale takeover; attach, replace or refuse-newer |
 | `src/daemon-client/daemon-link.ts`, `daemon-client.ts`, `outbox.ts` | One handshaken socket; `DaemonClient` (a `ClientTransport`) with reconnect, re-`ready` and an outbox for prompts and drafts typed while reconnecting |
 | `src/daemon-client/connect-or-spawn.ts`, `spawn-daemon.ts` | Discover, attach, replace or spawn, else a typed fallback reason; the detached spawn recipe for a Bun script or the compiled binary |
+| `src/daemon-client/stop-daemon.ts`, `src/host/restart-daemon-flow.ts` | `stopDaemon`: the stop behind `--stop [--force]` and the restart command, which waits for the daemon to exit; the restart command's dialog logic |
 | `src/daemon-client/daemon-runtime.ts` | The extension's daemon runs from a copy in `~/.marcode/runtime/<version>-<platform>-<arch>-<hash>`, since VS Code deletes the extension folder on update; copies no live daemon uses are pruned |
 | `src/tui/attachment-request.ts` | `request-attachment-path` / `attachment-path` round trip, so a daemon-attached TUI never reads the store itself |
 | `src/shared/app-version.ts` | `APP_VERSION`, advertised in `hello`/`welcome` and `daemon.json` |
@@ -141,6 +142,9 @@ router. See `docs/daemon.md`.
 | `src/host/sync/move-responder.ts`, `move-service.ts`, `checkouts.ts`, `wire-moves.ts`, `src/host/project/checkout-state.ts` | The source answering a move (refusals, finish or cancel the turn, yield, reply with `lastRev`); the target's move here, take over and move panel; checkout choice and `git fetch` + `createWorktree`; the wiring in `createHost`; the "all pushed" check |
 | `src/client-core/sync/move-dialog.ts`, `src/history/move-dialog.tsx`, `src/tui/ui/move-dialog.tsx` | The move dialog's slice (`reduceMove`) and every word of it (`moveDialogView`, `moveMessage`), and its two renderings: "Move here…" on a remote History row, `m` in the TUI roster |
 | `src/tui/sync-commands.ts` | `marcode sync` setup, join, pair, devices, revoke, status, leave |
+| `src/tui/self-update/` | The released `marcode` updating itself: `release.ts` (latest version, checksum, download), `swap.ts` (rename over the executable, aside first on Windows), `update-state.ts` (`~/.marcode/update.json` and the updater lock), `self-update.ts` (the whole update, never rejects), `background.ts` (when to check; `marcode update`). `MARCODE_RELEASE_URL` is baked in by `publish.yml` only |
+| `src/host/extension-version.ts` | `~/.marcode/extension.json`: the extension's version, written at activation; the self-updater never moves past it |
+| `src/providers/claude/cli-path.ts` | Which Claude CLI runs: the configured one, the SDK's bundled one, else the installed one (the standalone program bundles none) |
 | `src/memory/sqlite-driver.ts` | `openDatabase`: `bun:sqlite` under Bun, `node:sqlite` otherwise, behind the narrow `SqlDb` the FTS store uses; finalizes each statement after one use (Bun's `close()` otherwise leaves the file locked) and probes FTS5 at open |
 | `src/host/transcript-store.ts` | `index.json` + per-session JSONL under the workspace directory; append, load, page. Index writes are atomic; a foreign session's writes are refused |
 | `src/host/account-cache/` | `account-cache.ts`: machine-wide `~/.marcode/account.sqlite` (plan usage and model catalog rows, newest `fetchedAt` wins); `validate.ts`: shape checks on stored rows; `seed-from-workspaces.ts`: one-time import of per-workspace `usage.json`/`catalog.json` |
@@ -235,7 +239,8 @@ These are not style preferences. Breaking one breaks the design.
   attached, `deactivate()` closes sockets and never disposes a host.
 - **A client never replaces a daemon it cannot prove is gone or older and idle.** A newer-protocol
   daemon is left alone (fallback), a busy older one too, and a handshake timeout never marks
-  `daemon.json` stale; only a refused connect does.
+  `daemon.json` stale; only a refused connect does. A daemon marked `stoppingAt` is
+  waited for, never replaced. The one exception is the user asking: `--stop --force` or the restart command.
 - **Nothing under `src/providers/` or `src/protocol/` imports `vscode`.** Neither does
   `src/host/message-router.ts`. This is what keeps them unit-testable outside the
   extension host.
@@ -300,8 +305,8 @@ These are not style preferences. Breaking one breaks the design.
   UI cannot touch the owner's JSONL. Deleting a foreign session is refused. Never infer "deleted
   elsewhere" from a missing index row that this host has not itself seen on disk.
 - **`config.json` is the single source of truth for host settings.** Every setting the host consumes
-  (`enabledProviders`, `providerInstances`, `systemPrompts`, `codex.path`, `opencode.path`,
-  `usageMirrors`, `memory.*`, `projects.*`, `sync.*`, `review.*`, `favoriteModels`, `theme`, `claude.claudeAiConnectors`) lives in `~/.marcode/config.json`, read by
+  (`enabledProviders`, `providerInstances`, `systemPrompts`, `claudePath`, `codex.path`, `opencode.path`,
+  `usageMirrors`, `memory.*`, `projects.*`, `sync.*`, `review.*`, `favoriteModels`, `theme`, `claude.claudeAiConnectors`, and the terminal-only `update.auto`) lives in `~/.marcode/config.json`, read by
   `createHost`, the account-setup wizard and the favorites handler alike. Only pure-UI settings stay in
   VS Code (`marcode.debug`, `marcode.showCacheTimer`, `marcode.agentsMdNudge.excludePaths`). A change
   takes a window reload. See `docs/config.md`.

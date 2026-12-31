@@ -85,6 +85,13 @@ suite('createHost', () => {
     assert.strictEqual(h.loginRecipes.get('work2')?.env.XDG_DATA_HOME?.startsWith('/r') ?? false, true);
   });
 
+  test('claudePath is the executable the default Claude runs and signs in with', async () => {
+    const h = await build({ enabledProviders: ['claude'], claudePath: '/bin/my-claude' });
+    assert.strictEqual(h.loginRecipes.get('claude')?.command, '/bin/my-claude auth login');
+    const provider = h.providers.get('claude') as unknown as { pathToClaudeCodeExecutable?: string };
+    assert.strictEqual(provider.pathToClaudeCodeExecutable, '/bin/my-claude');
+  });
+
   test('an empty provider list registers nothing and constructs no backend', async () => {
     assert.strictEqual((await build({ enabledProviders: [] })).providers.size, 0);
   });

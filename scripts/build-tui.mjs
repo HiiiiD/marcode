@@ -60,6 +60,8 @@ const result = await Bun.build({
     'process.platform': JSON.stringify(process.platform),
     'process.arch': JSON.stringify(process.arch),
     'process.env.DEV': '"false"',
+    // Where a release binary finds its updates; only publish.yml sets it, so a local build never replaces itself.
+    'process.env.MARCODE_RELEASE_URL': JSON.stringify((compile && process.env.MARCODE_RELEASE_URL) || ''),
     ...(process.platform === 'linux' ? { 'process.env.OPENTUI_LIBC': '"glibc"' } : {}),
   },
   ...(compile

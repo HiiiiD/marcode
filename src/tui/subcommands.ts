@@ -3,8 +3,8 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { format } from 'node:util';
 import { readDaemonInfo } from '../daemon/daemon-info';
-import { requestShutdown } from '../daemon/request-shutdown';
 import { runDaemon } from '../daemon/run-daemon';
+import { stopDaemon } from '../daemon-client/stop-daemon';
 import { configPath, loadConfig, seedConfigFileSafely } from '../host/config-file';
 import { defaultHostConfig, reloadSignature, type HostConfig } from '../host/host-config';
 import { defaultLeaseDeps } from '../host/lease';
@@ -87,10 +87,19 @@ export async function runDaemonCommand(cmd: DaemonCommand, cwd: string, io: SubI
     io.out(`running pid=${info.pid} protocol=${info.protocolVersion} started=${new Date(info.startedAt).toISOString()}`);
     return 0;
   }
-  const answer = await requestShutdown(info.endpoint, info.token);
-  if (answer === 'bye') { io.out('stopped'); return 0; }
-  io.err(answer === 'unreachable' ? 'unreachable' : answer === 'timeout' ? 'not responding' : `refused: ${answer}`);
-  return 1;
+  const result = await stopDaemon(dir, { force: cmd.force });
+  switch (result.kind) {
+    case 'not-running': io.out('not running'); return 0;
+    case 'stopped':
+      io.out(result.interrupted.length > 0 ? `stopped; interrupted: ${result.interrupted.join(', ')}` : 'stopped');
+      return 0;
+    case 'busy':
+      io.err('refused: busy');
+      for (const title of result.sessions) { io.err(`  ${title}`); }
+      io.err('finish these first, or run `marcode daemon --stop --force` to interrupt them');
+      return 1;
+    case 'failed': io.err(result.reason); return 1;
+  }
 }
 
 async function serveDaemon(workspaceDir: string, roots: string[], home: string, io: SubIo): Promise<number> {

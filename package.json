@@ -87,6 +87,10 @@
         "title": "Marcode: Rebuild memory index"
       },
       {
+        "command": "marcode.daemon.restart",
+        "title": "Marcode: Restart background host"
+      },
+      {
         "command": "marcode.sync.open",
         "title": "Marcode: Set up sync"
       },

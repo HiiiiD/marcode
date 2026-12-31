@@ -260,6 +260,7 @@ export async function createHost(opts: CreateHostOptions): Promise<HostHandle> {
 
   if (enabled.has('claude')) {
     providers.set('claude', new ClaudeProvider(undefined, selfControlConfig, {
+      pathToClaudeCodeExecutable: config.claudePath,
       systemPrompt: systemPrompts.claude, claudeAiConnectors: config.claude.claudeAiConnectors,
     }));
   }
@@ -317,7 +318,7 @@ export async function createHost(opts: CreateHostOptions): Promise<HostHandle> {
   /** One instance id -> the terminal command that signs it in, and the env that terminal runs with. */
   const loginRecipes = new Map<string, LoginRecipe>();
   if (enabled.has('claude')) {
-    loginRecipes.set('claude', { terminalName: 'Claude login', command: 'claude auth login', env: process.env });
+    loginRecipes.set('claude', { terminalName: 'Claude login', command: claudeLoginCommand(config.claudePath), env: process.env });
   }
   if (codexProvider) {
     loginRecipes.set('codex', { terminalName: 'Codex login', command: 'codex login', env: process.env });

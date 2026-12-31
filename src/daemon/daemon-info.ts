@@ -11,7 +11,15 @@ export interface DaemonInfo {
   startedAt: number;
   /** reloadSignature of the config.json the daemon started with; absent from older daemons. */
   configSignature?: string;
+  /** Set once the daemon began to stop. It no longer listens, but its sessions are still being saved. */
+  stoppingAt?: number;
 }
+
+/** Longer than a daemon gives its host to dispose, so a record left by one that died here soon stops counting. */
+const STOPPING_MS = 12_000;
+
+export const isStopping = (info: DaemonInfo, now = Date.now()): boolean =>
+  info.stoppingAt !== undefined && now - info.stoppingAt < STOPPING_MS;
 
 export const daemonInfoPath = (dir: string): string => path.join(dir, 'daemon.json');
 export const newToken = (): string => randomBytes(24).toString('hex');
@@ -21,7 +29,8 @@ function isInfo(v: unknown): v is DaemonInfo {
   const o = v as Record<string, unknown>;
   return typeof o.pid === 'number' && typeof o.endpoint === 'string' && typeof o.token === 'string'
     && typeof o.protocolVersion === 'number' && typeof o.appVersion === 'string' && typeof o.startedAt === 'number'
-    && (o.configSignature === undefined || typeof o.configSignature === 'string');
+    && (o.configSignature === undefined || typeof o.configSignature === 'string')
+    && (o.stoppingAt === undefined || typeof o.stoppingAt === 'number');
 }
 
 const RETRYABLE = new Set(['EPERM', 'EBUSY', 'EACCES']);

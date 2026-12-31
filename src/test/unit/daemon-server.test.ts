@@ -38,7 +38,7 @@ suite('daemon server', () => {
     endpoint, bus, helloTimeoutMs,
     connectionDeps: {
       token: 'tok', identity: { protocolVersion: 1, appVersion: '1' }, loginRecipes: [],
-      isBusy: () => false,
+      isBusy: () => false, busySessions: () => [],
       makeRouter: () => { if (throwOnRouter) { throw new Error('boom'); } return { handle: async () => {} }; },
       program: {
         token: 'tok', watch: () => undefined, onPending: () => {},

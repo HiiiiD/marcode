@@ -15,6 +15,7 @@ export interface HostConfig {
   enabledProviders: string[];
   providerInstances: unknown;
   systemPrompts: unknown;
+  claudePath?: string;
   codexPath?: string;
   opencodePath?: string;
   opencode2Path?: string;
@@ -34,6 +35,8 @@ export interface HostConfig {
   transcript: { density: TranscriptDensity };
   claude: { claudeAiConnectors: boolean };
   spawn: { preference: SpawnPreference };
+  /** Terminal client only: whether a released `marcode` installs new releases on its own. */
+  update: { auto: boolean };
 }
 
 export const MOVED_SETTING_IDS: readonly string[] = [
@@ -60,6 +63,7 @@ export function defaultHostConfig(): HostConfig {
     transcript: { density: 'default' },
     claude: { claudeAiConnectors: false },
     spawn: { preference: 'auto' },
+    update: { auto: true },
   };
 }
 
@@ -89,6 +93,7 @@ export function parseHostConfig(raw: unknown): { config: HostConfig; warnings: s
   }
   config.providerInstances = raw.providerInstances;
   config.systemPrompts = raw.systemPrompts;
+  if (typeof raw.claudePath === 'string' && raw.claudePath !== '') { config.claudePath = raw.claudePath; }
   if (typeof raw.codexPath === 'string' && raw.codexPath !== '') { config.codexPath = raw.codexPath; }
   if (typeof raw.opencodePath === 'string' && raw.opencodePath !== '') { config.opencodePath = raw.opencodePath; }
   if (typeof raw.opencode2Path === 'string' && raw.opencode2Path !== '') { config.opencode2Path = raw.opencode2Path; }
@@ -182,6 +187,12 @@ export function parseHostConfig(raw: unknown): { config: HostConfig; warnings: s
     }
   }
 
+  if (raw.update !== undefined) {
+    const auto = isObject(raw.update) ? raw.update.auto : null;
+    if (typeof auto === 'boolean') { config.update.auto = auto; }
+    else if (auto !== undefined) { warnings.push('config.json: update.auto is not a boolean; using the default.'); }
+  }
+
   if (raw.daemon !== undefined) {
     if (!isObject(raw.daemon)) {
       warnings.push('config.json: daemon is not an object; using the default.');
@@ -238,6 +249,7 @@ export function parseHostConfig(raw: unknown): { config: HostConfig; warnings: s
 }
 
 export function reloadSignature(config: HostConfig): string {
-  const { favoriteModels: _favorites, ...rest } = config;
+  // `update` never reaches a host, so changing it must not replace a running daemon.
+  const { favoriteModels: _favorites, update: _update, ...rest } = config;
   return JSON.stringify(rest);
 }

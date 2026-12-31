@@ -16,6 +16,7 @@ import { configPath, favoriteModelsSource, loadConfig, seedConfigFileSafely, wat
 import { defaultCwdOf } from './default-cwd';
 import { registerDiffContentProvider } from './diff-content-provider';
 import { EditorContextTracker } from './editor-context-tracker';
+import { recordExtensionVersion } from './extension-version';
 import { FleetPanel, FLEET_VIEW_TYPE } from './fleet-panel';
 import { HistoryPanel, HISTORY_VIEW_TYPE } from './history-panel';
 import { openHostConnection } from './host-connection';
@@ -44,6 +45,11 @@ export async function activateExtension(context: vscode.ExtensionContext): Promi
   const configFile = configPath(home);
   const seeded = await seedConfigFileSafely(configFile, legacySettings());
   if (seeded.warning) { void vscode.window.showWarningMessage(seeded.warning); }
+  if (context.extensionMode === vscode.ExtensionMode.Production) {
+    void recordExtensionVersion(home, APP_VERSION).catch((err: unknown) => {
+      console.error('[mar-code] could not record the extension version', err);
+    });
+  }
   const { config, warnings: configWarnings } = await loadConfig(configFile);
   for (const warning of configWarnings) { void vscode.window.showWarningMessage(warning); }
 
@@ -169,7 +175,9 @@ export async function activateExtension(context: vscode.ExtensionContext): Promi
     { dispose: () => { watcher.dispose(); } },
     { dispose: () => { contextSub.dispose(); tracker.dispose(); editorSource.dispose(); } },
     fileIndex,
-    ...registerCommands({ configFile, provider, review, fleet, history, connection: host }),
+    ...registerCommands({
+      configFile, workspaceDir, daemonEnabled: config.daemon.enabled, provider, review, fleet, history, connection: host,
+    }),
     // Without a serializer VS Code restores the tab as a blank webview.
     vscode.window.registerWebviewPanelSerializer(REVIEW_VIEW_TYPE, {
       deserializeWebviewPanel: async (panel) => { review.restore(panel); },

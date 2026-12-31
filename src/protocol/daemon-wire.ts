@@ -26,7 +26,8 @@ export type ClientFrame =
   | { f: 'ctx'; ctx: unknown }
   | { f: 'res'; id: number; ok: true; result: unknown }
   | { f: 'res'; id: number; ok: false; error: string }
-  | { f: 'shutdown'; token: string };
+  /** `force` stops a busy daemon too; a daemon that predates it answers `busy` as before. */
+  | { f: 'shutdown'; token: string; force?: boolean };
 
 export type ServerFrame =
   | ({ f: 'welcome'; clientId: string; loginRecipes: LoginRecipeWire[] } & DaemonIdentity)
@@ -35,4 +36,4 @@ export type ServerFrame =
   | { f: 'act'; op: ActOp; args: unknown[] }
   | { f: 'req'; id: number; op: AskOp; args: unknown[] }
   | { f: 'bye' }
-  | { f: 'refuse'; reason: 'busy' | 'bad-token' };
+  | { f: 'refuse'; reason: 'busy' | 'bad-token'; sessions?: string[] };

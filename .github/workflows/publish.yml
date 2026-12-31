@@ -156,7 +156,10 @@ jobs:
 
       - run: corepack enable
       - run: yarn install --frozen-lockfile
+      # Turns self-update on; the updater reads this release page and checks SHA256SUMS below.
       - run: yarn build:tui:bin
+        env:
+          MARCODE_RELEASE_URL: https://github.com/${{ github.repository }}/releases
 
       - name: Name the binary for ${{ matrix.target }}
         shell: bash

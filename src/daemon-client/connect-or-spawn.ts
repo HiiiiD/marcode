@@ -1,5 +1,5 @@
 import * as fs from 'node:fs/promises';
-import { daemonInfoPath, readDaemonInfo, type DaemonInfo } from '../daemon/daemon-info';
+import { daemonInfoPath, isStopping, readDaemonInfo, type DaemonInfo } from '../daemon/daemon-info';
 import { requestShutdown } from '../daemon/request-shutdown';
 import type { ClientKind, DaemonIdentity } from '../protocol/daemon-wire';
 import { DEFAULT_RETRY, helloFrame, SocketDaemonClient, type ClientHooks, type DaemonClient, type Opened } from './daemon-client';
@@ -91,6 +91,11 @@ async function establish(opts: ConnectOptions, run: EstablishOpts): Promise<Open
   try {
     while (Date.now() < deadline && !cancelled()) {
       const info = await discover(dir);
+      // It refuses connections but still writes its sessions; a new daemon now would load them half saved.
+      if (info && isStopping(info)) {
+        await sleep(POLL_MS);
+        continue;
+      }
       if (info && !stale.has(info.token)) {
         const decision = decideAttach(info.protocolVersion, identity.protocolVersion);
         const oldConfig = decision === 'attach' && opts.configSignature !== undefined && info.configSignature !== undefined
