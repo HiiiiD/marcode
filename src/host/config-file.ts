@@ -20,10 +20,14 @@ async function readRaw(file: string): Promise<{ raw: Record<string, unknown> | u
   }
 }
 
-export async function loadConfig(file: string): Promise<{ config: HostConfig; warnings: string[]; raw: Record<string, unknown> }> {
+export async function loadConfig(file: string): Promise<{
+  config: HostConfig; warnings: string[]; raw: Record<string, unknown>;
+  /** The file is there but could not be read: `config` is the defaults, not the user's choices. */
+  unreadable?: true;
+}> {
   const { raw, warning } = await readRaw(file);
   const parsed = parseHostConfig(raw);
-  return { config: parsed.config, warnings: warning ? [warning, ...parsed.warnings] : parsed.warnings, raw: raw ?? {} };
+  return { config: parsed.config, warnings: warning ? [warning, ...parsed.warnings] : parsed.warnings, raw: raw ?? {}, ...(warning ? { unreadable: true as const } : {}) };
 }
 
 const LEGACY_TOP: Record<string, string> = {

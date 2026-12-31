@@ -2,6 +2,7 @@ import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 import type { OwnerRecord } from '../../sync/api-types';
 import { assemble, type MoveReplyPayload, type MoveRequestPayload } from '../../sync/move-records';
+import type { MachineInfo } from '../../sync/machine-records';
 import type { PublishedState } from '../../sync/session-records';
 
 export interface RemoteRow { deviceId: string; state: PublishedState; projectId: string; relCwd: string; branch?: string; rev: number; gap?: true }
@@ -13,6 +14,7 @@ export interface MirrorEntry { state?: PublishedState; projectId?: string; relCw
 export const SESSIONS_FILE = 'sessions.json';
 export const DEVICES_FILE = 'devices.json';
 export const OWNERS_FILE = 'owners.json';
+export const MACHINES_FILE = 'machines.json';
 export const INBOX_DIR = 'inbox';
 
 export interface InboxMessage { from: string; payload: MoveRequestPayload | MoveReplyPayload }
@@ -94,6 +96,11 @@ export async function removeInbox(root: string, requestId: string): Promise<void
 export async function readOwners(root: string): Promise<Map<string, OwnerRecord>> {
   const list = await readJson<OwnerRecord[]>(path.join(root, OWNERS_FILE));
   return new Map((Array.isArray(list) ? list : []).map((o) => [o.key, o]));
+}
+
+/** What each other device last said about itself, by device id. */
+export async function readMachines(root: string): Promise<Record<string, MachineInfo>> {
+  return await readJson<Record<string, MachineInfo>>(path.join(root, MACHINES_FILE)) ?? {};
 }
 
 export function mirrorStoreDir(root: string, deviceId: string): string {

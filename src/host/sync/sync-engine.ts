@@ -2,6 +2,7 @@ import * as path from 'node:path';
 import type { RemoteMemory } from '../../memory/remote-memory';
 import { readCredentials, type SyncCredentials } from '../../sync/credentials';
 import { REVOKED_ERROR } from '../../sync/http';
+import { parseMachinePayload } from '../../sync/machine-records';
 import { parseMemoryPayload } from '../../sync/memory-records';
 import { MOVE_REQUEST_TTL_MS, parseMovePayload } from '../../sync/move-records';
 import { parseSessionPayload } from '../../sync/session-records';
@@ -249,6 +250,15 @@ export class SyncEngine {
         this.counts.failed++;
         return 'failed';
       }
+    }
+    const machine = raw === undefined ? undefined : parseMachinePayload(raw);
+    if (machine && this.deps.mirror) {
+      if ('newerFormat' in machine) { this.deps.mirror.markNewerFormat(deviceId); return 'skipped'; }
+      return this.deps.mirror.applyMachine(deviceId, machine).then(() => 'applied' as const, (err: unknown) => {
+        console.error('[mar-code] sync: could not store a machine record', err);
+        this.counts.failed++;
+        return 'failed' as const;
+      });
     }
     const session = raw === undefined ? undefined : parseSessionPayload(raw);
     if (!session || !this.deps.mirror) { return 'skipped'; }

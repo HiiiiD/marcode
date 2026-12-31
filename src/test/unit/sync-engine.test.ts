@@ -4,7 +4,7 @@ import * as fs from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { suite, teardown, test } from 'mocha';
-import { readInbox, readOwners, readRemoteRoster } from '../../host/sync/remote-roster';
+import { readInbox, readMachines, readOwners, readRemoteRoster } from '../../host/sync/remote-roster';
 import { mirrorStoreDir, SessionMirror } from '../../host/sync/session-mirror';
 import { SyncEngine } from '../../host/sync/sync-engine';
 import { TranscriptStore } from '../../host/transcript-store';
@@ -329,6 +329,22 @@ suite('SyncEngine', function () {
     const won = await claimer.claimOwner('s1', { epoch: 1, expect: 0, baseRev: 2 });
     assert.strictEqual(won.ok, true);
     await until(async () => [...(await readOwners(w.a.mirrorRoot)).values()].some((o) => o.deviceId === b.deviceId && o.epoch === 1));
+  });
+
+  test('what another device says about itself is stored, replaced, and survives a new lease', async () => {
+    const w = await world();
+    const b = await w.join('laptop');
+    const info = (acceptsWork: boolean) => ({ acceptsWork, providers: ['claude'], projects: ['github.com/a/b'] });
+    const sender = new SyncClient((await readCredentials(b.home))!);
+    const mirror = new SessionMirror(w.a.mirrorRoot);
+    const e = w.a.engine({ mirror }); e.start();
+    assert.deepStrictEqual(await readMachines(w.a.mirrorRoot), {});
+    await sender.push([{ type: 'machine-info', v: 1, ...info(true) }]);
+    await until(async () => (await readMachines(w.a.mirrorRoot))[b.deviceId]?.acceptsWork === true);
+    await sender.push([{ type: 'machine-info', v: 1, ...info(false) }]);
+    await until(async () => (await readMachines(w.a.mirrorRoot))[b.deviceId]?.acceptsWork === false);
+    mirror.reset();
+    assert.deepStrictEqual(await readMachines(w.a.mirrorRoot), { [b.deviceId]: info(false) });
   });
 
   test('a move request that waited too long is dropped, everything beside it is kept', async () => {
