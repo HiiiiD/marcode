@@ -403,6 +403,8 @@ export async function createHost(opts: CreateHostOptions): Promise<HostHandle> {
         await seedFromWorkspaces(accountCache, path.join(opts.marcodeHome, 'workspaces'));
       }
       await manager.init();
+      // Before anything can open one: a session another device may be claiming is not ours to write.
+      await moves?.resume();
       void publisher?.backfill().catch((err: unknown) => { console.error('[mar-code] sync: backfill failed', err); });
       void sessionPublisher?.backfill(manager.publishableStates())
         .catch((err: unknown) => { console.error('[mar-code] sync: session backfill failed', err); });

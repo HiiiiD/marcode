@@ -98,7 +98,10 @@ export class RemoteSessions {
   }
 
   dropOutbox(id: SessionId): void {
-    try { this.deps.owners?.sync.dropSessionOutbox(id); } catch (err) { console.error('[mar-code] sync: could not drop the outbox of', id, err); }
+    try {
+      this.deps.owners?.sync.dropSessionOutbox(id);
+      this.deps.owners?.sync.dropHold(id);
+    } catch (err) { console.error('[mar-code] sync: could not drop the outbox of', id, err); }
   }
 
   get selfName(): string | undefined { return this.deps.owners?.self.deviceName; }

@@ -8,6 +8,7 @@ import type { ProjectResolver } from '../project/project-resolver';
 import type { SessionManager } from '../session-manager';
 import { CommandExecutor } from './command-executor';
 import { CommandSender } from './command-sender';
+import { MoveHolds } from './move-holds';
 import { MoveResponder } from './move-responder';
 import { MoveService } from './move-service';
 import { RemoteSessions } from './remote-sessions';
@@ -19,7 +20,7 @@ export function wireMoves(deps: {
   manager: SessionManager; stores: { state: SyncState; mirrorRoot: string }; creds: SyncCredentials; home: string;
   sessions: SessionPublisher; providers: Map<string, AgentProvider>; projects: ProjectResolver; roots: () => string[];
   excluded: string[]; takeOverAfterMinutes: number; pollMs?: number; reveal: (id: string) => Promise<void>;
-}): { dispose(): Promise<void> } {
+}): { resume(): Promise<void>; dispose(): Promise<void> } {
   const { manager, stores, creds } = deps;
   const publishable = (id: string) => manager.publishableSession(id);
   manager.setRemoteSessions(new RemoteSessions({
@@ -28,14 +29,14 @@ export function wireMoves(deps: {
   }));
   const threads = new ThreadPublisher({ state: stores.state, providers: deps.providers, publishable, excluded: deps.excluded });
   manager.setTurnListener((id) => { void threads.turnEnded(id); });
+  // Read again each time: another host may have taken over a rotated key since.
+  const client = async (timeoutMs?: number) => {
+    const current = await readCredentials(deps.home);
+    return current && new SyncClient(current, { ...(timeoutMs !== undefined ? { timeoutMs } : {}) });
+  };
+  const holds = new MoveHolds({ manager, state: stores.state, mirrorRoot: stores.mirrorRoot, client });
   const responder = new MoveResponder({
-    manager, state: stores.state, sessions: deps.sessions, threads, mirrorRoot: stores.mirrorRoot, deviceName: creds.deviceName,
-    selfDeviceId: creds.deviceId,
-    ownerOf: async (id) => {
-      const owners = await new SyncClient(creds).owners();
-      if (!owners.ok) { throw new Error(owners.error); }
-      return owners.value.find((o) => o.key === ownerKey(creds, id));
-    },
+    manager, state: stores.state, sessions: deps.sessions, threads, holds, mirrorRoot: stores.mirrorRoot, deviceName: creds.deviceName, client,
     ...(deps.pollMs !== undefined ? { pollMs: deps.pollMs } : {}),
   });
   responder.start();
@@ -46,9 +47,8 @@ export function wireMoves(deps: {
   const sender = new CommandSender({
     mirrorRoot: stores.mirrorRoot, row: (id) => manager.remoteRow(id), changed: (id, outgoing) => { manager.setOutgoing(id, outgoing); },
     push: async (record) => {
-      // Read again each time: another host may have taken over a rotated key since.
-      const current = await readCredentials(deps.home);
-      return current ? new SyncClient(current, { timeoutMs: 10_000 }).pushRecords([record]) : { ok: false, error: 'This device left sync.', refused: true };
+      const server = await client(10_000);
+      return server ? server.pushRecords([record]) : { ok: false, error: 'This device left sync.', refused: true };
     },
   });
   manager.setRemoteCommands(sender);
@@ -61,5 +61,5 @@ export function wireMoves(deps: {
     },
   });
   executor.start();
-  return { dispose: async () => { sender.dispose(); responder.dispose(); await executor.dispose(); } };
+  return { resume: () => holds.resume(), dispose: async () => { sender.dispose(); responder.dispose(); await executor.dispose(); } };
 }
