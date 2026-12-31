@@ -1,4 +1,5 @@
 import * as assert from 'node:assert';
+import { writeFileSync } from 'node:fs';
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 import { suite, test } from 'mocha';
@@ -53,7 +54,9 @@ async function trip(work: (there: string) => Promise<void>, opts: { detached?: b
   if (!back.ok) { throw new Error(back.reason); }
   const original: Original = { ...left.code, root: here };
   const notes: InPlace[] = [];
-  const land = () => landInPlace({ original, bundle: back.bundle, code: back.code, note: (u) => { notes.push(structuredClone(u)); } });
+  const land = (noted: () => void = () => {}) => landInPlace({
+    original, bundle: back.bundle, code: back.code, note: (u) => { notes.push(structuredClone(u)); noted(); },
+  });
   return { laptop, here, there, original, code: back.code, land, notes, before: await look(here) };
 }
 const commitAll = (root: string, message: string) => { gitIn(root)('add', '-A'); gitIn(root)('commit', '-qm', message); };
@@ -209,15 +212,12 @@ suite('updating the checkout a session left', function () {
 
   test('a file edited after everything was checked stops the update', async () => {
     const t = await trip(async (there) => { await write(there, 'README.md', 'there\n'); await write(there, 'a.txt', 'a\n'); });
-    const placed = await landInPlace({
-      original: t.original, bundle: (await takeSnapshot(t.there, await tmpDir('marcode-trip-')) as { bundle: Buffer }).bundle, code: t.code,
-      note: () => { require('node:fs').writeFileSync(path.join(t.here, 'README.md'), 'just typed, and longer\n'); },
-    });
-    assert.strictEqual(placed.ok, false);
-    assert.strictEqual(await exists(t.here, 'a.txt'), false);
-    assert.strictEqual((await look(t.here)).head, t.before.head);
-    const texts = [await fs.readFile(path.join(t.here, 'README.md'), 'utf8'), ...kept(t.here).map((r) => gitIn(t.here)('show', `${r}:README.md`))];
-    assert.strictEqual(texts.includes('just typed, and longer\n'), true);
+    const placed = await t.land(() => { writeFileSync(path.join(t.here, 'README.md'), 'just typed, and longer\n'); });
+    assert.match(placed.ok ? '' : placed.reason, /README\.md/);
+    // Nothing had been written yet, so nothing is taken back either.
+    assert.deepStrictEqual([await exists(t.here, 'a.txt'), await fs.readFile(path.join(t.here, 'README.md'), 'utf8')], [false, 'just typed, and longer\n']);
+    await write(t.here, 'README.md', 'one\nedited here\n');
+    assert.deepStrictEqual(await look(t.here), t.before);
   });
 
   test('what is kept goes after two weeks', async () => {

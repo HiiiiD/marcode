@@ -113,11 +113,20 @@ export async function landInPlace({ original, bundle, code, note }: {
       return { ok: true as const, undo };
     });
   } catch (err) {
-    if (undo) { await undoInPlace(undo); }
+    if (undo && !await untouched(undo)) { await undoInPlace(undo); }
     return { ok: false, reason: `updating ${path.basename(root)} failed: ${err instanceof Error ? err.message : String(err)}` };
   } finally {
     await dropRefs(root, ref);
   }
+}
+
+/** Git refuses before it writes anything: whatever is different here then is the user's. */
+async function untouched({ root, from, to }: InPlace): Promise<boolean> {
+  if (await objectAt(root, 'HEAD') !== from.head) { return false; }
+  const now = await withTmp((tmp) => snapshotTree(root, tmp));
+  if (now === undefined) { return false; }
+  const differs = new Set((await changes(root, now, to.tree)).map((c) => c.path));
+  return (await changes(root, from.tree, to.tree)).every((c) => differs.has(c.path));
 }
 
 /** What is staged, read from a copy: writing a tree from the real index would rewrite it. */
