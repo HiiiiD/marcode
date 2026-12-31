@@ -6,6 +6,7 @@ import { syncKey, type SyncConfirm, type SyncRow } from '../../view/sync-keys';
 import { useTuiStore } from '../store';
 import { Dialog } from '../termcn/components/ui/dialog';
 import { useSyncState } from '../use-sync-state';
+import { SyncAcceptWork } from './sync-accept-work';
 import { SyncConnectForm } from './sync-connect-form';
 
 type Paired = Extract<SyncPanel, { state: 'paired' }>;
@@ -49,6 +50,11 @@ function PairedView({ panel, onClose }: { panel: Paired; onClose(): void }) {
       case 'confirm': st.set({ confirming: action.what }); return;
       case 'revoke': st.set({ confirming: undefined }); post({ t: 'sync-revoke', deviceId: action.deviceId }); return;
       case 'leave': st.set({ confirming: undefined }); post({ t: 'sync-leave' }); return;
+      case 'accept-work': {
+        const machine = panel.machine;
+        if (machine && (machine.acceptsWork || machine.program === 'ok')) { post({ t: 'sync-accept-work', on: !machine.acceptsWork }); }
+        return;
+      }
       case 'pair': post({ t: 'sync-pair' }); return;
       case 'refresh': post({ t: 'sync-refresh' }); return;
       case 'project': post({ t: 'sync-project', path: action.path, choice: action.choice }); return;
@@ -76,6 +82,7 @@ function PairedView({ panel, onClose }: { panel: Paired; onClose(): void }) {
           ? <text fg="yellow">{`Can't reach ${host} · g retry`}</text>
           : <text fg="gray">{`${host} · ${panel.deviceName} · ${panel.connection === 'checking' ? 'Checking…' : 'Connected'}`}</text>}
         {panel.error ? <text fg="red">{panel.error.message}</text> : null}
+        {panel.machine ? <SyncAcceptWork machine={panel.machine} /> : null}
         <text fg="gray">Devices</text>
         {rows.map((row, i) => {
           const marker = i === index ? '› ' : '  ';
@@ -87,7 +94,7 @@ function PairedView({ panel, onClose }: { panel: Paired; onClose(): void }) {
                 <span>{middleTruncate(d.name, 30)}</span>
                 {d.self ? <span fg="gray">  this device</span> : null}
                 {d.unfinishedRevoke ? <span fg="yellow">  revoke not finished (r)</span> : null}
-                <span fg="gray">{`  ${lastSeen(d.lastSeenAt, now)}`}</span>
+                <span fg="gray">{`  ${lastSeen(d.lastSeenAt, now)}${d.acceptsWork ? ' · accepts work' : ''}`}</span>
               </text>
             );
           }
@@ -114,7 +121,7 @@ function PairedView({ panel, onClose }: { panel: Paired; onClose(): void }) {
           <text fg="yellow">{`Revoke ${deviceName(confirming.deviceId)}? It keeps what it already downloaded; anything synced from now on uses a key it never had. (y/n)`}</text>
         ) : null}
         {confirming?.t === 'leave' ? <text fg="yellow">Leave sync? This device stops syncing and forgets its keys. (y/n)</text> : null}
-        <text fg="gray">{panel.busy ? 'Working…' : '↑↓ move · p add a device · r revoke · s/k share or keep separate · l leave · Esc close'}</text>
+        <text fg="gray">{panel.busy ? 'Working…' : `↑↓ move · ${panel.machine ? 'a accept work · ' : ''}p add a device · r revoke · s/k share or keep separate · l leave · Esc close`}</text>
       </Dialog>
     </box>
   );

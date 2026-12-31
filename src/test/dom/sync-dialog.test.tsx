@@ -209,3 +209,41 @@ suite("Sync status chip", () => {
     assert.strictEqual(screen.queryByRole("dialog") !== null, true);
   });
 });
+
+suite("Accepting work", () => {
+  const machine = { acceptsWork: false, listener: "stopped", program: "ok" } as const;
+  const toggle = (dialog: ReturnType<typeof within>) => dialog.getByRole("switch", { name: "Accept work from my other devices" });
+  const isDisabled = (el: HTMLElement) => el.hasAttribute("disabled") || el.getAttribute("aria-disabled") === "true";
+
+  test("the switch asks the host to turn it on", async () => {
+    const dialog = await open({ ...PAIRED, machine });
+    await userEvent.click(toggle(dialog));
+    assert.deepStrictEqual(syncPosts().at(-1), { t: "sync-accept-work", on: true });
+    assert.strictEqual(toggle(dialog).getAttribute("aria-checked"), "false");
+  });
+
+  test("without the program it can only be turned off", async () => {
+    const dialog = await open({ ...PAIRED, machine: { ...machine, program: "missing" } });
+    assert.strictEqual(isDisabled(toggle(dialog)), true);
+    assert.strictEqual(dialog.queryByText("Install the marcode program on this PC to turn this on.") !== null, true);
+    sendFromHost({ t: "sync-panel", panel: { ...PAIRED, machine: { ...machine, acceptsWork: true, program: "missing" } } });
+    await settle();
+    assert.strictEqual(isDisabled(toggle(dialog)), false);
+  });
+
+  test("it waits for the host while a change is under way", async () => {
+    const dialog = await open({ ...PAIRED, machine, busy: "accept-work" });
+    assert.strictEqual(isDisabled(toggle(dialog)), true);
+  });
+
+  test("a host that cannot say shows no switch", async () => {
+    const dialog = await open(PAIRED);
+    assert.strictEqual(dialog.queryAllByRole("switch").length, 0);
+  });
+
+  test("a device that accepts work says so", async () => {
+    const devices = PAIRED.devices.map((d) => (d.self ? { ...d, acceptsWork: false } : d.revoked ? d : { ...d, acceptsWork: true }));
+    const dialog = await open({ ...PAIRED, machine, devices });
+    assert.strictEqual(dialog.getAllByText("accepts work").length, 1);
+  });
+});

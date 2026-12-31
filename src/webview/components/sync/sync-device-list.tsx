@@ -21,6 +21,7 @@ function DeviceRow({ device, now, busy, onRevoke }: {
           {device.name}
         </span>
         {device.self && <span className="shrink-0 rounded-full bg-foreground/10 px-1.5 py-px text-[11px] text-muted-foreground">this device</span>}
+        {device.acceptsWork && !device.revoked && <span className="shrink-0 text-xs text-muted-foreground">accepts work</span>}
         <span className="ml-auto shrink-0 text-xs text-muted-foreground tabular-nums">{lastSeen(device.lastSeenAt, now)}</span>
         {device.unfinishedRevoke ? (
           <Button size="xs" variant="outline" disabled={busy} onClick={onRevoke}>Finish revoking</Button>

@@ -7,6 +7,7 @@ import { hostOf } from "../../../client-core/sync/sync-format";
 import type { SyncPanel } from "../../../protocol/messages";
 import { useStore } from "../../store";
 import { InlineConfirm } from "./inline-confirm";
+import { SyncAcceptWork } from "./sync-accept-work";
 import { SyncConnectForm } from "./sync-connect-form";
 import { SyncDeviceList } from "./sync-device-list";
 import { SyncPairingCode } from "./sync-pairing-code";
@@ -72,6 +73,14 @@ function PairedBody({ panel }: { panel: Paired }) {
     <div className="flex min-h-0 flex-col gap-3 overflow-y-auto">
       <StatusLine panel={panel} />
       {panel.error && <p role="alert" className="text-xs text-destructive">{panel.error.message}</p>}
+      {panel.machine && (
+        <>
+          <Section title="This PC">
+            <SyncAcceptWork machine={panel.machine} busy={busy} changing={panel.busy === "accept-work"} onChange={(on) => post({ t: "sync-accept-work", on })} />
+          </Section>
+          <Separator />
+        </>
+      )}
       <Section title="Devices">
         <div className={panel.connection === "unreachable" ? "opacity-60" : undefined}>
           <SyncDeviceList devices={panel.devices} now={now} busy={busy} onRevoke={(deviceId) => post({ t: "sync-revoke", deviceId })} />

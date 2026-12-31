@@ -12,6 +12,11 @@ const rows: SyncKeyContext['rows'] = [
 const ctx = (over: Partial<SyncKeyContext> = {}): SyncKeyContext => ({ rows, index: 0, busy: false, ...over });
 
 suite('tui sync keys', () => {
+  test('a turns accepting work on or off, except while something runs', () => {
+    assert.deepStrictEqual(syncKey('a', ctx()), { t: 'accept-work' });
+    assert.strictEqual(syncKey('a', ctx({ busy: true })), undefined);
+  });
+
   test('arrows move within the rows', () => {
     assert.deepStrictEqual(syncKey('down', ctx()), { t: 'move', index: 1 });
     assert.deepStrictEqual(syncKey('down', ctx({ index: 3 })), { t: 'move', index: 3 });

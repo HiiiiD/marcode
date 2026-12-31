@@ -94,6 +94,10 @@ Written by `marcode sync setup` / `marcode sync join`: your sync server's addres
 
 Default: unset (sync off)
 
+## `sync.acceptWork`
+
+`false` by default. Lets your other paired devices reach this machine while Marcode is closed. Turn it on from the Sync dialog or with `marcode machine enable`, which also starts the listener at login; writing `true` here by hand does not. Setting it to `false` stops the listener. See `docs/sync.md`.
+
 ## `sync.excludeProjects`
 
 Project ids (as shown in the Sync dialog, e.g. `github.com/owner/repo`) whose sessions never leave this machine, even when sync is on. Projects marked "Keep separate" never sync anyway. Requires a window reload.
