@@ -1136,7 +1136,7 @@ export interface CheckoutChoice { root: string; branch?: string; main: boolean }
 /** Where a moved session lands: an existing checkout, or a worktree created for that branch. */
 export type MoveTarget = { root: string } | { createWorktree: string };
 export type MoveStatus =
-  | { state: 'waiting'; step: 'reply' | 'transcript' | 'claim' | 'thread' }
+  | { state: 'waiting'; step: 'reply' | 'transcript' | 'code' | 'thread' | 'claim' }
   | { state: 'done'; sessionId: SessionId; thread: 'restored' | 'restarted' }
   | { state: 'failed'; reason: string };
 /** What moving another device's session here would do: the dialog's whole state, answered by the host. */
@@ -1144,6 +1144,8 @@ export interface MovePanel {
   id: SessionId; mode: 'move' | 'take-over' | 'unavailable'; reason?: string;
   checkouts: CheckoutChoice[]; defaultRoot?: string; branch?: string;
   thread: 'restored' | 'restarted'; ownerName: string; lastSeenAt: number;
+  /** Unfinished code comes along, into a new worktree. */
+  carries?: true;
 }
 
 export type SyncConnection = 'checking' | 'connected' | 'unreachable' | 'revoked';

@@ -102,6 +102,23 @@ suite('losing a session to another device', () => {
     assert.deepStrictEqual(r.manager.summaries().filter((x) => x.id === 'both').map((x) => x.remote?.deviceId), ['devB']);
   });
 
+  test('a session handed over stays listed here until the new owner\'s copy has arrived', async () => {
+    const r = await rig();
+    const s = await r.local();
+    const { id } = s.state;
+    r.state.holdAndReply({ sessionId: id, requestId: 'q', to: 'devB', epoch: 0, at: 1 }, { type: 'move-reply', v: 1, sessionId: id, requestId: 'q', ok: true, lastRev: 5 });
+    await r.manager.yieldSession(id);
+    await r.owner(id, 'devB', 5);
+    await r.manager.syncRoster();
+    const mine = () => r.manager.summaries().filter((x) => x.id === id).map((x) => x.remote?.deviceId);
+    assert.deepStrictEqual([mine(), r.manager.isYielded(id)], [[undefined], true]);
+    await r.mirrorCopy('devB', s.state, 'PC-laptop');
+    await r.mirror.flush();
+    await r.manager.syncRoster();
+    await r.manager.syncRoster();
+    assert.deepStrictEqual([mine(), r.state.hold(id)], [['devB'], undefined]);
+  });
+
   test('a stale record never cedes a session this device holds at a newer epoch', async () => {
     const r = await rig();
     const s = await r.local();

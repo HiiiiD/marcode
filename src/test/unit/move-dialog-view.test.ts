@@ -73,6 +73,13 @@ suite('move dialog view', () => {
     assert.deepStrictEqual([failed.error, failed.action], ['nope', { label: 'Try again', disabled: false, kind: 'move' }]);
   });
 
+  test('an owner that can send its code is said to, and unpacking it is a step', () => {
+    const p = panel({ carries: true });
+    assert.strictEqual(view(p).lines[1], "Work that isn't pushed on PC-desk comes too, in a new worktree instead of the checkout picked here.");
+    assert.strictEqual(view(p, { status: { state: 'waiting', step: 'code' } }).progress, 'Step 3 of 5 · Unpacking the code in a new worktree…');
+    assert.strictEqual(view(panel(), { status: { state: 'waiting', step: 'claim' } }).progress, 'Step 4 of 4 · Claiming the session…');
+  });
+
   test('the message follows the choice, and unavailable sends nothing', () => {
     assert.deepStrictEqual(moveMessage(panel(), { root: '/w/repo', cancelTurn: true }), { t: 'move-session', id: 'r1', target: { root: '/w/repo' }, cancelTurn: true });
     assert.deepStrictEqual(moveMessage(panel({ mode: 'take-over' }), { createWorktree: 'feat/x', cancelTurn: false }), { t: 'take-over-session', id: 'r1', target: { createWorktree: 'feat/x' } });

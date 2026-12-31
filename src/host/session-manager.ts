@@ -2882,7 +2882,7 @@ export class SessionManager implements SessionSink {
    * replaced by a local one in this workspace's store, leased here, with the transcript copied and `notice` after it.
    */
   async adoptMoved(input: {
-    state: SessionState; items: TranscriptItem[]; seed?: string; notice: string; attachments?: Map<string, { name: string; bytes: Buffer }>;
+    state: SessionState; items: TranscriptItem[]; seed?: string; notice: string; noticeId?: string; attachments?: Map<string, { name: string; bytes: Buffer }>;
   }): Promise<AgentSession> {
     const id = input.state.id;
     this.foreign.get(id)?.stop();
@@ -2896,8 +2896,12 @@ export class SessionManager implements SessionSink {
     this.store.clearForeign(id);
     // Listed as this host's before the first write: the publisher only sends a session it can see is ours.
     this.meta.set(id, state as SessionState);
-    for (const item of await this.installAttachments(id, input.items, input.attachments)) { this.store.append(id, item); }
-    this.store.append(id, { id: `moved-${Date.now()}`, ts: Date.now(), role: 'switch', kind: 'relocation', text: input.notice });
+    // A crash can have cut an earlier try short: what it wrote stays, the rest follows.
+    const had = new Set((await this.store.tail(id, Number.MAX_SAFE_INTEGER)).items.map((i) => i.id));
+    const note: TranscriptItem = { id: input.noticeId ?? `moved-${Date.now()}`, ts: Date.now(), role: 'switch', kind: 'relocation', text: input.notice };
+    for (const item of [...await this.installAttachments(id, input.items, input.attachments), note]) {
+      if (!had.has(item.id)) { this.store.append(id, item); }
+    }
     await this.store.flush(id);
     await this.ownership?.claim(id);
     const session = new AgentSession(this.meta.get(id) as SessionState, provider, this.store, this, input.seed);

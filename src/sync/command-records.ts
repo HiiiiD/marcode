@@ -4,6 +4,8 @@ export const COMMAND_TTL_MS = 10 * 60_000;
 export const EXPIRED_REASON = 'It arrived too late and was not run.';
 /** What this build understands, said in its machine record; a device that says nothing takes no commands. */
 export const COMMAND_VERSION = 1;
+/** The first version that hands off sessions and sends their code. */
+export const CARRIES_CODE = 2;
 
 export type CommandBody =
   | { kind: 'send'; text: string }

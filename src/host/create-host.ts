@@ -183,6 +183,7 @@ export async function createHost(opts: CreateHostOptions): Promise<HostHandle> {
     ? wireMoves({
       manager, stores: syncStores, creds: syncCreds, home: opts.marcodeHome, sessions: sessionPublisher, providers, projects,
       roots: opts.workspaceRoots, excluded: config.sync.excludeProjects, takeOverAfterMinutes: config.sync.takeOverAfterMinutes, pollMs: opts.pollMs, reveal,
+      hostKind: opts.hostKind, workspace: opts.workspaceDir,
     })
     : undefined;
 

@@ -5,6 +5,7 @@ import { SyncClient } from '../../sync/sync-client';
 import type { SyncState } from '../../sync/sync-state';
 import { configPath, loadConfig } from '../config-file';
 import type { ProjectResolver } from '../project/project-resolver';
+import type { LeaseHost } from '../lease';
 import type { SessionManager } from '../session-manager';
 import { CommandExecutor } from './command-executor';
 import { CommandSender } from './command-sender';
@@ -19,7 +20,7 @@ import { ThreadPublisher } from './thread-publisher';
 export function wireMoves(deps: {
   manager: SessionManager; stores: { state: SyncState; mirrorRoot: string }; creds: SyncCredentials; home: string;
   sessions: SessionPublisher; providers: Map<string, AgentProvider>; projects: ProjectResolver; roots: () => string[];
-  excluded: string[]; takeOverAfterMinutes: number; pollMs?: number; reveal: (id: string) => Promise<void>;
+  excluded: string[]; takeOverAfterMinutes: number; pollMs?: number; hostKind: LeaseHost; workspace: string; reveal: (id: string) => Promise<void>;
 }): { resume(): Promise<void>; dispose(): Promise<void> } {
   const { manager, stores, creds } = deps;
   const publishable = (id: string) => manager.publishableSession(id);
@@ -40,10 +41,16 @@ export function wireMoves(deps: {
     ...(deps.pollMs !== undefined ? { pollMs: deps.pollMs } : {}),
   });
   responder.start();
-  manager.setMoveService(new MoveService({
+  const settings = async () => {
+    const { config, unreadable } = await loadConfig(configPath(deps.home));
+    return unreadable ? { acceptWork: false, allowBypass: false } : config.sync;
+  };
+  const moves = new MoveService({
     manager, state: stores.state, home: deps.home, mirrorRoot: stores.mirrorRoot, roots: deps.roots, projects: deps.projects,
+    hostKind: deps.hostKind, workspace: deps.workspace, allowBypass: async () => (await settings()).allowBypass,
     takeOverAfterMs: deps.takeOverAfterMinutes * 60_000, ...(deps.pollMs !== undefined ? { pollMs: deps.pollMs } : {}),
-  }));
+  });
+  manager.setMoveService(moves);
   const sender = new CommandSender({
     mirrorRoot: stores.mirrorRoot, row: (id) => manager.remoteRow(id), changed: (id, outgoing) => { manager.setOutgoing(id, outgoing); },
     push: async (record) => {
@@ -55,11 +62,11 @@ export function wireMoves(deps: {
   const executor = new CommandExecutor({
     manager, state: stores.state, sessions: deps.sessions, mirrorRoot: stores.mirrorRoot, deviceName: creds.deviceName, excluded: deps.excluded,
     reveal: deps.reveal, ...(deps.pollMs !== undefined ? { pollMs: deps.pollMs } : {}),
-    settings: async () => {
-      const { config, unreadable } = await loadConfig(configPath(deps.home));
-      return unreadable ? { acceptWork: false, allowBypass: false } : config.sync;
-    },
+    settings,
   });
   executor.start();
-  return { resume: () => holds.resume(), dispose: async () => { sender.dispose(); responder.dispose(); await executor.dispose(); } };
+  return { 
+    resume: async () => { await holds.resume(); moves.start(); },
+    dispose: async () => { sender.dispose(); responder.dispose(); await executor.dispose(); await moves.dispose(); },
+  };
 }

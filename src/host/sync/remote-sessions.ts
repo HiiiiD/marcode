@@ -52,6 +52,8 @@ export class RemoteSessions {
       const sync = this.deps.owners!.sync;
       // Only a newer claim than ours: a stale owners file must never take back what this device just won.
       if (record.epoch <= sync.heldEpoch(s.id)) { continue; }
+      // Handed over: this copy is all there is until the new owner's has arrived, and nothing here writes it meanwhile.
+      if (sync.hold(s.id) && !all.some((r) => r.deviceId === record.deviceId && r.state.id === s.id && r.rev > 0)) { continue; }
       ceded.push({ id: s.id, fork: sync.publishedRev(s.id) > record.baseRev || sync.hasOutboxOps(s.id) });
     }
     // A file that could not be read this time says nothing about that device's sessions: keep them.
