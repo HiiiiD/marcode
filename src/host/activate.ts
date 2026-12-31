@@ -1,6 +1,8 @@
+import { existsSync } from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import * as vscode from 'vscode';
+import { ensureRuntime, pruneRuntimes, runtimeScript } from '../daemon-client/daemon-runtime';
 import { spawnDetached } from '../daemon-client/spawn-daemon';
 import { APP_VERSION } from '../shared/app-version';
 import { themeToCss } from '../shared/theme-css';
@@ -80,6 +82,15 @@ export async function activateExtension(context: vscode.ExtensionContext): Promi
 
   // The daemon reports an update once per `ready`; this keeps the per-window dedup the in-process hook has.
   const shownUpdates = new Set<string>();
+  const daemonWanted = config.daemon.enabled && !process.env.MARCODE_NO_DAEMON;
+  // Before connecting, not inside spawn: a slow full copy would eat the connect deadline.
+  const runtime = daemonWanted && context.extensionMode === vscode.ExtensionMode.Production
+    ? await ensureRuntime({ extensionDir: context.extensionUri.fsPath, home, version: APP_VERSION }).catch((err: unknown) => {
+      console.error('[mar-code] could not copy the daemon runtime; running it from the extension folder', err);
+      return undefined;
+    })
+    : undefined;
+  const extensionScript = vscode.Uri.joinPath(context.extensionUri, 'dist', 'daemon.js').fsPath;
   connection = await openHostConnection({
     workspaceDir, marcodeHome: home, config, roots: () => vscode.workspace.workspaceFolders?.map((f) => f.uri.fsPath) ?? [],
     defaultCwd, configSignature: reloadSignature(config), hooks, showCacheTimer: showCacheTimer(),
@@ -94,11 +105,12 @@ export async function activateExtension(context: vscode.ExtensionContext): Promi
       shellNoise: warnAboutProfile,
     },
     spawn: (dir, roots) => spawnDetached(dir, roots, {
-      script: vscode.Uri.joinPath(context.extensionUri, 'dist', 'daemon.js').fsPath,
+      script: runtime && existsSync(runtimeScript(runtime)) ? runtimeScript(runtime) : extensionScript,
       debug: vscode.workspace.getConfiguration('marcode').get<boolean>('debug', false),
     }),
   });
   const host = connection;
+  if (runtime) { void pruneRuntimes(home, runtime); }
   if (host.fallbackNotice) { void vscode.window.showWarningMessage(host.fallbackNotice); }
   for (const warning of host.warnings) { void vscode.window.showWarningMessage(warning); }
 
