@@ -77,11 +77,23 @@ suite('CommandSender', () => {
   });
 
   test('never sent and refused by the server are failures; a lost answer is not', async () => {
-    const r = await rig([{ ok: false, error: 'Cannot reach http://x: refused', notSent: true }, { ok: false, error: 'Sync server answered 413: too big' }, LOST]);
+    const r = await rig([{ ok: false, error: 'Cannot reach http://x: refused', notSent: true }, { ok: false, error: 'Sync server answered 413: too big', refused: true }, LOST]);
     for (const text of ['a', 'b', 'c']) { r.sender.send('s1', { kind: 'send', text }); }
     await until(() => !r.state().includes('sending'));
     assert.deepStrictEqual(r.state(), ['failed', 'failed', 'unsure']);
     assert.strictEqual(r.shown()[0].reason, 'The sync server cannot be reached.');
+  });
+
+  test('a proxy error is not a refusal: the message may be stored, so sending again is the same one', async () => {
+    const r = await rig([{ ok: false, error: 'Sync server answered 502: Bad Gateway' }]);
+    r.sender.send('s1', hi);
+    await until(() => !r.state().includes('sending'));
+    assert.strictEqual(r.state()[0], 'unsure');
+    r.sender.retry('s1', r.shown()[0].id);
+    await until(() => r.pushed.length === 2);
+    assert.strictEqual(new Set(r.pushed.map((p) => p.payload.commandId)).size, 1);
+    await r.reply(0, { ok: true });
+    await until(() => r.shown().length === 0);
   });
 
   test('sending an unsure message again is the same message, by the button or by typing it', async () => {

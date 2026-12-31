@@ -41,6 +41,22 @@ function hydrated() {
 }
 
 suite('webview reducer', () => {
+  test("another device's nested approval arrives inside its card, and leaves the same way", () => {
+    const ask = (state: 'pending' | 'allowed') => ({ id: 'p', ts: 0, role: 'permission', requestId: 'r', tool: { kind: 'other', label: 'rm', raw: {} }, state });
+    const card = (children: unknown[]) => ({ id: 'card', ts: 0, role: 'tool', toolId: 't', tool: { kind: 'subagent', label: 'x' }, state: 'running', children }) as never;
+    const remote = { deviceId: 'd', deviceName: 'desk', online: true, lastSeenAt: 0, relCwd: '.', reach: 'ok' as const };
+    let state = reduce(initialState, {
+      t: 'hydrate', sessions: [{ ...summary('s1'), remote }], layout: layoutOf(['s1']), snapshots: [{ ...snapshot('s1'), remote }], catalog: [], unavailable: [], usage: {},
+    });
+    const patch = (op: 'append' | 'replace', item: never) => { state = reduce(state, { t: 'session-patch', id: 's1', patch: { op, item } }); };
+    patch('append', card([]));
+    patch('replace', card([ask('pending')]));
+    patch('replace', card([ask('pending')]));
+    assert.deepStrictEqual(state.byId.s1?.pending.map((p) => p.requestId), ['r']);
+    patch('replace', card([ask('allowed')]));
+    assert.deepStrictEqual(state.byId.s1?.pending, []);
+  });
+
   test('hydrate populates sessions, layout, catalog and panes', () => {
     const next = reduce(initialState, {
       t: 'hydrate',

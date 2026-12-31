@@ -9,6 +9,7 @@ function rig() {
   const sent: HostToWebview[] = [];
   const touched = new Proxy({}, { get: (_t, verb) => () => { calls.push(['dormant', verb]); } });
   const manager = {
+    ...Object.fromEntries(['bringBack', 'requestBringBack', 'recoverSession', 'answerRelocation'].map((m) => [m, () => { calls.push(['local', m]); }])),
     isRemote: (id: string) => id === 'theirs',
     get: () => touched,
     remoteCommands: {
@@ -48,6 +49,17 @@ suite("routing for another device's session", () => {
     await r.router.handle({ t: 'set-include-context', id: 'theirs', on: true });
     assert.deepStrictEqual(r.calls, []);
     assert.deepStrictEqual(r.sent, [{ t: 'attachments-rejected', id: 'theirs', reasons: ["Files can't be sent to a session on another device."] }]);
+  });
+
+  test('nothing that acts on this machine reaches it: its folder is a path on another one', async () => {
+    const r = rig();
+    const id = 'theirs';
+    const msgs: WebviewToHost[] = [
+      { t: 'bring-back', id }, { t: 'request-bring-back', id }, { t: 'open-file', id, path: '/etc/hosts' }, { t: 'recover-session', id },
+      { t: 'answer-relocation', id, itemId: 'i', move: true }, { t: 'file-search', id, query: 'x' }, { t: 'something-new', id } as never,
+    ];
+    for (const msg of msgs) { await r.router.handle(msg); }
+    assert.deepStrictEqual([r.calls, r.sent], [[], []]);
   });
 
   test("this device's own sessions are routed as before", async () => {

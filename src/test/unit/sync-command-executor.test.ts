@@ -57,7 +57,7 @@ async function rig(opts: { acceptWork?: boolean; allowBypass?: boolean } = {}) {
   const exec = executor();
   const run = async (body: CommandBody | { kind: 'unknown' }) => { const before = replies().length; await ask(body); await exec.tick(); return replies().slice(before); };
   const texts = () => provider.sent.map((s) => s.text);
-  return { dir, mirrorRoot, provider, store, manager, state, session, id, settings, exec, executor, ask, run, outbox, replies, revealed, texts };
+  return { dir, mirrorRoot, provider, store, manager, state, session, id, settings, exec, executor, ask, run, outbox, replies, revealed, texts, sessionsSettled: () => sessions.settled(id) };
 }
 
 suite('CommandExecutor', () => {
@@ -153,6 +153,36 @@ suite('CommandExecutor', () => {
     live.send('go');
     assert.deepStrictEqual(await r.run({ kind: 'stop' }), ['ok']);
     assert.strictEqual(r.provider.interrupted.length, 1);
+  });
+
+  test('a session that cannot be opened here says so, and does not hold up the stop behind it', async () => {
+    const r = await rig();
+    await r.manager.persistNow();
+    const bare = new SessionManager(new TranscriptStore(r.dir), new Map(), () => {});
+    await bare.init();
+    cleanups.push(() => bare.dispose());
+    const exec = new CommandExecutor({
+      manager: bare, state: r.state, sessions: new SessionPublisher({ store: r.store, state: r.state, excluded: [], publishable: () => undefined, relCwd: async () => '.', branch: async () => undefined }),
+      mirrorRoot: r.mirrorRoot, deviceName: 'desk', excluded: [], settings: async () => r.settings, reveal: async () => {},
+    });
+    await r.ask({ kind: 'send', text: 'hi' });
+    await r.ask({ kind: 'stop' });
+    await exec.tick();
+    assert.deepStrictEqual(r.replies(), ['desk cannot open this session.', 'ok']);
+  });
+
+  test("an approval inside a subagent reaches the other devices, and so does its answer", async () => {
+    const r = await rig();
+    r.session.ingestNested({ kind: 'tool-start', id: 'card', tool: { kind: 'subagent', label: 'x' } as never });
+    r.session.ingestNested({ kind: 'permission', id: 'nested', parentId: 'card', tool: { kind: 'other', label: 'rm', raw: {} } as never });
+    const sent = async () => {
+      await r.manager.flushSession(r.id);
+      await r.sessionsSettled();
+      return r.outbox().filter((p) => p.type === 'session-ops').map((p) => JSON.stringify(p)).filter((p) => p.includes('"requestId":"nested"')).at(-1) ?? '';
+    };
+    assert.match(await sent(), /"state":"pending"/);
+    assert.deepStrictEqual(await r.run({ kind: 'permission', requestId: 'nested', decision: { allow: true } }), ['ok']);
+    assert.match(await sent(), /"state":"allowed"/);
   });
 
   test('a command it cannot read asks for an update; an expired one is answered, not run', async () => {

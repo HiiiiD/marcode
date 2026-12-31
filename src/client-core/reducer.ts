@@ -712,8 +712,13 @@ function applyPatch(pane: PaneState, patch: Patch): PaneState {
         : replaced.role === 'tool'
           ? (replaced.children ?? []).flatMap((c) => (c.role === 'permission' && c.state !== 'pending' ? [c.requestId] : []))
           : [];
-      const pending = settledIds.length > 0
-        ? pane.pending.filter((p) => !settledIds.includes(p.requestId))
+      // Another device's transcript only ever arrives as whole items, so a request raised inside a card comes with the card.
+      const raised = pane.summary.remote && replaced.role === 'tool'
+        ? (replaced.children ?? []).flatMap((c) => (c.role === 'permission' && c.state === 'pending' && !pane.pending.some((p) => p.requestId === c.requestId)
+            ? [{ requestId: c.requestId, tool: c.tool }] : []))
+        : [];
+      const pending = settledIds.length > 0 || raised.length > 0
+        ? [...pane.pending.filter((p) => !settledIds.includes(p.requestId)), ...raised]
         : pane.pending;
       const pendingQuestions = replaced.role === 'question' && replaced.state !== 'pending'
         ? pane.pendingQuestions.filter((q) => q.requestId !== replaced.requestId)

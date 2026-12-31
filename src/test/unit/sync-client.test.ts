@@ -256,6 +256,21 @@ suite('SyncClient against a hostile or broken server', () => {
     assert.strictEqual(await at('http://127.0.0.1:9', { fetch: mixed }), false);
   });
 
+  test('only an answer that turns the push down is a refusal; one from a proxy, or after a lost try, is not', async () => {
+    const answer = (status: number) => Promise.resolve(new Response('{}', { status }));
+    const push = async (first: () => Promise<Response>, then = first) => {
+      let calls = 0;
+      const result = await new SyncClient(fakeCreds('http://127.0.0.1:9'), { fetch: () => (calls++ === 0 ? first() : then()) })
+        .pushRecords([{ recordId: 'a'.repeat(32), payload: {} }]);
+      return result.ok ? 'ok' : result.refused === true;
+    };
+    const lost = () => Promise.reject(new TypeError('socket closed'));
+    assert.deepStrictEqual(
+      [await push(() => answer(413)), await push(() => answer(401)), await push(() => answer(502)), await push(lost, () => answer(413))],
+      [true, true, false, false],
+    );
+  });
+
   test('an old sealed key relabelled as a new epoch is not adopted', async () => {
     const r = await rig();
     const a = await enrolled(r);

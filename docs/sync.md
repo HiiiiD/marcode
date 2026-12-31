@@ -111,6 +111,7 @@ Open another device's session and, if that device accepts work (see [below](#rea
 - A message never runs twice, and one that waited more than ten minutes does not run at all.
 - Files, `@` mentions, `!` commands, side chats, `/context` and `/mcp` only work on the machine the session runs on.
 - A machine that does not accept work can still be stopped from here, and nothing else. Offline machines, and ones with an older Marcode, are read-only.
+- Keep the extension and the terminal program on the same version on a machine you work with this way: an older one running beside a newer one can drop what other devices send.
 - Bypass permissions cannot be turned on from another device unless that machine sets `sync.allowBypass` in its `config.json`.
 
 ## Moving a session

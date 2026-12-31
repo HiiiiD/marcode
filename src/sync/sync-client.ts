@@ -12,7 +12,7 @@ import { decodePairingCode, encodePairingCode } from './pairing-code';
 import { checkServerUrl } from './server-url';
 
 export type { SyncCredentials } from './credentials';
-export type Result<T> = { ok: true; value: T } | { ok: false; error: string; notSent?: true };
+export type Result<T> = { ok: true; value: T } | { ok: false; error: string; notSent?: true; refused?: true };
 /** `missingKey`: sealed under an epoch this device does not hold yet, unlike a tampered record it may become readable. */
 export interface PulledRecord { deviceId: string; seq: number; recordId: string; payload?: unknown; unreadable?: true; missingKey?: true;
   /** How long the server has held it, by the server's own clock; absent when an older server sends no time. */
@@ -271,9 +271,10 @@ export class SyncClient {
       let maybeSent = false;
       for (let attempt = 0; attempt < PUSH_ATTEMPTS; attempt++) {
         reply = await this.call('POST', '/v1/records', { records });
-        if (reply.ok || !isUnreachable(reply)) { break; }
-        // One attempt that connected may have been stored, even when the next ones could not connect.
-        maybeSent ||= !reply.notSent;
+        if (reply.ok) { break; }
+        // One attempt that connected may have been stored, even when the next ones could not connect or were refused.
+        maybeSent ||= !reply.notSent && !reply.refused;
+        if (!isUnreachable(reply)) { break; }
       }
       if (!reply.ok && maybeSent) { return { ok: false, error: reply.error }; }
       return asResult(reply, (json) => json.assigned as Array<{ recordId: string; seq: number }>);

@@ -48,7 +48,7 @@ export function wireMoves(deps: {
     push: async (record) => {
       // Read again each time: another host may have taken over a rotated key since.
       const current = await readCredentials(deps.home);
-      return current ? new SyncClient(current, { timeoutMs: 10_000 }).pushRecords([record]) : { ok: false, error: 'This device left sync.' };
+      return current ? new SyncClient(current, { timeoutMs: 10_000 }).pushRecords([record]) : { ok: false, error: 'This device left sync.', refused: true };
     },
   });
   manager.setRemoteCommands(sender);

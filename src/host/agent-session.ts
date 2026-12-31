@@ -1293,6 +1293,7 @@ export class AgentSession {
           this.permissionChildOf.set(event.id, root);
           this.sink.patch(this._state.id, { op: 'append', item, parentItemId });
           this._state.updatedAt = Date.now();
+          this.storeWithChildren(root);
         } else {
           this.closeAssistant();
           this.appendItem(item);
@@ -1654,6 +1655,12 @@ export class AgentSession {
     return parent?.role === 'tool' && parent.children ? [...parent.children] : [];
   }
 
+  /** Another device answers approvals from what is stored, so one raised inside a card cannot wait for the card to settle. */
+  private storeWithChildren(root: string): void {
+    const parent = this.toolItems.get(root);
+    if (parent?.role === 'tool') { this.store.replace(this._state.id, { ...parent, children: [...this.childBuffer(root)] }); }
+  }
+
   /** The transcript item id of a resolved parent, if we ever saw its tool-start. */
   private parentItemIdFor(parentId: string): string | undefined {
     const root = this.resolveParent(parentId);
@@ -1695,6 +1702,7 @@ export class AgentSession {
       const parentItemId = this.parentItemIdFor(parentRoot);
       this._state.updatedAt = Date.now();
       this.sink.patch(this._state.id, { op: 'replace', item, parentItemId });
+      if (item.role === 'permission') { this.storeWithChildren(parentRoot); }
       return;
     }
 

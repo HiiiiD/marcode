@@ -116,7 +116,7 @@ export class CommandSender {
     entry.pushedAt = this.now();
     if (result.ok) { entry.mayHaveArrived = true; this.listen(); return; }
     if (result.notSent) { this.notSent(entry, 'The sync server cannot be reached.'); return; }
-    if (!result.error.startsWith('Cannot reach')) { this.notSent(entry, result.error); return; }
+    if (result.refused) { this.notSent(entry, result.error); return; }
     entry.mayHaveArrived = true;
     this.settle(entry, 'unsure', `The sync server did not answer. ${NO_ANSWER}`);
     this.listen();

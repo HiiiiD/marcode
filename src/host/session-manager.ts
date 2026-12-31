@@ -1360,7 +1360,7 @@ export class SessionManager implements SessionSink {
    */
   async requestBringBack(id: SessionId): Promise<void> {
     const state = this.meta.get(id);
-    if (!state) { return; }
+    if (!state || this.isForeign(id)) { return; }
     const plan = await bringBackPlan(state.cwd);
     if (this.disposed) { return; }
     this.emit({ t: 'bring-back-plan', id, plan });
@@ -1387,7 +1387,7 @@ export class SessionManager implements SessionSink {
   async bringBack(id: SessionId): Promise<void> {
     const state = this.meta.get(id);
     const session = this.live.get(id);
-    if (!state || !session) { return; }
+    if (!state || !session || this.isForeign(id)) { return; }
 
     const plan = await bringBackPlan(state.cwd);
     if (!plan.ok) {

@@ -1,7 +1,10 @@
 import type { PermissionRequest, QuestionRequest, SessionStatus, TranscriptItem, WebviewToHost } from '../../protocol/messages';
 import type { CommandBody } from '../../sync/command-records';
 
-/** What a client message means for a session on another device: a command to send, or nothing this host may do. */
+/**
+ * What a client message means for a session on another device: a command to send, something this host does itself
+ * (`undefined`), or nothing. Its folder is a path on the other machine, so what is not listed here is ignored.
+ */
 export function remoteCommand(msg: WebviewToHost): CommandBody | 'no-files' | 'ignored' | undefined {
   switch (msg.t) {
     // References are to this machine's files and sessions, which the other one does not have.
@@ -14,8 +17,13 @@ export function remoteCommand(msg: WebviewToHost): CommandBody | 'no-files' | 'i
     case 'permission-decision': return { kind: 'permission', requestId: msg.requestId, decision: msg.decision };
     case 'question-answer': return { kind: 'question', requestId: msg.requestId, answers: msg.answers };
     case 'attach-paste': case 'attach-pick': case 'attach-drop': case 'attach-failed': return 'no-files';
-    case 'attach-remove': case 'run-shell': case 'cancel-shell': case 'set-include-context': return 'ignored';
-    default: return undefined;
+    case 'retry-command': case 'discard-command': case 'request-move-panel': case 'move-session': case 'take-over-session':
+    case 'close-session': case 'delete-session': case 'replace-session': case 'focus-session': case 'rename-session':
+    case 'set-pinned': case 'set-draft': case 'mark-seen': case 'load-more': case 'request-context':
+    case 'open-attachment': case 'request-attachment-path': case 'fork-session': case 'start-side-chat':
+    case 'mcp-open': case 'mcp-add': case 'mcp-remove': case 'mcp-reconnect': case 'mcp-sign-in': case 'restart-session':
+      return undefined;
+    default: return 'ignored';
   }
 }
 

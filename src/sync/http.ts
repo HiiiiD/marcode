@@ -1,4 +1,5 @@
-export type Reply = { ok: true; status: number; json: Record<string, unknown> } | { ok: false; error: string; /** No connection was ever made, so the server cannot have it. */ notSent?: true };
+export type Reply = { ok: true; status: number; json: Record<string, unknown> } | { ok: false; error: string; /** No connection was ever made, so the server cannot have it. */ notSent?: true;
+  /** The server itself turned it down. A 5xx is no such answer: a proxy sends one after the server stored the request. */ refused?: true };
 
 export const REQUEST_TIMEOUT_MS = 30_000;
 export const REVOKED_ERROR = 'This device was revoked or is unknown to the sync server.';
@@ -32,9 +33,9 @@ export async function request(
   }
   let json: Record<string, unknown> = {};
   try { json = text ? JSON.parse(text) as Record<string, unknown> : {}; } catch { /* a non-JSON error page */ }
-  if (res.status === 401) { return { ok: false, error: REVOKED_ERROR }; }
+  if (res.status === 401) { return { ok: false, error: REVOKED_ERROR, refused: true }; }
   if (res.status >= 400 && res.status !== 409) {
-    return { ok: false, error: `Sync server answered ${res.status}: ${typeof json.error === 'string' ? json.error : res.statusText}` };
+    return { ok: false, error: `Sync server answered ${res.status}: ${typeof json.error === 'string' ? json.error : res.statusText}`, ...(res.status < 500 ? { refused: true as const } : {}) };
   }
   return { ok: true, status: res.status, json };
 }

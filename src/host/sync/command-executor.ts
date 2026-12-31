@@ -87,6 +87,7 @@ export class CommandExecutor {
     if (refusal) { return this.refuse(payload.commandId, reply(no(refusal))); }
     const session = await this.sessionFor(payload);
     if (session === 'foreign') { return false; }
+    if (session === 'unknown') { return this.refuse(payload.commandId, reply(no(`${this.deps.deviceName} cannot open this session.`))); }
     if (!state.claimCommand(payload.commandId)) { return false; }
     let outcome: Outcome;
     try {
@@ -132,10 +133,10 @@ export class CommandExecutor {
   private noBypass(): string { return `${this.deps.deviceName} does not allow bypass from other devices.`; }
 
   /** Only what needs an agent starts one: an approval, a parked message or a turn exists in a live session or not at all. */
-  private async sessionFor({ sessionId, body }: CommandPayload): Promise<AgentSession | undefined | 'foreign'> {
+  private async sessionFor({ sessionId, body }: CommandPayload): Promise<AgentSession | undefined | 'foreign' | 'unknown'> {
     if (body.kind !== 'send' && !body.kind.startsWith('set-')) { return this.deps.manager.get(sessionId); }
     const opened = await openOwned(this.deps.manager, sessionId);
-    return opened.ok ? opened.session : 'foreign';
+    return opened.ok ? opened.session : opened.reason;
   }
 
   private async act(session: AgentSession | undefined, body: CommandBody): Promise<Outcome> {
