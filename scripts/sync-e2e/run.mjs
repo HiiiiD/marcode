@@ -92,6 +92,21 @@ try {
     log(`      thread: ${done.thread}`);
   });
 
+  await step('a session leaves a desk with nothing open but its listener', async () => {
+    const { id } = await post(desk, '/session', { text: 'desk is closed when this moves' });
+    await until('remote row on laptop', async () => (await row(laptop, id))?.remote);
+    await sleep(2000);
+    await post(desk, '/listen-only');
+    if ((await get(desk, '/health')).started) { throw new Error('desk still has its host open'); }
+    await post(laptop, '/move', { id });
+    await until('move done', async () => {
+      const last = (await get(laptop, `/move?id=${id}`)).at(-1);
+      if (last?.state === 'failed') { throw new Error(last.reason); }
+      return last?.state === 'done';
+    }, 60_000);
+    if (!(await get(desk, '/health')).started) { throw new Error('desk was never woken'); }
+  });
+
   let taken;
   await step('desk dies with unsent work; laptop takes over; desk comes back and keeps it as a fork', async () => {
     ({ id: taken } = await post(desk, '/session', { text: 'work that will be taken over' }));
