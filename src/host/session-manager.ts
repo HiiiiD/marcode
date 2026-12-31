@@ -607,7 +607,7 @@ export class SessionManager implements SessionSink {
         return subagents ? { ...s, subagents } : s;
       })
       .map((s) => {
-        const handoff = this.handoffs?.progress(s.id);
+        const handoff = s.remote ? undefined : this.handoffs?.progress(s.id);
         return handoff ? { ...s, handoff } : s;
       })
       .sort((a, b) => b.updatedAt - a.updatedAt);

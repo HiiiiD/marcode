@@ -14,6 +14,11 @@ suite('ownerReason', () => {
     assert.strictEqual(ownerReason({ remote: { ...remote, reach: 'old' } }), 'Update Marcode on PC-desk to answer from here.');
     assert.strictEqual(ownerReason({ remote: { ...remote, newerFormat: true, reach: 'ok' } }), "A newer Marcode on PC-desk wrote data this one can't read; update.");
   });
+  test('a session whose code is already on its way takes nothing more', () => {
+    assert.strictEqual(ownerReason({ handoff: { deviceName: 'PC-desk', step: 'landing' } }), 'PC-desk is taking over. Keep this computer on.');
+    assert.strictEqual(ownerReason({ handoff: { deviceName: 'PC-desk', step: 'turn' } }), undefined);
+    assert.strictEqual(ownerReason({ handoff: { deviceName: 'PC-desk', failed: 'no' } }), undefined);
+  });
   test('no owner means no reason', () => {
     assert.strictEqual(ownerReason({}), undefined);
   });

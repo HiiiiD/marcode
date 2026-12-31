@@ -8,7 +8,7 @@ import type {
   FileRef,
   HostToWebview, Invocable, McpServerStatus, PaneLayout, SyncPanel, SyncStatus, PermissionRequest, ProviderInfo,
   QuestionRequest,
-  McpPanel, SessionId, SessionSummary, StaleTree, TranscriptItem, TreeDiff, UnavailableProvider, UsageWindow,
+  HandoffPanel, McpPanel, SessionId, SessionSummary, StaleTree, TranscriptItem, TreeDiff, UnavailableProvider, UsageWindow,
 } from '../protocol/messages';
 
 export interface PaneState {
@@ -154,6 +154,9 @@ export interface ClientState {
   syncPanel?: SyncPanel;
   /** The move dialog's panel and that session's progress, as the host last answered them. */
   move?: MoveSlice;
+  /** The session the handoff dialog is open for, and what the host last answered. */
+  handoffOpen?: SessionId;
+  handoffPanel?: HandoffPanel;
   syncStatus: SyncStatus;
   /** Bumped by `/sync` and the "Set up sync" command; the dialog opens on a change. Survives `hydrate`. */
   syncOpenRequest: number;
@@ -243,6 +246,7 @@ export type ClientAction =
   /** The user answered or dismissed the rearrange offer. */
   | { t: 'local-dismiss-rearrange' }
   | { t: 'local-open-sync' }
+  | { t: 'local-handoff'; id: SessionId | undefined }
   /**
    * The user closed the composer's rejection line. Client-local because the
    * host emits rejections and forgets them — `rejectionBySession` is the only
@@ -509,6 +513,11 @@ export function reduce(state: ClientState, msg: ClientAction): ClientState {
     case 'move-panel':
     case 'move-status':
       return { ...state, move: reduceMove(state.move, msg) };
+    case 'handoff-panel':
+      return { ...state, handoffPanel: msg.panel };
+    case 'local-handoff':
+      // An old answer would offer machines and counts from the last time it was open.
+      return { ...state, handoffOpen: msg.id, handoffPanel: undefined };
     case 'sync-status':
       return { ...state, syncStatus: msg.status };
     case 'open-sync':

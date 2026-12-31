@@ -11,6 +11,7 @@ import { rearrange } from '../client-core/auto-grid';
 import { assignAt, leafSessionIds } from './components/layout-tree';
 import { paneEligibleSessions, reconcilePaneLayout, rosterSessionIds } from './components/pane-layout';
 import { UsageStrip } from './components/usage-strip';
+import { HandoffDialog } from './components/handoff/handoff-dialog';
 import { SyncDialog } from './components/sync/sync-dialog';
 import { SyncStatusChip } from './components/sync/sync-status-chip';
 import { useStore } from './store';
@@ -156,6 +157,7 @@ export function App() {
         )}
       </div>
       <SyncDialog />
+      <HandoffDialog />
     </TooltipProvider>
   );
 }

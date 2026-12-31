@@ -11,6 +11,7 @@ import { NeedsYouMenu } from './needs-you-menu';
 import { SessionCreateMenu } from './session-create-menu';
 import { StaleTreesDialog } from './stale-trees';
 import { useStore } from '../store';
+import { answerable } from '../../client-core/remote-session';
 import { statusView } from '../status';
 import { displayStatus } from '../../client-core/display-status';
 import { unseenSessions } from '../../client-core/unseen-finished';
@@ -30,8 +31,7 @@ export function SessionPicker({ narrow, onReview, onFleet, onHistory }: SessionP
   const { state, post } = useStore();
   const root = state.layout.root;
   const horizontal = root.kind === 'split' && root.orientation === 'horizontal';
-  // Another device's waiting session cannot be answered from here.
-  const needing = state.sessions.filter((s) => s.remote === undefined && statusView(displayStatus(s)).needsUser);
+  const needing = state.sessions.filter((s) => answerable(s) && statusView(displayStatus(s)).needsUser);
 
   // One string for both `aria-label` and the tooltip below — a sighted
   // hover and a screen reader hear the same thing, rather than the tooltip

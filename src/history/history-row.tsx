@@ -25,7 +25,7 @@ export function HistoryRow({ session }: { session: SessionSummary }) {
   const local = session.remote === undefined;
   const requestMove = useContext(MoveRequest);
   const offline = session.remote?.online === false;
-  const where = session.remote && [session.remote.branch, session.remote.relCwd !== '.' ? middleTruncate(session.remote.relCwd, 40) : undefined]
+  const where = session.remote && [session.remote.handedOff ? `on ${session.remote.deviceName}` : undefined, session.remote.branch, session.remote.relCwd !== '.' ? middleTruncate(session.remote.relCwd, 40) : undefined]
     .filter(Boolean).join(' · ');
 
   return (

@@ -1,15 +1,9 @@
 import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
-import {
-  Dialog, DialogClose, DialogContent, DialogFooter, DialogHeader, DialogTitle,
-} from "@/components/ui/dialog";
-import {
-  DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
 import { InputGroup, InputGroupInput } from "@/components/ui/input-group";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
-import { GripVerticalIcon, Maximize2Icon, MoreHorizontalIcon, Minimize2Icon, PencilIcon, PinIcon, ArrowLeftRightIcon, XIcon } from "lucide-react";
+import { GripVerticalIcon, Maximize2Icon, Minimize2Icon, PencilIcon, ArrowLeftRightIcon, XIcon } from "lucide-react";
 import { folderName, middleTruncate } from "../format";
 import { providerName } from "../lib/provider-name";
 import { usualCwd } from "../lib/usual-cwd";
@@ -19,10 +13,12 @@ import { BringBackDialog } from "./bring-back-dialog";
 import { closeSession, leafSessionIds } from "./layout-tree";
 import { usePaneDrag } from "./pane-drag-context";
 import { usePaneDensity } from "./pane-density";
+import { PaneMenu } from "./pane-menu";
 import { PinButton } from "./pin-button";
 import { ProviderMark } from "./provider-stack";
 import { displayStatus } from "../../client-core/display-status";
 import { isUnseen } from "../../client-core/unseen-finished";
+import { ReplaceDialog } from "./replace-dialog";
 import { StatusBadge } from "./status-badge";
 import { SubagentSummary } from "./subagent-summary";
 
@@ -170,7 +166,12 @@ export function SessionHeader({ pane, accessibleTitle }: SessionHeaderProps) {
         </span>
       )}
       {/* Only when this session runs somewhere other than where most of the roster does (a worktree, another folder): otherwise every pane says the same thing. */}
-      {!compact && s.cwd !== usualCwd(state.sessions) && (
+      {!compact && s.remote && (
+        <span className="min-w-0 shrink-[4] truncate text-muted-foreground" title={`On ${s.remote.deviceName}`}>
+          {s.remote.deviceName}
+        </span>
+      )}
+      {!compact && !s.remote && s.cwd !== usualCwd(state.sessions) && (
         <span className="min-w-0 shrink-[4] truncate text-muted-foreground" title={s.cwd}>
           {folderName(s.cwd)}
         </span>
@@ -202,72 +203,18 @@ export function SessionHeader({ pane, accessibleTitle }: SessionHeaderProps) {
         {s.permissionMode === "bypass" && "Bypassing permissions"}
       </span>
       <span className="ml-auto" />
-      {/*
-        Mounted only when there is something in it: the
-        only thing this can ever hold is the bring-back door, so it is gated
-        the same way that door already was — an overflow menu whose single
-        item is absent nine times out of ten teaches the user it is empty.
-      */}
-      {canBringBack && !compact && (
-        <DropdownMenu>
-          <DropdownMenuTrigger
-            render={<Button variant="ghost" size="icon-xs" className="shrink-0" />}
-            aria-label={`More pane actions for ${accessibleTitle}`}
-          >
-            <MoreHorizontalIcon aria-hidden />
-          </DropdownMenuTrigger>
-          {/* `w-auto`, overriding the menu's default `w-(--anchor-width)`:
-              anchored to a 24px icon button, `min-w-32` is all that stops
-              the item from being narrower than the phrase it has to be read
-              by, and 128px still wraps it. Same fix as StaleTrees' row menu. */}
-          <DropdownMenuContent className="w-auto">
-            {/* The ellipsis is the promise that this opens a confirmation
-                rather than deleting a directory on the way up from the
-                click — the same contract the roster's `Delete…` keeps. */}
-            <DropdownMenuItem onClick={() => setBringBackOpen(true)}>
-              Bring branch back…
-            </DropdownMenuItem>
-          </DropdownMenuContent>
-        </DropdownMenu>
-      )}
+      <PaneMenu
+        session={s}
+        accessibleTitle={accessibleTitle}
+        compact={compact}
+        onRename={startEditingName}
+        onReplace={() => setReplaceOpen(true)}
+        {...(canBringBack ? { onBringBack: () => setBringBackOpen(true) } : {})}
+      />
       {canBringBack && (
         <BringBackDialog pane={pane} open={bringBackOpen} onOpenChange={setBringBackOpen} />
       )}
-      {compact ? (
-        <DropdownMenu>
-          <DropdownMenuTrigger
-            render={<Button variant="ghost" size="icon-xs" className="shrink-0" />}
-            aria-label={`Pane actions for ${accessibleTitle}`}
-          >
-            <MoreHorizontalIcon aria-hidden />
-          </DropdownMenuTrigger>
-          <DropdownMenuContent className="w-auto">
-            <DropdownMenuItem onClick={startEditingName}>
-              <PencilIcon aria-hidden />
-              Rename
-            </DropdownMenuItem>
-            <DropdownMenuItem onClick={() => post({ t: "set-pinned", id: s.id, pinned: s.pinned !== true })}>
-              <PinIcon aria-hidden />
-              {s.pinned === true ? "Unpin" : "Pin"}
-            </DropdownMenuItem>
-            {leafSessionIds(state.layout.root).length > 1 && (
-              <DropdownMenuItem onClick={() => toggleMaximize(s.id)}>
-                {maximized ? <Minimize2Icon aria-hidden /> : <Maximize2Icon aria-hidden />}
-                {maximized ? "Restore split" : "Maximize pane"}
-              </DropdownMenuItem>
-            )}
-            <DropdownMenuItem onClick={() => setReplaceOpen(true)}>
-              <ArrowLeftRightIcon aria-hidden />
-              Replace…
-            </DropdownMenuItem>
-            {canBringBack && (
-              <DropdownMenuItem onClick={() => setBringBackOpen(true)}>Bring branch back…</DropdownMenuItem>
-            )}
-          </DropdownMenuContent>
-        </DropdownMenu>
-      ) : (
-        <PinButton session={s} accessibleTitle={accessibleTitle} />
-      )}
+      {!compact && <PinButton session={s} accessibleTitle={accessibleTitle} />}
       {/*
         Grab handle for drag-to-split: its own control rather than making the
         whole header draggable, since the header also hosts click targets
@@ -322,51 +269,7 @@ export function SessionHeader({ pane, accessibleTitle }: SessionHeaderProps) {
           <ArrowLeftRightIcon aria-hidden />
         </Button>
       )}
-      {/*
-        Replace still gets a confirm, but not because it's destructive: it
-        isn't. `replaceSession` just swaps the pane's leaf to a fresh
-        session — the old one is never closed or removed, only hidden
-        from the split, the same as unchecking its row in the roster. It
-        stays live there and can be dragged back into a pane later. The
-        dialog still exists because this replaces a pane's active session
-        out from under the user without warning otherwise — a deliberate
-        action worth a beat, just not a scary one. The confirm button reads
-        `default`, not `destructive`, for the same reason: red is for the
-        case with no second chance, and this one loses nothing. It stays a
-        filled button rather than `outline` (matching Cancel) so the
-        deliberate choice still reads as the louder of the two. A
-        standalone dialog rather than a nested submenu: this is a lone icon
-        button, not a menu item, and `BringBackDialog` is this file's own
-        precedent for confirming an action from one.
-      */}
-      <Dialog open={replaceOpen} onOpenChange={setReplaceOpen}>
-        <DialogContent className="gap-3 text-xs">
-          <DialogHeader>
-            <div className="border-b border-border pr-7 pb-2">
-              <DialogTitle className="text-sm">Replace {s.name}?</DialogTitle>
-            </div>
-          </DialogHeader>
-          <p className="text-muted-foreground">
-            A fresh session opens in its place. The current session isn&apos;t closed — it stays
-            in the roster, hidden from the split.
-          </p>
-          <DialogFooter>
-            <DialogClose render={<Button variant="outline" size="sm" />}>
-              Cancel
-            </DialogClose>
-            <Button
-              variant="default"
-              size="sm"
-              onClick={() => {
-                post({ t: "replace-session", id: s.id });
-                setReplaceOpen(false);
-              }}
-            >
-              Replace
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      <ReplaceDialog session={s} open={replaceOpen} onOpenChange={setReplaceOpen} />
       {!strip && (
       <Button
         variant="ghost"

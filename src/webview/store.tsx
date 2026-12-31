@@ -11,6 +11,8 @@ interface StoreActions {
   post: (msg: WebviewToHost) => void;
   /** Open the panel-level Sync dialog (`/sync`, the status chip). */
   openSync: () => void;
+  /** Opens the handoff dialog for a session; `undefined` closes it. */
+  openHandoff: (id: SessionId | undefined) => void;
   /**
    * Record that the user is working in `id`. Client-local — nothing is
    * posted, because the host has no use for which pane has focus.
@@ -127,6 +129,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     dismissRearrange: () => dispatch({ t: 'local-dismiss-rearrange' }),
     toggleMaximize: (id) => dispatch({ t: 'local-toggle-maximize', id }),
     openSync: () => dispatch({ t: 'local-open-sync' }),
+    openHandoff: (id) => dispatch({ t: 'local-handoff', id }),
   }), [post, dispatch]);
 
   return (
