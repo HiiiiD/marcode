@@ -114,6 +114,8 @@ export class Arrivals {
     // The folder it worked in may hold nothing git tracks, so it is not in a new worktree yet.
     if (a.undo && isWithin(a.root, next.cwd)) { await fs.mkdir(next.cwd, { recursive: true }); }
     if (row.projectId && !a.undo) { state.setLastCheckout(row.projectId, a.root); }
+    // First: it must not be summarized and put away for having no pane here.
+    if (a.offer) { state.receive(a.sessionId, a.workspace); }
     await manager.adoptMoved({
       state: next, items: ready.items, ...(ready.seed ? { seed: ready.seed } : {}), attachments: ready.attachments,
       notice: [lead, thread, ...notes].join(' '), noticeId: `moved-${a.requestId || a.expect}`,

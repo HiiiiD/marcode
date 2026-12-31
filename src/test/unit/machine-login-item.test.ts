@@ -92,6 +92,18 @@ suite('login item', () => {
     });
   }
 
+  for (const platform of ['darwin', 'linux', 'win32'] as const) {
+    test(`${platform}: the listener takes its own item away without stopping itself`, async () => {
+      const r = await rig(platform);
+      await r.item.install({ program: '/m' });
+      r.calls.length = 0;
+      await r.item.forget();
+      assert.strictEqual(await r.item.installed(), false);
+      assert.strictEqual(r.calls.some((c) => c.includes('bootout') || c.includes('--now') || c.includes('stop')), false);
+      await r.item.forget();
+    });
+  }
+
   test('a system that refuses the item says why, and leaves none behind', async () => {
     for (const [platform, verb] of [['darwin', 'bootstrap'], ['linux', 'enable'], ['win32', 'add']] as const) {
       const r = await rig(platform, (args) => (args.includes(verb) ? 'not allowed here' : undefined));

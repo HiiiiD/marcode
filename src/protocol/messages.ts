@@ -258,6 +258,8 @@ export interface SessionState {
   remote?: {
     deviceId: string; deviceName: string; online: boolean; lastSeenAt: number; relCwd: string;
     branch?: string; gap?: true; newerFormat?: true; reach?: RemoteReach;
+    /** Handed off from this window, so it keeps its place and pane here and says when it finished. */
+    handedOff?: true;
   };
   /** On another device's session only: what this window sent it, until that device answers. */
   outgoing?: OutgoingCommand[];
@@ -368,6 +370,8 @@ export interface SessionState {
    * cleared by a client's `mark-seen`, a new turn or closing the pane. Never moves `updatedAt`.
    */
   finishedAt?: number;
+  /** When its last turn ended normally, pane or no pane. Published, so the machine it was handed off from can tell. */
+  turnEndedAt?: number;
   /** Set only on wire summaries: a pane shows this session right now. Never persisted. */
   open?: boolean;
   /** The composer's unsent text. Absent means empty; never moves `updatedAt`. */

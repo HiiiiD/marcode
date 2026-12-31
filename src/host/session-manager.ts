@@ -21,7 +21,8 @@ import { clearRunState } from './run-state';
 import type { MoveService } from './sync/move-service';
 import type { HandoffService } from './sync/handoff-service';
 import type { CommandSender } from './sync/command-sender';
-import { CLEARED_REMOTELY, type RemoteSessions } from './sync/remote-sessions';
+import type { HandedOff } from './sync/handed-off';
+import { type Ceded, CLEARED_REMOTELY, type RemoteSessions } from './sync/remote-sessions';
 import type { OwnClaim, OwnerInfo, SessionOwnership } from './session-ownership';
 import { findPayload, type ResolvedBlock } from './session-refs';
 import { MOVE_ATTACHMENT_PREFIX, movableImages } from './transcript-images';
@@ -253,10 +254,10 @@ export class SessionManager implements SessionSink {
       this.digests = new DigestService({
         store: this.memory,
         source: {
-          sessions: () => [...this.localMeta().values()].filter((s) => !isHidden(s)).map((s) => ({
+          sessions: () => this.withPutAway((putAway) => [...this.localMeta().values()].filter((s) => !isHidden(s)).map((s) => ({
             id: s.id, providerId: s.providerId, cwd: s.cwd, title: s.title,
-            hidden: !this.visible.has(s.id), updatedAt: s.updatedAt, projectId: s.projectId,
-          })),
+            hidden: putAway(s.id), updatedAt: s.updatedAt, projectId: s.projectId,
+          }))),
           transcript: async (id) => (await this.store.tail(id, Number.MAX_SAFE_INTEGER)).items,
           projected: (id) => this.meta.get(id)?.summary?.forUpdatedAt,
         },
@@ -304,6 +305,8 @@ export class SessionManager implements SessionSink {
     }
     this.paneLayout = index.layout;
     this.knownOnDisk = new Set(index.sessions.map((s) => s.id));
+    // A pane whose session was handed off has no row of its own here, and the first window to open must find it.
+    if (leafSessionIds(this.paneLayout.root).some((id) => !this.meta.has(id))) { await this.syncRemoteSessions(); }
     await this.sweepOrphanSubagents();
     await this.sweepSideChats();
 
@@ -729,10 +732,16 @@ export class SessionManager implements SessionSink {
    * only for a caller other than the webview itself.
    */
   setLayout(layout: PaneLayout): void {
+    const before = leafSessionIds(this.paneLayout.root);
     // The webview's copy of the layout lags focus (it is posted separately), so it must not clobber it.
     this.paneLayout = { ...layout, focusedSessionId: this.paneLayout.focusedSessionId };
     if (!this.disposed) { this.emit({ t: 'layout-changed', layout }); }
     this.dropClosedMarks();
+    const open = new Set(leafSessionIds(layout.root));
+    for (const id of before) {
+      // Its pane may already have left the screen, and then nothing else comes to put it away.
+      if (!open.has(id) && this.handedOff?.close(id) && !this.visible.has(id)) { void this.digestHidden(id); }
+    }
     this.schedulePersist();
   }
 
@@ -746,14 +755,17 @@ export class SessionManager implements SessionSink {
 
   finished(id: SessionId): void {
     const state = this.meta.get(id);
-    if (!state || this.isSubagent(id) || this.isForeign(id) || !this.isOpenPane(id)) { return; }
-    state.finishedAt = Date.now();
+    if (!state || this.isSubagent(id) || this.isForeign(id)) { return; }
+    state.turnEndedAt = Date.now();
+    if (!this.isOpenPane(id)) { this.schedulePersist(); return; }
+    state.finishedAt = state.turnEndedAt;
     this.changed();
   }
 
   markSeen(id: SessionId): void {
     const state = this.meta.get(id);
-    if (state?.finishedAt === undefined || this.isForeign(id)) { return; }
+    if (state?.finishedAt === undefined || (this.isForeign(id) && !state.remote?.handedOff)) { return; }
+    if (state.remote) { this.handedOff?.sawEnd(id, state.finishedAt); }
     delete state.finishedAt;
     this.changed();
   }
@@ -2224,11 +2236,7 @@ export class SessionManager implements SessionSink {
       console.warn('[mar-code] session-manager: replaceSession could not create a replacement', err);
       return undefined;
     }
-    this.paneLayout = {
-      ...this.paneLayout,
-      root: replaceLeafSession(this.paneLayout.root, id, fresh.state.id),
-    };
-    this.setLayout(this.paneLayout);
+    this.setLayout({ ...this.paneLayout, root: replaceLeafSession(this.paneLayout.root, id, fresh.state.id) });
     return fresh;
   }
 
@@ -2276,6 +2284,7 @@ export class SessionManager implements SessionSink {
     // Before the dispose below, which can report a final status: a closed
     // session must not relocate on its way out.
     this.queuedMoves.delete(id);
+    this.handedOff?.close(id);
     this.subagents.cancelSubtree(id);
     this.subagents.forget(id);
     const wasForeign = this.isForeign(id);
@@ -2305,7 +2314,7 @@ export class SessionManager implements SessionSink {
    * and `DigestService` never rejects, so neither can fail a lifecycle transition.
    */
   private async digestHidden(id: SessionId): Promise<void> {
-    if (!this.digests || isHidden(this.meta.get(id) ?? {})) { return; }
+    if (!this.digests || isHidden(this.meta.get(id) ?? {}) || !this.isPutAway(id)) { return; }
     await this.digests.refresh(id);
     void this.digests.upgrade(id);
   }
@@ -2529,9 +2538,9 @@ export class SessionManager implements SessionSink {
 
   /** What the memory publisher needs: every session with its project and whether a pane shows it. */
   publishableSessions(): Array<{ id: SessionId; providerId: string; cwd: string; projectId?: string; hidden: boolean }> {
-    return [...this.localMeta().values()].filter((s) => !isHidden(s)).map((s) => ({
-      id: s.id, providerId: s.providerId, cwd: s.cwd, ...(s.projectId ? { projectId: s.projectId } : {}), hidden: !this.visible.has(s.id),
-    }));
+    return this.withPutAway((putAway) => [...this.localMeta().values()].filter((s) => !isHidden(s)).map((s) => ({
+      id: s.id, providerId: s.providerId, cwd: s.cwd, ...(s.projectId ? { projectId: s.projectId } : {}), hidden: putAway(s.id),
+    })));
   }
 
   /** Absent when the host has no `~/.marcode` home (tests, the bare router); the dialog then says sync is unavailable. */
@@ -2581,6 +2590,18 @@ export class SessionManager implements SessionSink {
   /** Call before `init()`. */
   setRemoteSessions(remote: RemoteSessions): void { this.remote = remote; }
 
+  private handedOff?: HandedOff;
+  setHandedOff(handedOff: HandedOff): void { this.handedOff = handedOff; }
+
+  /** No pane shows it, and it is not one another machine handed over that nobody here has closed yet. */
+  private isPutAway(id: SessionId): boolean { return !this.visible.has(id) && !this.handedOff?.received().has(id); }
+
+  /** One read of what was received for a whole list. */
+  private withPutAway<T>(list: (putAway: (id: SessionId) => boolean) => T): T {
+    const received = this.handedOff?.received();
+    return list((id) => !this.visible.has(id) && !received?.has(id));
+  }
+
   private persistListener?: (sessions: SessionState[]) => void;
   /** Hears this host's rows each time the index is written; sync publishes what changed from there. */
   setPersistListener(listener: (sessions: SessionState[]) => void): void { this.persistListener = listener; }
@@ -2597,7 +2618,16 @@ export class SessionManager implements SessionSink {
   }
 
   /** Merges the mirror's rows for this window's projects into the roster. */
-  async syncRemoteSessions(): Promise<void> {
+  syncRemoteSessions(): Promise<void> {
+    const run = this.remoteChain.then(() => this.syncRemoteOnce());
+    this.remoteChain = run;
+    return run;
+  }
+
+  /** One pass at a time: a second one starting mid-way would give the same session up twice. */
+  private remoteChain: Promise<void> = Promise.resolve();
+
+  private async syncRemoteOnce(): Promise<void> {
     if (!this.remote || this.disposed) { return; }
     try {
       const { adopt, update, drop, ceded } = await this.remote.sync(this.meta);
@@ -2608,7 +2638,7 @@ export class SessionManager implements SessionSink {
         Object.assign(mine, d);
       }
       for (const id of drop) { await this.hide(id); this.meta.delete(id); }
-      for (const c of ceded) { await this.cede(c.id, c.fork, this.remote); }
+      for (const c of ceded) { await this.cede(c, this.remote); }
       if (adopt.length + update.length + drop.length + ceded.length > 0) { this.emit({ t: 'sessions-changed', sessions: this.summaries() }); }
     } catch (err) {
       console.error('[mar-code] remote roster sync failed', err);
@@ -2802,9 +2832,9 @@ export class SessionManager implements SessionSink {
 
   /**
    * Another device owns this session now. Content the new owner never received survives as a fork; then the
-   * local row goes (its tombstone clears this device's copy elsewhere), and the owner's copy shows as remote.
+   * local copy goes (its tombstone clears it elsewhere). One that was handed off turns into the owner's row where it stands.
    */
-  private async cede(id: SessionId, fork: boolean, remote: RemoteSessions): Promise<void> {
+  private async cede({ id, fork, becomes }: Ceded, remote: RemoteSessions): Promise<void> {
     const state = this.meta.get(id);
     if (!state) { return; }
     const items = (await this.store.tail(id, Number.MAX_SAFE_INTEGER)).items;
@@ -2825,14 +2855,23 @@ export class SessionManager implements SessionSink {
     if (this.foreign.has(id)) { await this.detachForeign(id); }
     const live = this.live.get(id);
     if (live) { await live.dispose(); this.live.delete(id); }
-    this.visible.delete(id);
-    this.meta.delete(id);
+    this.handedOff?.close(id);
+    if (becomes) {
+      this.meta.set(id, { ...becomes, ...(state.pinned ? { pinned: true } : {}), ...(state.draft ? { draft: state.draft } : {}) });
+    } else {
+      this.visible.delete(id);
+      this.meta.delete(id);
+    }
     if (this.ownership) { this.deleted.add(id); }
     this.store.clearForeign(id);
     await this.store.remove(id);
     await this.ownership?.release(id);
     await this.memory?.forget(id).catch(() => undefined);
     this.changed();
+    if (becomes && this.visible.has(id)) {
+      const session = await this.open(id);
+      this.emitSnapshot(id, await session.snapshot());
+    }
   }
 
   /** The files this session's messages attach and its tool images, for a move to take along. */
@@ -2904,10 +2943,11 @@ export class SessionManager implements SessionSink {
     const provider = this.providers.get(input.state.providerId);
     if (!provider) { throw new Error(`Unknown provider: ${input.state.providerId}`); }
     // Its parked messages and open approvals belong to the device it came from, which may already have run them.
-    const { remote: _remote, queued: _queued, waitingOn: _waitingOn, outgoing: _outgoing, ...state } = input.state;
+    const { remote: _remote, queued: _queued, waitingOn: _waitingOn, outgoing: _outgoing, finishedAt: _finishedAt, ...state } = input.state;
     this.store.clearForeign(id);
     // Listed as this host's before the first write: the publisher only sends a session it can see is ours.
     this.meta.set(id, state as SessionState);
+    this.handedOff?.unmark(id);
     // A crash can have cut an earlier try short: what it wrote stays, the rest follows.
     const had = new Set((await this.store.tail(id, Number.MAX_SAFE_INTEGER)).items.map((i) => i.id));
     const note: TranscriptItem = { id: input.noticeId ?? `moved-${Date.now()}`, ts: Date.now(), role: 'switch', kind: 'relocation', text: input.notice };
@@ -3124,7 +3164,7 @@ export class SessionManager implements SessionSink {
         if (!ref) { this.projectCwd.delete(state.id); return false; }
         if (state.projectId === ref.projectId) { return false; }
         state.projectId = ref.projectId;
-        if (!this.visible.has(state.id)) {
+        if (this.isPutAway(state.id)) {
           this.memory?.setProject?.(state.id, ref.projectId).catch(() => { /* errors are state: retried by ensureCurrent */ });
         }
         return true;

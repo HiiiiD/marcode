@@ -2,11 +2,14 @@ import { randomBytes } from 'node:crypto';
 import type { DigestMeta } from '../memory/types';
 import type { CommandReplyPayload } from './command-records';
 import type { Arrival, Hold } from './move-journal';
-import type { MoveReplyPayload } from './move-records';
+import type { CodeInfo, MoveReplyPayload } from './move-records';
 import { openPlainDatabase, type SqlDb } from '../memory/sqlite-driver';
 
 type PublishedKey = Pick<DigestMeta, 'forUpdatedAt' | 'source' | 'summarizerVersion'>;
 const keyOf = (d: PublishedKey): string => `${d.forUpdatedAt}:${d.source}:${d.summarizerVersion}`;
+
+/** A session handed off from here: `seen` is the end of turn last looked at, `code` what its checkout was when it left. */
+export interface HandoffMark { sessionId: string; deviceId: string; seen?: number; code?: CodeInfo & { root: string } }
 
 /** Machine-wide sync bookkeeping. A cache: losing it costs a re-pull or a re-publish, never data. */
 export class SyncState {
@@ -26,6 +29,8 @@ export class SyncState {
       CREATE TABLE IF NOT EXISTS commands (commandId TEXT PRIMARY KEY, claimedAt INTEGER NOT NULL, reply TEXT);
       CREATE TABLE IF NOT EXISTS holds (sessionId TEXT PRIMARY KEY, hold TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS arrivals (sessionId TEXT PRIMARY KEY, workspace TEXT NOT NULL, arrival TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS handoffs (sessionId TEXT PRIMARY KEY, workspace TEXT NOT NULL, mark TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS received (sessionId TEXT PRIMARY KEY, workspace TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS thread_pub (sessionId TEXT NOT NULL, name TEXT NOT NULL, generation INTEGER NOT NULL, offset INTEGER NOT NULL, PRIMARY KEY (sessionId, name));
       CREATE TABLE IF NOT EXISTS session_pub (sessionId TEXT PRIMARY KEY, rev INTEGER NOT NULL DEFAULT 0, fingerprint TEXT, backfilled INTEGER NOT NULL DEFAULT 0);
     `);
@@ -79,6 +84,32 @@ export class SyncState {
 
   dropArrival(sessionId: string): void {
     this.db.prepare('DELETE FROM arrivals WHERE sessionId = ?').run(sessionId);
+  }
+
+  saveHandoff(workspace: string, mark: HandoffMark): void {
+    this.db.prepare('INSERT OR REPLACE INTO handoffs (sessionId, workspace, mark) VALUES (?, ?, ?)').run(mark.sessionId, workspace, JSON.stringify(mark));
+  }
+
+  handoffs(workspace: string): HandoffMark[] {
+    return (this.db.prepare('SELECT mark FROM handoffs WHERE workspace = ?').all(workspace) as Array<{ mark: string }>).map((r) => JSON.parse(r.mark) as HandoffMark);
+  }
+
+  dropHandoff(sessionId: string): void {
+    this.db.prepare('DELETE FROM handoffs WHERE sessionId = ?').run(sessionId);
+  }
+
+  /** Remembers a session handed to this machine until it is closed here. */
+  receive(sessionId: string, workspace: string): void {
+    this.db.prepare('INSERT OR REPLACE INTO received (sessionId, workspace) VALUES (?, ?)').run(sessionId, workspace);
+  }
+
+  /** Every workspace's. */
+  received(): Array<{ sessionId: string; workspace: string }> {
+    return (this.db.prepare('SELECT sessionId, workspace FROM received').all() as Array<{ sessionId: string; workspace: string }>).map((r) => ({ ...r }));
+  }
+
+  dropReceived(sessionId: string): boolean {
+    return this.db.prepare('DELETE FROM received WHERE sessionId = ? RETURNING sessionId').get(sessionId) !== undefined;
   }
 
   peek(limit: number): Array<{ recordId: string; payload: unknown }> {

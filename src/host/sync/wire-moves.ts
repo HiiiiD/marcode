@@ -11,6 +11,7 @@ import { PairedDevices } from '../machines/paired-devices';
 import { checkoutsFor } from './checkouts';
 import { CommandExecutor } from './command-executor';
 import { CommandSender } from './command-sender';
+import { HandedOff } from './handed-off';
 import { HandoffService } from './handoff-service';
 import { MoveHolds } from './move-holds';
 import { MoveResponder } from './move-responder';
@@ -27,8 +28,10 @@ export function wireMoves(deps: {
 }): { resume(): Promise<void>; /** Sessions on their way in or out. */ active(): number; dispose(): Promise<void> } {
   const { manager, stores, creds } = deps;
   const publishable = (id: string) => manager.publishableSession(id);
+  const handedOff = new HandedOff(stores.state, deps.workspace);
+  manager.setHandedOff(handedOff);
   manager.setRemoteSessions(new RemoteSessions({
-    root: stores.mirrorRoot, windowProjects: () => manager.windowProjects(), tailIntervalMs: deps.pollMs,
+    root: stores.mirrorRoot, handedOff, windowProjects: () => manager.windowProjects(), tailIntervalMs: deps.pollMs,
     owners: { key: (id) => ownerKey(creds, id), self: { deviceId: creds.deviceId, deviceName: creds.deviceName }, sync: stores.state },
   }));
   const threads = new ThreadPublisher({ state: stores.state, providers: deps.providers, publishable, excluded: deps.excluded });

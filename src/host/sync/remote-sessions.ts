@@ -4,18 +4,20 @@ import { ForeignTail } from '../foreign-tail';
 import { TranscriptStore } from '../transcript-store';
 import type { SyncState } from '../../sync/sync-state';
 import type { MachineInfo } from '../../sync/machine-records';
+import { type HandedOff, withMark } from './handed-off';
 import { type DevicePresence, mirrorStoreDir, readMachines, readOwners, readRemoteRoster, type RemoteRow } from './remote-roster';
 
 export interface RemoteSessionsDeps {
   root: string;
   windowProjects: () => Promise<Set<string>>;
   tailIntervalMs?: number;
+  handedOff?: HandedOff;
   /** Ownership between devices; absent when this device is not paired. */
   owners?: { key: (sessionId: string) => string | undefined; self: { deviceId: string; deviceName: string }; sync: SyncState };
 }
 
 /** Published fields that go away again: a row that no longer has one must lose it here too. */
-export const CLEARED_REMOTELY = ['waitingOn', 'queued'] as const;
+export const CLEARED_REMOTELY = ['waitingOn', 'queued', 'finishedAt'] as const;
 
 function reachOf(device: DevicePresence | undefined, machine: MachineInfo | undefined): RemoteReach {
   if (device?.online !== true) { return 'offline'; }
@@ -23,8 +25,8 @@ function reachOf(device: DevicePresence | undefined, machine: MachineInfo | unde
   return machine.acceptsWork ? 'ok' : 'closed';
 }
 
-/** A local session another device now owns. `fork`: this device holds content the new owner never got. */
-export interface Ceded { id: SessionId; fork: boolean }
+/** A local session another device now owns. `fork`: this device holds content the new owner never got. `becomes`: it was handed off, and stays as this row. */
+export interface Ceded { id: SessionId; fork: boolean; becomes?: SessionState }
 
 const changed = (mine: SessionState, next: SessionState): boolean =>
   CLEARED_REMOTELY.some((k) => mine[k] !== undefined && next[k] === undefined) || JSON.stringify(mine) !== JSON.stringify({ ...mine, ...next });
@@ -43,6 +45,7 @@ export class RemoteSessions {
     const ownerOf = (id: string) => { const k = this.deps.owners?.key(id); return k ? owners.get(k) : undefined; };
     const rows = this.ownersCopies(all, ownerOf);
     const ceded: Ceded[] = [];
+    const marks = this.deps.handedOff?.marks() ?? new Map<SessionId, never>();
     const self = this.deps.owners?.self.deviceId;
     for (const s of meta.values()) {
       // Another host on this machine leases it: that host gives it up, not this one.
@@ -53,7 +56,10 @@ export class RemoteSessions {
       // Only a newer claim than ours: a stale owners file must never take back what this device just won.
       if (record.epoch <= sync.heldEpoch(s.id)) { continue; }
       // Handed over: this copy is all there is until the new owner's has arrived, and nothing here writes it meanwhile.
-      if (sync.hold(s.id) && !all.some((r) => r.deviceId === record.deviceId && r.state.id === s.id && r.rev > 0)) { continue; }
+      const hold = sync.hold(s.id);
+      if (hold && !all.some((r) => r.deviceId === record.deviceId && r.state.id === s.id && r.rev > 0)) { continue; }
+      // Before anything here goes: from now on this is what says the session was ours.
+      if (hold?.offer && this.deps.handedOff) { marks.set(s.id, this.deps.handedOff.mark(hold, s.turnEndedAt)); }
       ceded.push({ id: s.id, fork: sync.publishedRev(s.id) > record.baseRev || sync.hasOutboxOps(s.id) });
     }
     // A file that could not be read this time says nothing about that device's sessions: keep them.
@@ -63,12 +69,14 @@ export class RemoteSessions {
     const update: SessionState[] = [];
     const seen = new Set<SessionId>();
     for (const row of rows) {
-      if (!projects.has(row.projectId)) { continue; }
+      const mark = marks.get(row.state.id);
+      if (!projects.has(row.projectId) && !mark) { continue; }
       const mine = meta.get(row.state.id);
-      if (mine && !mine.remote) { continue; }
+      const leaving = mark && ceded.find((c) => c.id === row.state.id);
+      if (mine && !mine.remote && !leaving) { continue; }
       const device = byDevice.get(row.deviceId);
       const online = device?.online === true;
-      const next: SessionState = {
+      const plain: SessionState = {
         ...row.state,
         // An offline owner runs nothing: its last mirrored "running" is a stale word.
         status: online ? row.state.status : 'idle',
@@ -78,9 +86,15 @@ export class RemoteSessions {
           ...(device?.newerFormat ? { newerFormat: true as const } : {}),
         },
       };
-      if (!online) { delete next.waitingOn; }
+      if (!online) { delete plain.waitingOn; }
+      const next = mark ? withMark(plain, row.state, mark) : plain;
       seen.add(next.id);
-      if (!mine) { adopt.push(next); } else if (changed(mine, next)) { update.push(next); }
+      if (leaving) { leaving.becomes = next; } else if (!mine) { adopt.push(next); } else if (changed(mine, next)) { update.push(next); }
+    }
+    for (const [id, mark] of marks) {
+      const mine = meta.get(id);
+      const back = mine !== undefined && !mine.remote && !ceded.some((c) => c.id === id);
+      if (back || (!seen.has(id) && !unsure(mark.deviceId))) { this.deps.handedOff?.unmark(id); }
     }
     const drop = [...meta.values()].filter((s) => s.remote && !seen.has(s.id) && !unsure(s.remote.deviceId)).map((s) => s.id);
     return { adopt, update, drop, ceded };

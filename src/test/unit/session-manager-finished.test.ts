@@ -55,6 +55,7 @@ suite('SessionManager unseen finished turns', () => {
     manager.finished(id);
     manager.finished('nope');
     assert.strictEqual(find(manager, id).finishedAt, undefined);
+    assert.strictEqual(typeof find(manager, id).turnEndedAt, 'number', 'other machines still learn that it ended');
     assert.strictEqual(sent.length, 0);
     await manager.dispose();
   });
