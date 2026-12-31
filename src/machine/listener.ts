@@ -97,7 +97,7 @@ async function serve(opts: ListenerOptions, stores: SyncStores, withMemory: bool
     home, hostKind: 'daemon', state: stores.state, mirror: stores.mirror, ...(stores.memory ? { remote: stores.memory.writer } : {}),
   });
   const publisher = new MachinePublisher({ home, state: stores.state });
-  const finder = new WakeFinder({ home, mirrorRoot: stores.mirrorRoot, ...(opts.graceMs !== undefined ? { graceMs: opts.graceMs } : {}) });
+  const finder = new WakeFinder({ home, mirrorRoot: stores.mirrorRoot, state: stores.state, ...(opts.graceMs !== undefined ? { graceMs: opts.graceMs } : {}) });
   engine.start();
   publisher.start();
   try {

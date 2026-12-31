@@ -72,6 +72,11 @@ export class SyncState {
       .map((r) => JSON.parse(r.arrival) as Arrival);
   }
 
+  /** Every workspace's. */
+  allArrivals(): Arrival[] {
+    return (this.db.prepare('SELECT arrival FROM arrivals').all() as Array<{ arrival: string }>).map((r) => JSON.parse(r.arrival) as Arrival);
+  }
+
   dropArrival(sessionId: string): void {
     this.db.prepare('DELETE FROM arrivals WHERE sessionId = ?').run(sessionId);
   }

@@ -70,6 +70,8 @@ export interface HostHandle {
   /** The store recall reads (local, sibling workspaces, other devices); absent when memory is off. */
   memory?: MemoryStore;
   init(): Promise<void>;
+  /** Sessions on their way to or from another device. */
+  transfers(): number;
   dispose(): Promise<void>;
 }
 
@@ -412,6 +414,7 @@ export async function createHost(opts: CreateHostOptions): Promise<HostHandle> {
       manager.startRosterSync(opts.pollMs);
       machine?.start();
     },
+    transfers: () => moves?.active() ?? 0,
     dispose: async () => {
       // First: a command it is in the middle of still needs the session it acts on.
       await moves?.dispose();

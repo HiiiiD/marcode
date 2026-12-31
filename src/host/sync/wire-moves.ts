@@ -7,8 +7,11 @@ import { configPath, loadConfig } from '../config-file';
 import type { ProjectResolver } from '../project/project-resolver';
 import type { LeaseHost } from '../lease';
 import type { SessionManager } from '../session-manager';
+import { PairedDevices } from '../machines/paired-devices';
+import { checkoutsFor } from './checkouts';
 import { CommandExecutor } from './command-executor';
 import { CommandSender } from './command-sender';
+import { HandoffService } from './handoff-service';
 import { MoveHolds } from './move-holds';
 import { MoveResponder } from './move-responder';
 import { MoveService } from './move-service';
@@ -21,7 +24,7 @@ export function wireMoves(deps: {
   manager: SessionManager; stores: { state: SyncState; mirrorRoot: string }; creds: SyncCredentials; home: string;
   sessions: SessionPublisher; providers: Map<string, AgentProvider>; projects: ProjectResolver; roots: () => string[];
   excluded: string[]; takeOverAfterMinutes: number; pollMs?: number; hostKind: LeaseHost; workspace: string; reveal: (id: string) => Promise<void>;
-}): { resume(): Promise<void>; dispose(): Promise<void> } {
+}): { resume(): Promise<void>; /** Sessions on their way in or out. */ active(): number; dispose(): Promise<void> } {
   const { manager, stores, creds } = deps;
   const publishable = (id: string) => manager.publishableSession(id);
   manager.setRemoteSessions(new RemoteSessions({
@@ -35,9 +38,19 @@ export function wireMoves(deps: {
     const current = await readCredentials(deps.home);
     return current && new SyncClient(current, { ...(timeoutMs !== undefined ? { timeoutMs } : {}) });
   };
-  const holds = new MoveHolds({ manager, state: stores.state, mirrorRoot: stores.mirrorRoot, client });
+  const holds = new MoveHolds({ manager, state: stores.state, mirrorRoot: stores.mirrorRoot, client, returned: (hold, reason) => { handoffs.returned(hold, reason); } });
+  const push = async (record: { recordId: string; payload: unknown }) => {
+    const server = await client(10_000);
+    return server ? server.pushRecords([record]) : { ok: false as const, error: 'This device left sync.', refused: true as const };
+  };
+  const handoffs = new HandoffService({
+    manager, state: stores.state, machines: new PairedDevices(stores.mirrorRoot), mirrorRoot: stores.mirrorRoot, excluded: deps.excluded, push,
+    hasBlobs: async () => (await client(5_000))?.hasBlobs() ?? { ok: false, error: 'this device left sync' },
+    changed: () => { manager.announce(); }, ...(deps.pollMs !== undefined ? { pollMs: deps.pollMs } : {}),
+  });
+  manager.setHandoffs(handoffs);
   const responder = new MoveResponder({
-    manager, state: stores.state, sessions: deps.sessions, threads, holds, mirrorRoot: stores.mirrorRoot, deviceName: creds.deviceName, client,
+    manager, state: stores.state, sessions: deps.sessions, threads, holds, mirrorRoot: stores.mirrorRoot, deviceName: creds.deviceName, client, offers: handoffs,
     ...(deps.pollMs !== undefined ? { pollMs: deps.pollMs } : {}),
   });
   responder.start();
@@ -53,20 +66,22 @@ export function wireMoves(deps: {
   manager.setMoveService(moves);
   const sender = new CommandSender({
     mirrorRoot: stores.mirrorRoot, row: (id) => manager.remoteRow(id), changed: (id, outgoing) => { manager.setOutgoing(id, outgoing); },
-    push: async (record) => {
-      const server = await client(10_000);
-      return server ? server.pushRecords([record]) : { ok: false, error: 'This device left sync.', refused: true };
-    },
+    push,
   });
   manager.setRemoteCommands(sender);
   const executor = new CommandExecutor({
     manager, state: stores.state, sessions: deps.sessions, mirrorRoot: stores.mirrorRoot, deviceName: creds.deviceName, excluded: deps.excluded,
     reveal: deps.reveal, ...(deps.pollMs !== undefined ? { pollMs: deps.pollMs } : {}),
     settings,
+    receive: {
+      has: async (projectId) => (await checkoutsFor(projectId, deps.roots(), deps.projects)).some((c) => c.main),
+      start: (offer) => { void moves.receiveOffer(offer); },
+    },
   });
   executor.start();
   return { 
-    resume: async () => { await holds.resume(); moves.start(); },
-    dispose: async () => { sender.dispose(); responder.dispose(); await executor.dispose(); await moves.dispose(); },
+    resume: async () => { await holds.resume(); moves.start(); handoffs.start(); },
+    active: () => responder.active() + moves.active() + handoffs.active(),
+    dispose: async () => { handoffs.dispose(); sender.dispose(); responder.dispose(); await executor.dispose(); await moves.dispose(); },
   };
 }

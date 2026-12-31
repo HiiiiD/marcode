@@ -9,13 +9,16 @@ import { defaultLeaseDeps } from '../../host/lease';
 import { fileCommand } from '../../host/sync/command-inbox';
 import { readInbox } from '../../host/sync/remote-roster';
 import { TRANSCRIPT_VERSION } from '../../host/transcript-store';
+import { SyncState } from '../../sync/sync-state';
 import { WakeFinder } from '../../machine/wake';
 
 async function rig() {
   const home = await fs.mkdtemp(path.join(os.tmpdir(), 'marcode-wake-'));
   const mirrorRoot = path.join(home, 'sync', 'mirror');
   let now = Date.now();
-  const finder = new WakeFinder({ home, mirrorRoot, now: () => now });
+  await fs.mkdir(mirrorRoot, { recursive: true });
+  const state = new SyncState(path.join(home, 'sync', 'state.sqlite'));
+  const finder = new WakeFinder({ home, mirrorRoot, state, now: () => now });
   const workspace = async (slug: string, sessions: Array<{ id: string; cwd: string }>) => {
     const dir = path.join(home, 'workspaces', slug);
     await fs.mkdir(path.join(dir, 'sessions'), { recursive: true });
@@ -35,7 +38,7 @@ async function rig() {
   const later = (ms: number) => { now += ms; };
   /** Two looks with the grace period between them. */
   const settled = async () => { await finder.find(); later(6_001); return finder.find(); };
-  return { finder, mirrorRoot, workspace, ask, lease, later, settled, now: () => now };
+  return { home, state, finder, mirrorRoot, workspace, ask, lease, later, settled, now: () => now };
 }
 
 suite('WakeFinder', () => {
@@ -125,5 +128,41 @@ suite('WakeFinder', () => {
     assert.deepStrictEqual(await readInbox(r.mirrorRoot), []);
     assert.deepStrictEqual(await r.settled(), []);
     assert.strictEqual(await fs.stat(old).then(() => true, () => false), false);
+  });
+
+  test('an offer wakes the project it is for, wherever its session lives', async () => {
+    const r = await rig();
+    const root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'marcode-proj-')));
+    r.state.recordCheckout('github.com/a/b', root);
+    const offer = (commandId: string, projectId: string) => fileCommand(r.mirrorRoot, {
+      from: 'laptop', seq: 1, expiresAt: Date.now() + 60_000,
+      payload: { type: 'command', v: 1, commandId, to: 'd1', sessionId: `s-${commandId}`, body: { kind: 'offer', projectId, providerId: 'claude', prompt: '', cancelTurn: false } },
+    });
+    await offer('c1', 'github.com/a/b');
+    await offer('c2', 'github.com/not/here');
+    const wakes = await r.settled();
+    assert.deepStrictEqual(wakes.map((w) => [w.root, w.sessionId]), [[root, 's-c1']]);
+    assert.strictEqual((JSON.parse(await fs.readFile(path.join(wakes[0].workspaceDir, 'workspace.json'), 'utf8')) as { path: string }).path.length > 0, true);
+    await fs.rm(root, { recursive: true });
+    r.later(61_000);
+    assert.deepStrictEqual(await r.finder.find(), []);
+  });
+
+  test('a transfer a dead host left half done wakes its workspace, one still being worked on does not', async () => {
+    const r = await rig();
+    const dir = await r.workspace('repo', [{ id: 'mine', cwd: '/repo' }]);
+    await fs.writeFile(path.join(dir, 'workspace.json'), JSON.stringify({ path: '/repo' }));
+    const arrival = { workspace: dir, from: 'laptop', requestId: 'q', stage: 'claimed' as const, expect: 0, baseRev: 0, root: '/repo', notes: [] };
+    r.state.saveArrival({ ...arrival, sessionId: 'left' });
+    r.state.saveArrival({ ...arrival, sessionId: 'working' });
+    await fs.mkdir(path.join(r.home, 'sync', 'arrivals'), { recursive: true });
+    await fs.writeFile(path.join(r.home, 'sync', 'arrivals', 'working.lock'), JSON.stringify({
+      pid: process.pid, host: 'vscode', instance: 'x', machine: defaultLeaseDeps.machine, heartbeat: r.now() + 6_001,
+    }));
+    const reply = { type: 'move-reply' as const, v: 1 as const, sessionId: 'mine', requestId: 'q', ok: true as const, lastRev: 1 };
+    r.state.holdAndReply({ sessionId: 'mine', requestId: 'q', to: 'laptop', epoch: 0, at: r.now() }, reply);
+    assert.deepStrictEqual((await r.settled()).map((w) => [w.workspaceDir, w.root, w.sessionId]), [[dir, '/repo', 'left']]);
+    r.later(11 * 60_000);
+    assert.strictEqual((await r.settled()).some((w) => w.sessionId === 'mine'), true);
   });
 });

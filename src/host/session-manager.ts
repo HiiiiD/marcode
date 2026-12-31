@@ -19,6 +19,7 @@ import { buildSideChatDigest, SIDE_CHAT_HEADER } from './side-chat-digest';
 import { mergeRoster } from './roster-sync';
 import { clearRunState } from './run-state';
 import type { MoveService } from './sync/move-service';
+import type { HandoffService } from './sync/handoff-service';
 import type { CommandSender } from './sync/command-sender';
 import { CLEARED_REMOTELY, type RemoteSessions } from './sync/remote-sessions';
 import type { OwnClaim, OwnerInfo, SessionOwnership } from './session-ownership';
@@ -601,6 +602,10 @@ export class SessionManager implements SessionSink {
       .map((s) => {
         const subagents = this.subagents.counts(s.id);
         return subagents ? { ...s, subagents } : s;
+      })
+      .map((s) => {
+        const handoff = this.handoffs?.progress(s.id);
+        return handoff ? { ...s, handoff } : s;
       })
       .sort((a, b) => b.updatedAt - a.updatedAt);
   }
@@ -2533,6 +2538,10 @@ export class SessionManager implements SessionSink {
   syncService?: SyncService;
   setSyncService(service: SyncService): void { this.syncService = service; }
 
+  /** Absent without sync. */
+  handoffs?: HandoffService;
+  setHandoffs(service: HandoffService): void { this.handoffs = service; }
+
   moveService?: MoveService;
   setMoveService(service: MoveService): void { this.moveService = service; }
 
@@ -2860,6 +2869,9 @@ export class SessionManager implements SessionSink {
 
   remoteCommands?: CommandSender;
   setRemoteCommands(sender: CommandSender): void { this.remoteCommands = sender; }
+
+  /** Tells every client about host-derived fields; nothing on disk changed. */
+  announce(): void { if (!this.disposed) { this.emit({ t: 'sessions-changed', sessions: this.summaries() }); } }
 
   setOutgoing(id: SessionId, outgoing: OutgoingCommand[]): void {
     const row = this.remoteRow(id);

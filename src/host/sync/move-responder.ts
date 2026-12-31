@@ -99,7 +99,10 @@ export class MoveResponder {
     if (!yielded && !manager.publishableSession(id)) { return; }
     const answered = state.hold(id)?.requestId === payload.requestId;
     if (payload.type === 'move-abort') {
-      if (!answered) { await removeInbox(mirrorRoot, payload.requestId); }
+      if (answered) { return; }
+      // Given up before the session was asked for: it names the offer.
+      this.deps.offers?.failed(payload.requestId, payload.reason);
+      await removeInbox(mirrorRoot, payload.requestId);
       return;
     }
     if (answered || inbox.some((m) => m.payload.type === 'move-abort' && m.payload.requestId === payload.requestId && m.from === from)) {
