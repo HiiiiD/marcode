@@ -1,7 +1,7 @@
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 import type { OwnerRecord } from '../../sync/api-types';
-import { assemble, type MoveReplyPayload, type MoveRequestPayload } from '../../sync/move-records';
+import { assemble, MOVE_REQUEST_TTL_MS, type MoveReplyPayload, type MoveRequestPayload } from '../../sync/move-records';
 import type { MachineInfo } from '../../sync/machine-records';
 import type { PublishedState } from '../../sync/session-records';
 
@@ -76,11 +76,16 @@ export async function readAttachments(root: string, deviceId: string, sessionId:
   return out;
 }
 
+/** A message past its ten minutes is dropped here: a host opened days later must not act on it. */
 export async function readInbox(root: string): Promise<InboxMessage[]> {
   const dir = path.join(root, INBOX_DIR);
   const out: InboxMessage[] = [];
   for (const name of await fs.readdir(dir).catch(() => [] as string[])) {
-    const message = await readJson<InboxMessage>(path.join(dir, name));
+    const file = path.join(dir, name);
+    const written = await fs.stat(file).then((s) => s.mtimeMs, () => undefined);
+    if (written === undefined) { continue; }
+    if (Date.now() - written > MOVE_REQUEST_TTL_MS) { await fs.rm(file, { force: true }).catch(() => { /* next read */ }); continue; }
+    const message = await readJson<InboxMessage>(file);
     if (message?.payload) { out.push(message); }
   }
   return out;
