@@ -89,6 +89,7 @@ router. See `docs/daemon.md`.
 | `src/daemon-client/discover.ts`, `spawn-lock.ts`, `version-policy.ts` | `daemon.json` with a live pid; the `O_EXCL` spawn lock with serialized stale takeover; attach, replace or refuse-newer |
 | `src/daemon-client/daemon-link.ts`, `daemon-client.ts`, `outbox.ts` | One handshaken socket; `DaemonClient` (a `ClientTransport`) with reconnect, re-`ready` and an outbox for prompts and drafts typed while reconnecting |
 | `src/daemon-client/connect-or-spawn.ts`, `spawn-daemon.ts` | Discover, attach, replace or spawn, else a typed fallback reason; the detached spawn recipe for a Bun script or the compiled binary |
+| `src/daemon-client/stop-daemon.ts`, `src/host/restart-daemon-flow.ts` | `stopDaemon`: the stop behind `--stop [--force]` and the restart command, which waits for the daemon to exit; the restart command's dialog logic |
 | `src/tui/attachment-request.ts` | `request-attachment-path` / `attachment-path` round trip, so a daemon-attached TUI never reads the store itself |
 | `src/shared/app-version.ts` | `APP_VERSION`, advertised in `hello`/`welcome` and `daemon.json` |
 | `src/providers/types.ts` | `AgentProvider`, `AgentRun`, `AgentEvent`, `ModelInfo`, and the optional `moveThread` and `forkThread` hooks (`forkThread`: native thread fork, `false` falls back to `buildSeed`; `host/native-fork.ts` decides when to ask) |
@@ -234,7 +235,8 @@ These are not style preferences. Breaking one breaks the design.
   attached, `deactivate()` closes sockets and never disposes a host.
 - **A client never replaces a daemon it cannot prove is gone or older and idle.** A newer-protocol
   daemon is left alone (fallback), a busy older one too, and a handshake timeout never marks
-  `daemon.json` stale; only a refused connect does.
+  `daemon.json` stale; only a refused connect does. A daemon marked `stoppingAt` is
+  waited for, never replaced. The one exception is the user asking: `--stop --force` or the restart command.
 - **Nothing under `src/providers/` or `src/protocol/` imports `vscode`.** Neither does
   `src/host/message-router.ts`. This is what keeps them unit-testable outside the
   extension host.

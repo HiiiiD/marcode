@@ -159,7 +159,7 @@ suite('runDaemon', function () {
     const s = await client(d.info.endpoint);
     s.send({ f: 'shutdown', token: d.info.token });
     await until(() => s.frames.length > 0);
-    assert.deepStrictEqual(s.frames[0], { f: 'refuse', reason: 'busy' });
+    assert.deepStrictEqual(s.frames[0], { f: 'refuse', reason: 'busy', sessions: ['permission fixture'] });
     assert.strictEqual(fs.existsSync(daemonInfoPath(dir)), true);
     c.sock.destroy(); s.sock.destroy();
   });

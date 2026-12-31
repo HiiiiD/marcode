@@ -24,6 +24,9 @@ cannot use the daemon it runs its own host and shows daemon-owned sessions read-
   daemon crash, sessions restored from disk come back `idle`; a turn the crash cut short is not
   resumed or marked. After the retries run out it shows
   "Lost the background host; restart marcode".
+- **Stopping.** A daemon that stops first closes its socket, then saves its sessions, which can take up to 10 s.
+  Meanwhile `daemon.json` carries `stoppingAt`, and clients wait for it to go before starting another daemon, so the new
+  one never loads half-saved sessions.
 - **Idle exit.** With no attached client and no busy session for `daemon.idleMinutes`, the daemon
   exits. Busy means any session not `idle` and not `error`: a running turn, a pending approval, or
   a background task the provider still reports (see [Provider caveat](#provider-caveat)). Exiting
@@ -66,7 +69,7 @@ All in the workspace directory.
 
 | File | Purpose |
 |---|---|
-| `daemon.json` | `{pid, endpoint, token, protocolVersion, appVersion, startedAt, configSignature}`, written atomically once listening, user-only permissions. Removed on clean exit |
+| `daemon.json` | `{pid, endpoint, token, protocolVersion, appVersion, startedAt, configSignature, stoppingAt?}`, written atomically once listening, user-only permissions. Removed on clean exit |
 | `daemon.lock` | Spawn lock (`O_EXCL`), held by the spawning client until the daemon answers; if it never answers in time the lock is kept until it goes stale, so a slow boot cannot get a rival. A lock whose pid is dead, or older than 30 s, is taken over |
 | `daemon.lock.takeover` | Short-lived marker that serializes the takeover of a stale `daemon.lock` |
 | `daemon.log` | The daemon's stdout/stderr and its own lines: `listening on …`, `shutdown requested`, `idle; exiting`, `stopped`, `startup failed: …`. With `marcode.debug` on when the extension spawns it (`MARCODE_DEBUG=1`, or set it yourself for the TUI), also the `[marcode:lifecycle]` turn and status trace |
@@ -80,11 +83,17 @@ default pipe ACLs are not relied on.
 | Command | Output | Exit code |
 |---|---|---|
 | `marcode daemon --status` | `running pid=… protocol=… started=…` or `not running` | 0 running, 1 not running |
-| `marcode daemon --stop` | `stopped`, `not running`, `refused: busy`, `unreachable` or `not responding` | 0 stopped or not running, 1 otherwise |
+| `marcode daemon --stop` | `stopped`, `not running`, `refused: busy` with the running sessions, `unreachable` or `not responding` | 0 stopped or not running, 1 otherwise |
+| `marcode daemon --stop --force` | `stopped; interrupted: <sessions>`, or as above | as above |
 | `marcode daemon --serve --workspace-dir <dir> [--root <dir>]…` | nothing; logs to `daemon.log` | what the TUI spawns; not meant to be run by hand |
 
 `--status` and `--stop` act on the daemon for the current directory's git root. `--stop` refuses
-while a session is busy; finish or interrupt it first.
+while a session is busy; `--force` interrupts the running sessions and saves them. A daemon too old to know `--force` gets
+SIGTERM, which is the same clean stop; on Windows it is left running. Both wait until the daemon has exited. An attached
+VS Code window or TUI starts a new daemon right away, so with one open this is a restart.
+
+In VS Code, **Marcode: Restart background host** does the same from the Command Palette, and asks first when sessions are
+running.
 
 ## Config
 

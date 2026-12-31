@@ -156,7 +156,9 @@ export async function activateExtension(context: vscode.ExtensionContext): Promi
     { dispose: () => { watcher.dispose(); } },
     { dispose: () => { contextSub.dispose(); tracker.dispose(); editorSource.dispose(); } },
     fileIndex,
-    ...registerCommands({ configFile, provider, review, fleet, history, connection: host }),
+    ...registerCommands({
+      configFile, workspaceDir, daemonEnabled: config.daemon.enabled, provider, review, fleet, history, connection: host,
+    }),
     // Without a serializer VS Code restores the tab as a blank webview.
     vscode.window.registerWebviewPanelSerializer(REVIEW_VIEW_TYPE, {
       deserializeWebviewPanel: async (panel) => { review.restore(panel); },

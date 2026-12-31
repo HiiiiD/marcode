@@ -31,6 +31,10 @@ suite('tui cli', () => {
     assert.deepStrictEqual(parseArgs(['daemon', '--status']), { kind: 'daemon', action: 'status', roots: [] });
     assert.deepStrictEqual(parseArgs(['daemon', '--stop']), { kind: 'daemon', action: 'stop', roots: [] });
   });
+  test('daemon --force goes with --stop only', () => {
+    assert.deepStrictEqual(parseArgs(['daemon', '--stop', '--force']), { kind: 'daemon', action: 'stop', roots: [], force: true });
+    assert.strictEqual(parseArgs(['daemon', '--status', '--force']).kind, 'error');
+  });
   test('daemon misuse is an error', () => {
     const bare = parseArgs(['daemon']);
     assert.strictEqual(bare.kind, 'error');

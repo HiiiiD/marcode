@@ -72,7 +72,7 @@ suite('daemon endpoint probe', () => {
     const rival = new DaemonServer({
       endpoint, bus: new PostBus(),
       connectionDeps: {
-        token: 't', identity: { protocolVersion: 1, appVersion: '1' }, loginRecipes: [], isBusy: () => false,
+        token: 't', identity: { protocolVersion: 1, appVersion: '1' }, loginRecipes: [], isBusy: () => false, busySessions: () => [],
         makeRouter: () => ({ handle: async () => {} }), onShutdown: () => {}, onChange: () => {},
       },
     });

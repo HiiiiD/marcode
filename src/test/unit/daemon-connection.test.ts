@@ -31,6 +31,7 @@ function setup(over: Partial<ConnectionDeps> = {}) {
   const deps: ConnectionDeps = {
     token: 'tok', identity: { protocolVersion: 1, appVersion: '1' }, loginRecipes: [],
     isBusy: () => false,
+    busySessions: () => ['Fix the build'],
     makeRouter: (_emit, h) => { hooks = h; return { handle: async (m) => { handled.push(m); } }; },
     addToBus: (c) => { bus.push(c); return () => { bus.splice(bus.indexOf(c), 1); }; },
     onRoots: (r) => { state.roots.push(r); return () => { state.rootsDropped++; }; },
@@ -137,8 +138,13 @@ suite('daemon connection', () => {
   test('shutdown with the token is refused while busy and honoured while idle', () => {
     const busy = setup({ isBusy: () => true });
     busy.sock.feed({ f: 'shutdown', token: 'tok' });
-    assert.deepStrictEqual(busy.sock.out[0], { f: 'refuse', reason: 'busy' });
+    assert.deepStrictEqual(busy.sock.out[0], { f: 'refuse', reason: 'busy', sessions: ['Fix the build'] });
     assert.strictEqual(busy.state.shutdown, 0);
+    busy.sock.feed({ f: 'shutdown', token: 'x', force: true });
+    assert.deepStrictEqual(busy.sock.out[1], { f: 'refuse', reason: 'bad-token' });
+    busy.sock.feed({ f: 'shutdown', token: 'tok', force: true });
+    assert.strictEqual(busy.sock.out[2].f, 'bye');
+    assert.strictEqual(busy.state.shutdown, 1);
     const idle = setup();
     idle.sock.feed({ f: 'shutdown', token: 'tok' });
     assert.strictEqual(idle.sock.out[0].f, 'bye');
