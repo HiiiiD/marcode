@@ -1,12 +1,13 @@
 import * as path from 'node:path';
 import type { RemoteMemory } from '../../memory/remote-memory';
+import { COMMAND_TTL_MS, type CommandPayload, type CommandReplyPayload, EXPIRED_REASON, parseCommandPayload } from '../../sync/command-records';
 import { readCredentials, type SyncCredentials } from '../../sync/credentials';
 import { REVOKED_ERROR } from '../../sync/http';
 import { parseMachinePayload } from '../../sync/machine-records';
 import { parseMemoryPayload } from '../../sync/memory-records';
 import { MOVE_REQUEST_TTL_MS, parseMovePayload } from '../../sync/move-records';
 import { parseSessionPayload } from '../../sync/session-records';
-import { SyncClient, type SyncClientOptions } from '../../sync/sync-client';
+import { type PulledRecord, SyncClient, type SyncClientOptions } from '../../sync/sync-client';
 import type { SyncState } from '../../sync/sync-state';
 import type { LeaseHost } from '../lease';
 import { SessionOwnership } from '../session-ownership';
@@ -225,7 +226,7 @@ export class SyncEngine {
         for (const record of page.value) {
           // A key not yet sealed for this device may arrive later; skipping now would lose the record for good.
           if (record.missingKey) { waiting = true; break; }
-          const outcome = await this.applyRecord(stream.deviceId, record.unreadable ? undefined : record.payload, record.ageMs);
+          const outcome = await this.applyRecord(stream.deviceId, record, session.creds.deviceId);
           // A transcript op that failed to apply is retried next cycle: skipping it would leave a hole for good.
           if (outcome === 'failed') { waiting = true; break; }
           this.counts[outcome]++;
@@ -239,7 +240,46 @@ export class SyncEngine {
     void this.presence();
   }
 
-  private async applyRecord(deviceId: string, raw: unknown, ageMs = 0): Promise<'applied' | 'skipped' | 'failed'> {
+  /** Files a command for the host that will run it. One too old, or of unknown age, is answered and never runs. */
+  private async applyCommand(
+    from: string, command: CommandPayload | CommandReplyPayload, { seq, ageMs }: PulledRecord, self: string, mirror: SessionMirror,
+  ): Promise<'applied' | 'skipped' | 'failed'> {
+    if (command.to !== self) { return 'skipped'; }
+    try {
+      if (command.type === 'command-reply') {
+        // What the command caused came first in this stream: it shows before the reply does.
+        await mirror.flush();
+        await mirror.applyReply(from, command);
+        return 'applied';
+      }
+      if (ageMs !== undefined && ageMs <= COMMAND_TTL_MS) {
+        await mirror.applyCommand({ from, seq, expiresAt: Date.now() + COMMAND_TTL_MS - ageMs, payload: command });
+        return 'applied';
+      }
+      if (this.deps.state.claimCommand(command.commandId)) {
+        const reply: CommandReplyPayload = {
+          type: 'command-reply', v: 1, commandId: command.commandId, to: from, sessionId: command.sessionId, ok: false,
+          reason: ageMs === undefined ? 'The sync server needs an update.' : EXPIRED_REASON,
+        };
+        this.deps.state.setCommandReply(reply);
+        this.deps.state.enqueue(reply);
+      }
+      return 'skipped';
+    } catch (err) {
+      console.error('[mar-code] sync: could not file a command', err);
+      this.counts.failed++;
+      return 'failed';
+    }
+  }
+
+  private async applyRecord(deviceId: string, record: PulledRecord, self: string): Promise<'applied' | 'skipped' | 'failed'> {
+    const raw = record.unreadable ? undefined : record.payload;
+    const ageMs = record.ageMs ?? 0;
+    const command = raw === undefined ? undefined : parseCommandPayload(raw);
+    if (command && this.deps.mirror) {
+      if ('newerFormat' in command) { this.deps.mirror.markNewerFormat(deviceId); return 'skipped'; }
+      return this.applyCommand(deviceId, command, record, self, this.deps.mirror);
+    }
     const memory = raw === undefined ? undefined : parseMemoryPayload(raw);
     if (memory) {
       if (!this.deps.remote) { return 'skipped'; }

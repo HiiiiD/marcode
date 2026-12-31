@@ -3,13 +3,14 @@ import * as path from 'node:path';
 import { discover } from '../daemon-client/discover';
 import { probeEndpoint } from '../daemon/probe-endpoint';
 import { defaultLeaseDeps, isStale, readLease } from '../host/lease';
+import { readCommands } from '../host/sync/command-inbox';
 import { readInbox, readJson } from '../host/sync/remote-roster';
 
 export interface Wake { workspaceDir: string; root: string; sessionId: string }
 
 const AGAIN_MS = 60_000;
 
-/** Move requests waiting longer than `graceMs` for a session of this machine that no live host holds. */
+/** Move requests and commands waiting longer than `graceMs` for a session of this machine that no live host holds. */
 export class WakeFinder {
   private readonly seen = new Map<string, { first: number; woken?: number }>();
   private readonly graceMs: number;
@@ -26,6 +27,8 @@ export class WakeFinder {
     for (const { payload } of await readInbox(this.deps.mirrorRoot)) {
       if (payload.type === 'move-request') { waiting.set(payload.requestId, payload.sessionId); }
     }
+    // A stop too: a daemon that died mid-turn left the row saying "running", and its next start corrects that.
+    for (const { payload } of await readCommands(this.deps.mirrorRoot)) { waiting.set(payload.commandId, payload.sessionId); }
     for (const id of this.seen.keys()) { if (!waiting.has(id)) { this.seen.delete(id); } }
     const wakes: Wake[] = [];
     for (const [requestId, sessionId] of waiting) {
