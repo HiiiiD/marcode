@@ -21,7 +21,7 @@ export function HandoffStrip({ session, id }: { session: SessionSummary; id?: st
   const dismiss = () => post({ t: "dismiss-handoff", id: session.id });
   return (
     <div className="mb-1.5 flex flex-wrap items-center gap-1 rounded-md border border-border bg-muted/40 px-2 py-1 text-xs">
-      <p id={id} role={failed ? "alert" : "status"} className="flex min-w-0 flex-1 basis-40 items-start gap-1.5">
+      <p id={id} role={failed ? "alert" : "status"} className="flex min-w-0 flex-1 basis-48 items-start gap-1.5">
         {failed
           ? <TriangleAlertIcon className="mt-px size-3.5 shrink-0 text-attention" aria-hidden />
           : <LoaderCircleIcon className="mt-px size-3.5 shrink-0 animate-spin motion-reduce:animate-none" aria-hidden />}
@@ -29,10 +29,10 @@ export function HandoffStrip({ session, id }: { session: SessionSummary; id?: st
       </p>
       {canCancel && <Button variant="ghost" size="xs" aria-label="Cancel handoff" onClick={dismiss}>Cancel</Button>}
       {failed && (
-        <>
+        <div className="ml-auto flex shrink-0 gap-1">
           <Button variant="outline" size="xs" onClick={() => openHandoff(session.id)}>Try again</Button>
           <Button variant="ghost" size="xs" onClick={dismiss}>Dismiss</Button>
-        </>
+        </div>
       )}
     </div>
   );

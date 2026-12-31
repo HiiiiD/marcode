@@ -51,7 +51,8 @@ suite('the handoff dialog', () => {
   test('without sync or another machine it says what to do', () => {
     const v = view(panel({ setup: true, machines: [] }));
     assert.deepStrictEqual([v.setup, v.action], [true, { label: 'Set up sync', disabled: false }]);
-    assert.strictEqual(view(panel({ machines: [] })).empty, 'No other machine is paired. Pair one in Sync first.');
+    const alone = view(panel({ machines: [] }));
+    assert.deepStrictEqual([alone.empty, alone.setup, alone.action], ['No other machine is paired yet.', true, { label: 'Open Sync', disabled: false }]);
   });
 });
 
@@ -72,6 +73,9 @@ suite('a handoff on its session', () => {
     assert.strictEqual(handedOffNotice({ status: 'running', handoff: { deviceName: 'x', step: 'landing' } } as never), undefined);
     assert.strictEqual(handedOffNotice({ status: 'running', remote: remote() }), 'Running on PC-desk. You can close this computer.');
     assert.strictEqual(handedOffNotice({ status: 'idle', remote: remote() }), 'Now on PC-desk. You can close this computer.');
+    for (const status of ['error', 'awaiting-approval'] as const) {
+      assert.strictEqual(handedOffNotice({ status, remote: remote() }), 'Now on PC-desk. You can close this computer.');
+    }
     assert.strictEqual(handedOffNotice({ status: 'idle', remote: remote({ online: false }) }), undefined);
     assert.strictEqual(handedOffNotice({ status: 'idle', remote: remote({ handedOff: undefined }) }), undefined);
   });

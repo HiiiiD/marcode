@@ -8,8 +8,9 @@ export interface HandoffDialogView {
   /** What travels and what does not. */
   lines: string[];
   blocked?: string;
-  /** There is no other machine to choose yet: what to do about that. */
+  /** There is no other machine to choose yet. */
   empty?: string;
+  /** The action opens Sync instead of handing off. */
   setup?: true;
   checkbox?: string;
   action: { label: string; disabled: boolean };
@@ -35,13 +36,15 @@ export function handoffDialogView({ panel, choice, name, running }: { panel: Han
   if (panel.setup) {
     return { title, machines: [], lines: ['Set up sync to continue this session on another of your machines.'], setup: true, action: { label: 'Set up sync', disabled: false } };
   }
+  if (panel.machines.length === 0 && !panel.blocked) {
+    return { title, machines: [], lines: [], empty: 'No other machine is paired yet.', setup: true, action: { label: 'Open Sync', disabled: false } };
+  }
   const selected = handoffTarget(panel, choice);
-  const empty = panel.machines.length === 0 && !panel.blocked ? 'No other machine is paired. Pair one in Sync first.' : undefined;
   return {
     title, machines: panel.machines, ...(selected ? { selected } : {}),
-    lines: panel.blocked || empty ? [] : travels(panel),
-    ...(panel.blocked ? { blocked: panel.blocked } : {}), ...(empty ? { empty } : {}),
-    ...(running && !panel.blocked && !empty ? { checkbox: 'Stop the running turn instead of waiting for it' } : {}),
+    lines: panel.blocked ? [] : travels(panel),
+    ...(panel.blocked ? { blocked: panel.blocked } : {}),
+    ...(running && !panel.blocked ? { checkbox: 'Stop the running turn instead of waiting for it' } : {}),
     action: { label: 'Hand off', disabled: panel.blocked !== undefined || selected === undefined },
   };
 }
@@ -78,7 +81,7 @@ export const isLeaving = (s: Pick<SessionSummary, 'handoff'>): boolean =>
 /** Said only once the other machine owns the session. */
 export function handedOffNotice(s: Pick<SessionSummary, 'remote' | 'status'>): string | undefined {
   if (!s.remote?.handedOff || !s.remote.online) { return undefined; }
-  return `${s.status === 'idle' ? 'Now' : 'Running'} on ${s.remote.deviceName}. You can close this computer.`;
+  return `${s.status === 'running' ? 'Running' : 'Now'} on ${s.remote.deviceName}. You can close this computer.`;
 }
 
 export const canHandOff = (s: Pick<SessionSummary, 'remote' | 'owner' | 'kind' | 'handoff'>): boolean =>

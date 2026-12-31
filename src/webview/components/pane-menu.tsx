@@ -1,4 +1,4 @@
-import { ArrowLeftRightIcon, Maximize2Icon, Minimize2Icon, MoreHorizontalIcon, PencilIcon, PinIcon } from "lucide-react";
+import { ArrowLeftRightIcon, GitMergeIcon, Maximize2Icon, Minimize2Icon, MonitorUpIcon, MoreHorizontalIcon, PencilIcon, PinIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { canHandOff } from "../../client-core/sync/handoff-dialog";
@@ -55,8 +55,18 @@ export function PaneMenu({ session: s, accessibleTitle, compact, onRename, onRep
             </DropdownMenuItem>
           </>
         )}
-        {handoff && <DropdownMenuItem onClick={() => openHandoff(s.id)}>Hand off to another machine…</DropdownMenuItem>}
-        {onBringBack && <DropdownMenuItem onClick={onBringBack}>Bring branch back…</DropdownMenuItem>}
+        {handoff && (
+          <DropdownMenuItem onClick={() => openHandoff(s.id)}>
+            <MonitorUpIcon aria-hidden />
+            Hand off to another machine…
+          </DropdownMenuItem>
+        )}
+        {onBringBack && (
+          <DropdownMenuItem onClick={onBringBack}>
+            <GitMergeIcon aria-hidden />
+            Bring branch back…
+          </DropdownMenuItem>
+        )}
       </DropdownMenuContent>
     </DropdownMenu>
   );

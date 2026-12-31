@@ -13,15 +13,16 @@ services:
   desk:
     build: { context: ., dockerfile: Dockerfile.device }
     environment: { DEVICE_NAME: desk, PORT: "7000" }
-    volumes: ["./out/driver.js:/app/driver.js:ro", "desk-data:/data"]
+    volumes: ["./out/driver.js:/app/driver.js:ro", "desk-data:/data", "origin:/origin"]
     networks: { lan: { ipv4_address: 10.77.0.21 } }
     ports: ["17001:7000"]
   laptop:
     build: { context: ., dockerfile: Dockerfile.device }
     environment: { DEVICE_NAME: laptop, PORT: "7000" }
-    volumes: ["./out/driver.js:/app/driver.js:ro", "laptop-data:/data"]
+    volumes: ["./out/driver.js:/app/driver.js:ro", "laptop-data:/data", "origin:/origin"]
     networks: { lan: { ipv4_address: 10.77.0.22 } }
     ports: ["17002:7000"]
 volumes:
   desk-data: {}
   laptop-data: {}
+  origin: {}

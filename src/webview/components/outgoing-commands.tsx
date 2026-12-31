@@ -30,12 +30,14 @@ export function OutgoingCommands({ sessionId, deviceName, commands }: { sessionI
             {stuck && (
               <div className="flex flex-wrap items-center gap-1 pl-5">
                 {cmd.reason && <span className="min-w-0 flex-1 basis-40 wrap-break-word">{cmd.reason}</span>}
-                <Button variant="outline" size="xs" aria-label={`Retry: ${detail}`} onClick={() => post({ t: "retry-command", id: sessionId, commandId: cmd.id })}>
-                  Retry
-                </Button>
-                <Button variant="ghost" size="xs" aria-label={`Discard: ${detail}`} onClick={() => post({ t: "discard-command", id: sessionId, commandId: cmd.id })}>
-                  Discard
-                </Button>
+                <div className="ml-auto flex shrink-0 gap-1">
+                  <Button variant="outline" size="xs" aria-label={`Retry: ${detail}`} onClick={() => post({ t: "retry-command", id: sessionId, commandId: cmd.id })}>
+                    Retry
+                  </Button>
+                  <Button variant="ghost" size="xs" aria-label={`Discard: ${detail}`} onClick={() => post({ t: "discard-command", id: sessionId, commandId: cmd.id })}>
+                    Discard
+                  </Button>
+                </div>
               </div>
             )}
           </li>

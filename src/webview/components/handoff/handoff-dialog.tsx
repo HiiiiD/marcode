@@ -57,7 +57,7 @@ function Body({ session, panel }: { session: SessionSummary; panel: HandoffPanel
   return (
     <>
       <DialogHeader><DialogTitle className="pr-7 wrap-break-word">{view.title}</DialogTitle></DialogHeader>
-      <div className="flex min-h-0 flex-col gap-3 overflow-y-auto">
+      <div className="-mx-1 flex min-h-0 flex-col gap-3 overflow-y-auto px-1 py-0.5">
         {view.blocked && (
           <p role="alert" className="rounded-md border border-attention/40 bg-attention/10 px-2.5 py-2 text-xs text-foreground">{view.blocked}</p>
         )}
@@ -108,7 +108,7 @@ function Body({ session, panel }: { session: SessionSummary; panel: HandoffPanel
           </div>
         )}
       </div>
-      <DialogFooter className="flex-col sm:flex-row sm:justify-end">
+      <DialogFooter className="border-border">
         <DialogClose render={<Button variant="outline" size="sm" />}>Not now</DialogClose>
         <Button size="sm" disabled={view.action.disabled} onClick={act}>{view.action.label}</Button>
       </DialogFooter>

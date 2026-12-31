@@ -4,6 +4,7 @@ import { execFileSync } from 'node:child_process';
 import * as fs from 'node:fs/promises';
 import { createServer, type IncomingMessage } from 'node:http';
 import * as path from 'node:path';
+import { AccountCache } from '../../src/host/account-cache/account-cache';
 import { createHost, type HostHandle } from '../../src/host/create-host';
 import { configPath } from '../../src/host/config-file';
 import { defaultHostConfig } from '../../src/host/host-config';
@@ -17,6 +18,7 @@ import { SyncClient } from '../../src/sync/sync-client';
 
 const HOME = process.env.MARCODE_HOME ?? '/data/marcode';
 const REPO = process.env.REPO ?? '/data/repo';
+const ORIGIN = process.env.ORIGIN ?? '/origin/demo.git';
 const NAME = process.env.DEVICE_NAME ?? 'device';
 const PORT = Number(process.env.PORT ?? 7000);
 
@@ -24,21 +26,39 @@ let host: HostHandle | undefined;
 const sent: HostToWebview[] = [];
 const moves = new Map<string, MoveStatus[]>();
 
+const git = (cwd: string, ...args: string[]): string => execFileSync('git', ['-c', 'user.email=e2e@x', '-c', 'user.name=e2e', ...args], {
+  cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, GIT_AUTHOR_DATE: '2026-01-01T00:00:00Z', GIT_COMMITTER_DATE: '2026-01-01T00:00:00Z' },
+});
+
+/** A checkout of the one origin both devices share, a folder that reads like a GitHub address. */
 async function ensureRepo(): Promise<void> {
   if (await fs.stat(path.join(REPO, '.git')).then(() => true, () => false)) { return; }
+  const url = 'git@github.com:marcode-e2e/demo.git';
+  git('/', 'config', '--global', `url.${ORIGIN}.insteadOf`, url);
+  git('/', 'config', '--global', 'safe.directory', '*');
   await fs.mkdir(REPO, { recursive: true });
-  const git = (...args: string[]) => execFileSync('git', ['-c', 'user.email=e2e@x', '-c', 'user.name=e2e', ...args], { cwd: REPO, stdio: 'ignore' });
-  git('init', '-q', '-b', 'main');
-  git('remote', 'add', 'origin', 'git@github.com:marcode-e2e/demo.git');
-  git('commit', '-q', '--allow-empty', '-m', 'init');
-  // "Pushed" without a network: the upstream ref is HEAD, which is what the move check reads.
-  git('update-ref', 'refs/remotes/origin/main', 'HEAD');
-  git('branch', '--set-upstream-to=origin/main');
+  git(REPO, 'init', '-q', '-b', 'main');
+  git(REPO, 'remote', 'add', 'origin', url);
+  await fs.writeFile(path.join(REPO, 'README.md'), 'demo\n');
+  git(REPO, 'add', '-A');
+  // Fixed dates: both devices make the same commit, so whoever comes second pushes nothing.
+  git(REPO, 'commit', '-q', '-m', 'init');
+  if (!await fs.stat(path.join(ORIGIN, 'HEAD')).then(() => true, () => false)) { git('/', 'init', '-q', '--bare', '-b', 'main', ORIGIN); }
+  git(REPO, 'push', '-q', '-u', 'origin', 'main');
 }
+
+/** What a used machine already knows: which of its agents have models. */
+function knowModels(): void {
+  const cache = AccountCache.open(path.join(HOME, 'account.sqlite'));
+  cache.writeCatalog({ instance: 'fake', models: [{ id: 'fake-1', displayName: 'Fake 1' }], fetchedAt: 1 });
+  cache.close();
+}
+const setAccept = (acceptWork: boolean) => fs.writeFile(configPath(HOME), JSON.stringify({ enabledProviders: ['fake'], sync: { acceptWork } }));
 
 async function start(): Promise<void> {
   if (host) { return; }
   await ensureRepo();
+  knowModels();
   const config = defaultHostConfig();
   host = await createHost({
     workspaceDir: await resolveWorkspaceDir(HOME, REPO), hostKind: 'tui', workspaceRoots: () => [REPO],
@@ -86,7 +106,7 @@ const routes: Record<string, Handler> = {
   'POST /listen-only': async () => {
     await need().dispose();
     host = undefined;
-    await fs.writeFile(configPath(HOME), JSON.stringify({ sync: { acceptWork: true } }));
+    await setAccept(true);
     void runListener({ home: HOME, version: 'e2e', log: (l) => { console.log(`[listener] ${l}`); }, wake: () => start(), programChanged: async () => false });
     if (!await until(async () => (await listenerStatus(HOME)) !== undefined, 10_000)) { throw new Error('the listener did not start'); }
     return { ok: true };
@@ -123,11 +143,28 @@ const routes: Record<string, Handler> = {
     };
     return { id: s.state.id };
   },
-  'POST /accept': async (b) => { await fs.writeFile(configPath(HOME), JSON.stringify({ sync: { acceptWork: b.on === true } })); return { ok: true }; },
+  'POST /accept': async (b) => { await setAccept(b.on === true); return { ok: true }; },
+  // A session on a branch of its own with a commit nobody pushed and a file nobody committed.
+  'POST /unfinished': async (b) => {
+    const branch = String(b.branch);
+    git(REPO, 'checkout', '-q', '-B', branch, 'main');
+    await fs.writeFile(path.join(REPO, `${branch}.txt`), 'committed\n');
+    git(REPO, 'add', '-A');
+    git(REPO, 'commit', '-q', '-m', branch);
+    await fs.writeFile(path.join(REPO, 'loose.txt'), `${branch}\n`);
+    return routes['POST /session']({ text: `work on ${branch}` }, new URLSearchParams());
+  },
+  'POST /clean': async () => { git(REPO, 'checkout', '-q', 'main'); git(REPO, 'clean', '-fdq'); return { ok: true }; },
+  'GET /machines': async (_b, q) => (await need().manager.handoffs!.panel(q.get('id')!)),
+  'GET /tree': async (_b, q) => {
+    const cwd = q.get('id') ? need().manager.summaries().find((s) => s.id === q.get('id'))!.cwd : REPO;
+    return { cwd, head: git(cwd, 'log', '-1', '--format=%s').trim(), status: git(cwd, 'status', '--porcelain').trim() };
+  },
+  'GET /worktrees': async () => git(REPO, 'worktree', 'list').trim().split('\n').length,
   'POST /close': async (b) => { await need().manager.close(String(b.id)); return { ok: true }; },
   'POST /delete': async (b) => { await need().manager.remove(String(b.id)); return { ok: true }; },
   'GET /sessions': async () => need().manager.summaries().map((s) => ({
-    id: s.id, title: s.title, status: s.status, cwd: s.cwd, remote: s.remote, outgoing: s.outgoing, origin: s.origin, parentId: s.parentId,
+    id: s.id, title: s.title, status: s.status, cwd: s.cwd, remote: s.remote, outgoing: s.outgoing, handoff: s.handoff, finishedAt: s.finishedAt, origin: s.origin, parentId: s.parentId,
   })),
   'GET /items': async (_b, q) => {
     const id = q.get('id')!;
