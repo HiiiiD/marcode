@@ -19,7 +19,8 @@ import { buildSideChatDigest, SIDE_CHAT_HEADER } from './side-chat-digest';
 import { mergeRoster } from './roster-sync';
 import { clearRunState } from './run-state';
 import type { MoveService } from './sync/move-service';
-import type { RemoteSessions } from './sync/remote-sessions';
+import type { CommandSender } from './sync/command-sender';
+import { CLEARED_REMOTELY, type RemoteSessions } from './sync/remote-sessions';
 import type { OwnClaim, OwnerInfo, SessionOwnership } from './session-ownership';
 import { findPayload, type ResolvedBlock } from './session-refs';
 import { MOVE_ATTACHMENT_PREFIX, movableImages } from './transcript-images';
@@ -47,7 +48,7 @@ import type {
   Attachment, ChildRef, FileRef,
   ContextResult, HostToWebview, LayoutPreset, McpServerStatus, PaneLayout, PermissionMode, ProviderInfo, SessionId,
   SessionRef, SessionSnapshot, SessionState, SessionStatus, SessionSummary, StaleTree,
-  TranscriptItem, TranscriptPatch, TreeDiff, UnavailableProvider,
+  TranscriptItem, TranscriptPatch, TreeDiff, UnavailableProvider, OutgoingCommand,
 } from '../protocol/messages';
 import { withTimeout } from '../shared/with-timeout';
 import { McpService } from './mcp/mcp-service';
@@ -2592,7 +2593,11 @@ export class SessionManager implements SessionSink {
     try {
       const { adopt, update, drop, ceded } = await this.remote.sync(this.meta);
       for (const d of adopt) { this.meta.set(d.id, d); }
-      for (const d of update) { Object.assign(this.meta.get(d.id) as SessionState, d); }
+      for (const d of update) {
+        const mine = this.meta.get(d.id) as SessionState;
+        for (const key of CLEARED_REMOTELY) { delete mine[key]; }
+        Object.assign(mine, d);
+      }
       for (const id of drop) { await this.hide(id); this.meta.delete(id); }
       for (const c of ceded) { await this.cede(c.id, c.fork, this.remote); }
       if (adopt.length + update.length + drop.length + ceded.length > 0) { this.emit({ t: 'sessions-changed', sessions: this.summaries() }); }
@@ -2853,6 +2858,16 @@ export class SessionManager implements SessionSink {
       : item));
   }
 
+  remoteCommands?: CommandSender;
+  setRemoteCommands(sender: CommandSender): void { this.remoteCommands = sender; }
+
+  setOutgoing(id: SessionId, outgoing: OutgoingCommand[]): void {
+    const row = this.remoteRow(id);
+    if (!row) { return; }
+    if (outgoing.length > 0) { row.outgoing = outgoing; } else { delete row.outgoing; }
+    this.emit({ t: 'sessions-changed', sessions: this.summaries() });
+  }
+
   hasProvider(id: string): boolean { return this.providers.has(id); }
   providerOf(id: string): AgentProvider | undefined { return this.providers.get(id); }
 
@@ -2877,7 +2892,7 @@ export class SessionManager implements SessionSink {
     const provider = this.providers.get(input.state.providerId);
     if (!provider) { throw new Error(`Unknown provider: ${input.state.providerId}`); }
     // Its parked messages and open approvals belong to the device it came from, which may already have run them.
-    const { remote: _remote, queued: _queued, waitingOn: _waitingOn, ...state } = input.state;
+    const { remote: _remote, queued: _queued, waitingOn: _waitingOn, outgoing: _outgoing, ...state } = input.state;
     this.store.clearForeign(id);
     // Listed as this host's before the first write: the publisher only sends a session it can see is ours.
     this.meta.set(id, state as SessionState);

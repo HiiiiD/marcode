@@ -1,10 +1,13 @@
 import type { AgentProvider } from '../../providers/types';
-import type { SyncCredentials } from '../../sync/credentials';
+import { readCredentials, type SyncCredentials } from '../../sync/credentials';
 import { ownerKey } from '../../sync/owner-key';
 import { SyncClient } from '../../sync/sync-client';
 import type { SyncState } from '../../sync/sync-state';
+import { configPath, loadConfig } from '../config-file';
 import type { ProjectResolver } from '../project/project-resolver';
 import type { SessionManager } from '../session-manager';
+import { CommandExecutor } from './command-executor';
+import { CommandSender } from './command-sender';
 import { MoveResponder } from './move-responder';
 import { MoveService } from './move-service';
 import { RemoteSessions } from './remote-sessions';
@@ -15,8 +18,8 @@ import { ThreadPublisher } from './thread-publisher';
 export function wireMoves(deps: {
   manager: SessionManager; stores: { state: SyncState; mirrorRoot: string }; creds: SyncCredentials; home: string;
   sessions: SessionPublisher; providers: Map<string, AgentProvider>; projects: ProjectResolver; roots: () => string[];
-  excluded: string[]; takeOverAfterMinutes: number; pollMs?: number;
-}): { dispose(): void } {
+  excluded: string[]; takeOverAfterMinutes: number; pollMs?: number; reveal: (id: string) => Promise<void>;
+}): { dispose(): Promise<void> } {
   const { manager, stores, creds } = deps;
   const publishable = (id: string) => manager.publishableSession(id);
   manager.setRemoteSessions(new RemoteSessions({
@@ -40,5 +43,23 @@ export function wireMoves(deps: {
     manager, state: stores.state, home: deps.home, mirrorRoot: stores.mirrorRoot, roots: deps.roots, projects: deps.projects,
     takeOverAfterMs: deps.takeOverAfterMinutes * 60_000, ...(deps.pollMs !== undefined ? { pollMs: deps.pollMs } : {}),
   }));
-  return { dispose: () => { responder.dispose(); } };
+  const sender = new CommandSender({
+    mirrorRoot: stores.mirrorRoot, row: (id) => manager.remoteRow(id), changed: (id, outgoing) => { manager.setOutgoing(id, outgoing); },
+    push: async (record) => {
+      // Read again each time: another host may have taken over a rotated key since.
+      const current = await readCredentials(deps.home);
+      return current ? new SyncClient(current, { timeoutMs: 10_000 }).pushRecords([record]) : { ok: false, error: 'This device left sync.' };
+    },
+  });
+  manager.setRemoteCommands(sender);
+  const executor = new CommandExecutor({
+    manager, state: stores.state, sessions: deps.sessions, mirrorRoot: stores.mirrorRoot, deviceName: creds.deviceName, excluded: deps.excluded,
+    reveal: deps.reveal, ...(deps.pollMs !== undefined ? { pollMs: deps.pollMs } : {}),
+    settings: async () => {
+      const { config, unreadable } = await loadConfig(configPath(deps.home));
+      return unreadable ? { acceptWork: false, allowBypass: false } : config.sync;
+    },
+  });
+  executor.start();
+  return { dispose: async () => { sender.dispose(); responder.dispose(); await executor.dispose(); } };
 }

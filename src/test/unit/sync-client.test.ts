@@ -1,4 +1,5 @@
 import * as assert from 'node:assert';
+import * as net from 'node:net';
 import { randomBytes } from 'node:crypto';
 import * as fs from 'node:fs/promises';
 import * as os from 'node:os';
@@ -236,6 +237,25 @@ const fakeCreds = (server: string): SyncCredentials => ({
 });
 
 suite('SyncClient against a hostile or broken server', () => {
+  test('a push says when nothing can have reached the server, and not when something might have', async () => {
+    const r = await rig();
+    const { credentials } = await enrolled(r);
+    const closed = net.createServer();
+    await new Promise<void>((done) => { closed.listen(0, '127.0.0.1', done); });
+    const { port } = closed.address() as net.AddressInfo;
+    await new Promise((done) => { closed.close(done); });
+    const at = async (server: string, opts = {}) => {
+      const result = await new SyncClient({ ...credentials, server }, opts).pushRecords([{ recordId: 'a'.repeat(32), payload: {} }]);
+      return result.ok ? 'ok' : result.notSent === true;
+    };
+    assert.strictEqual(await at(`http://127.0.0.1:${port}`), true);
+    const refused = () => Promise.reject(Object.assign(new TypeError('fetch failed'), { cause: { code: 'ECONNREFUSED' } }));
+    let calls = 0;
+    // The first attempt connected and lost its answer; the ones after it could not connect.
+    const mixed = () => (calls++ === 0 ? Promise.reject(Object.assign(new TypeError('fetch failed'), { cause: { code: 'UND_ERR_SOCKET' } })) : refused());
+    assert.strictEqual(await at('http://127.0.0.1:9', { fetch: mixed }), false);
+  });
+
   test('an old sealed key relabelled as a new epoch is not adopted', async () => {
     const r = await rig();
     const a = await enrolled(r);

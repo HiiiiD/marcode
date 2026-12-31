@@ -21,6 +21,8 @@ function describeInbound(m: WebviewToHost): string {
     case 'send': return 'send';
     case 'interrupt': return 'interrupt';
     case 'cancel-queued': return 'cancel-queued';
+    case 'retry-command': return 'retry-command';
+    case 'discard-command': return 'discard-command';
     case 'set-effort': return 'set-effort';
     case 'set-permission-mode': return 'set-permission-mode';
     case 'set-include-context': return 'set-include-context';

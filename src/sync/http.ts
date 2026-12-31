@@ -1,7 +1,16 @@
-export type Reply = { ok: true; status: number; json: Record<string, unknown> } | { ok: false; error: string };
+export type Reply = { ok: true; status: number; json: Record<string, unknown> } | { ok: false; error: string; /** No connection was ever made, so the server cannot have it. */ notSent?: true };
 
 export const REQUEST_TIMEOUT_MS = 30_000;
 export const REVOKED_ERROR = 'This device was revoked or is unknown to the sync server.';
+
+// Where the code sits depends on the runtime: on `cause` in Node, on the error itself in Bun.
+const NEVER_CONNECTED = new Set([
+  'ECONNREFUSED', 'ConnectionRefused', 'ENOTFOUND', 'EAI_AGAIN', 'EHOSTUNREACH', 'ENETUNREACH', 'UND_ERR_CONNECT_TIMEOUT',
+]);
+function neverConnected(err: unknown): boolean {
+  const { code, cause } = err as { code?: unknown; cause?: { code?: unknown } };
+  return NEVER_CONNECTED.has(String(cause?.code ?? code));
+}
 
 /** One JSON request to the sync server. Never throws: a network failure, a timeout or an error status is a `Reply`. */
 export async function request(
@@ -19,7 +28,7 @@ export async function request(
     });
     text = await res.text();
   } catch (err) {
-    return { ok: false, error: `Cannot reach ${server}: ${err instanceof Error ? err.message : String(err)}` };
+    return { ok: false, error: `Cannot reach ${server}: ${err instanceof Error ? err.message : String(err)}`, ...(neverConnected(err) ? { notSent: true as const } : {}) };
   }
   let json: Record<string, unknown> = {};
   try { json = text ? JSON.parse(text) as Record<string, unknown> : {}; } catch { /* a non-JSON error page */ }

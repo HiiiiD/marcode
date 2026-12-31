@@ -1,3 +1,4 @@
+import { openRequests } from './sync/remote-route';
 import { TITLE_MAX } from '../shared/title-max';
 import { resolve } from 'node:path';
 import type {
@@ -1009,8 +1010,9 @@ export class AgentSession {
     const { items, hasMore } = await this.store.tail(this._state.id);
     return {
       ...this._state, items: items.map((i) => this.withBufferedChildren(i)), hasMore,
-      pending: [...this.pending.values()],
-      pendingQuestions: [...this.pendingQuestions.values()],
+      ...(this._state.remote
+        ? openRequests(items, this._state.status)
+        : { pending: [...this.pending.values()], pendingQuestions: [...this.pendingQuestions.values()] }),
       invocables: this.invocableEntries,
       mcpServers: this.mcpServers,
       pendingAttachments: this.pendingAttachments,

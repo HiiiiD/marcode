@@ -3,6 +3,7 @@ import * as path from 'path';
 import { focusSession } from './focus-session';
 import { openOwned } from './open-owned';
 import { refToolImages } from './tool-images';
+import { remoteCommand } from './sync/remote-route';
 import type { SessionManager } from './session-manager';
 import type { AgentSession } from './agent-session';
 import { MAX_PENDING, type AttachmentStore } from './attachment-store';
@@ -192,11 +193,23 @@ export class MessageRouter {
     }
   }
 
+  /** Another device's session takes commands, never a call on this host's dormant copy of it. */
+  private routeRemote(msg: Extract<WebviewToHost, { id: SessionId }>): boolean {
+    const command = remoteCommand(msg);
+    if (command === undefined) { return false; }
+    if (command === 'no-files') {
+      this.emit({ t: 'attachments-rejected', id: msg.id, reasons: ["Files can't be sent to a session on another device."] });
+    } else if (command !== 'ignored') { this.manager.remoteCommands?.send(msg.id, command); }
+    return true;
+  }
+
   private async route(msg: WebviewToHost): Promise<void> {
     if (!isWireMessage(msg)) {
       console.error('[mar-code] message-router: dropping malformed message', msg);
       return;
     }
+
+    if ('id' in msg && this.manager.isRemote(msg.id) && this.routeRemote(msg)) { return; }
 
     switch (msg.t) {
       case 'ready': {
@@ -386,6 +399,14 @@ export class MessageRouter {
 
       case 'interrupt':
         await this.manager.get(msg.id)?.interrupt();
+        return;
+
+      case 'retry-command':
+        this.manager.remoteCommands?.retry(msg.id, msg.commandId);
+        return;
+
+      case 'discard-command':
+        this.manager.remoteCommands?.discard(msg.id, msg.commandId);
         return;
 
       // No `reopen`: only a live session can be holding a parked message.
@@ -911,7 +932,7 @@ const KNOWN_MESSAGE_TAGS = new Set<WebviewToHost['t']>([
   'sync-open', 'sync-refresh', 'sync-setup', 'sync-join', 'sync-pair', 'sync-revoke', 'sync-leave', 'sync-forget', 'sync-project', 'sync-accept-work',
   'request-move-panel', 'move-session', 'take-over-session',
   'ready', 'create-session', 'set-visible', 'set-layout', 'close-session',
-  'delete-session', 'replace-session', 'save-preset', 'delete-preset', 'send', 'interrupt', 'cancel-queued',
+  'delete-session', 'replace-session', 'save-preset', 'delete-preset', 'send', 'interrupt', 'cancel-queued', 'retry-command', 'discard-command',
   'set-effort', 'set-permission-mode', 'rename-session',
   'set-model', 'permission-decision', 'question-answer', 'load-more',
   'answer-relocation', 'cancel-relocation', 'fork-session', 'start-side-chat', 'close-side-chat', 'promote-side-chat', 'merge-side-chat',

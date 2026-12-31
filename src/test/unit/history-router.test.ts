@@ -5,6 +5,7 @@ import type { HostToWebview } from '../../protocol/messages';
 function routerWith(estimate = { sessions: 2, approxInputTokens: 6000 }) {
   const calls: string[] = [];
   const manager = {
+    isRemote: () => false,
     setPinned: (id: string, pinned: boolean) => { calls.push(`setPinned:${id}:${pinned}`); },
     markSeen: (id: string) => { calls.push(`markSeen:${id}`); },
     setDraft: (id: string, text: string) => { calls.push(`setDraft:${id}:${text}`); },

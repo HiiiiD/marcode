@@ -1,9 +1,10 @@
 import * as path from 'node:path';
-import type { SessionId, SessionState, TranscriptPatch } from '../../protocol/messages';
+import type { RemoteReach, SessionId, SessionState, TranscriptPatch } from '../../protocol/messages';
 import { ForeignTail } from '../foreign-tail';
 import { TranscriptStore } from '../transcript-store';
 import type { SyncState } from '../../sync/sync-state';
-import { mirrorStoreDir, readOwners, readRemoteRoster, type RemoteRow } from './remote-roster';
+import type { MachineInfo } from '../../sync/machine-records';
+import { type DevicePresence, mirrorStoreDir, readMachines, readOwners, readRemoteRoster, type RemoteRow } from './remote-roster';
 
 export interface RemoteSessionsDeps {
   root: string;
@@ -13,8 +14,20 @@ export interface RemoteSessionsDeps {
   owners?: { key: (sessionId: string) => string | undefined; self: { deviceId: string; deviceName: string }; sync: SyncState };
 }
 
+/** Published fields that go away again: a row that no longer has one must lose it here too. */
+export const CLEARED_REMOTELY = ['waitingOn', 'queued'] as const;
+
+function reachOf(device: DevicePresence | undefined, machine: MachineInfo | undefined): RemoteReach {
+  if (device?.online !== true) { return 'offline'; }
+  if (device.newerFormat || !machine?.commands) { return 'old'; }
+  return machine.acceptsWork ? 'ok' : 'closed';
+}
+
 /** A local session another device now owns. `fork`: this device holds content the new owner never got. */
 export interface Ceded { id: SessionId; fork: boolean }
+
+const changed = (mine: SessionState, next: SessionState): boolean =>
+  CLEARED_REMOTELY.some((k) => mine[k] !== undefined && next[k] === undefined) || JSON.stringify(mine) !== JSON.stringify({ ...mine, ...next });
 
 /** Other devices' sessions of this window's projects, as roster rows over the machine-wide mirror. */
 export class RemoteSessions {
@@ -24,8 +37,8 @@ export class RemoteSessions {
 
   /** Rows to adopt, update or drop; an id this host already holds as a local session is never touched. */
   async sync(meta: Map<SessionId, SessionState>): Promise<{ adopt: SessionState[]; update: SessionState[]; drop: SessionId[]; ceded: Ceded[] }> {
-    const [{ rows: all, devices, unreadable }, projects, owners] = await Promise.all([
-      readRemoteRoster(this.deps.root), this.deps.windowProjects(), this.deps.owners ? readOwners(this.deps.root) : Promise.resolve(new Map()),
+    const [{ rows: all, devices, unreadable }, machines, projects, owners] = await Promise.all([
+      readRemoteRoster(this.deps.root), readMachines(this.deps.root), this.deps.windowProjects(), this.deps.owners ? readOwners(this.deps.root) : Promise.resolve(new Map()),
     ]);
     const ownerOf = (id: string) => { const k = this.deps.owners?.key(id); return k ? owners.get(k) : undefined; };
     const rows = this.ownersCopies(all, ownerOf);
@@ -58,13 +71,14 @@ export class RemoteSessions {
         // An offline owner runs nothing: its last mirrored "running" is a stale word.
         status: online ? row.state.status : 'idle',
         remote: {
-          deviceId: row.deviceId, deviceName: device?.name ?? row.deviceId, online, lastSeenAt: device?.lastSeenAt ?? 0, relCwd: row.relCwd,
+          deviceId: row.deviceId, deviceName: device?.name ?? row.deviceId, online, reach: reachOf(device, machines[row.deviceId]), lastSeenAt: device?.lastSeenAt ?? 0, relCwd: row.relCwd,
           ...(row.branch ? { branch: row.branch } : {}), ...(row.gap ? { gap: true as const } : {}),
           ...(device?.newerFormat ? { newerFormat: true as const } : {}),
         },
       };
+      if (!online) { delete next.waitingOn; }
       seen.add(next.id);
-      if (!mine) { adopt.push(next); } else if (JSON.stringify(mine) !== JSON.stringify({ ...mine, ...next })) { update.push(next); }
+      if (!mine) { adopt.push(next); } else if (changed(mine, next)) { update.push(next); }
     }
     const drop = [...meta.values()].filter((s) => s.remote && !seen.has(s.id) && !unsure(s.remote.deviceId)).map((s) => s.id);
     return { adopt, update, drop, ceded };
