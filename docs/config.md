@@ -8,6 +8,12 @@ Which agent providers this window registers. A provider left out is not probed a
 
 Default: `["claude","codex","opencode2"]`
 
+## `claudePath`
+
+The Claude Code executable the default Claude provider runs, in VS Code and in the terminal. Empty uses the one bundled with the VS Code extension, or, in the standalone `marcode` program, which bundles none, the `claude` installed on this machine. A provider instance sets its own with `binPath`.
+
+Default: empty
+
 ## `providerInstances`
 
 Extra named instances of an existing provider kind — e.g. a second Claude account, or an OpenCode instance pointed at a different config/provider. Non-secret only; secrets stay in OS env vars referenced by `envMap`. Takes effect after a window reload.
@@ -138,7 +144,7 @@ Default: `10`
 
 ## `update.auto`
 
-Let a released `marcode` program install new releases on its own (see [tui.md](tui.md)). It does not affect the VS Code extension, which VS Code updates. `marcode update` works either way.
+Let a released `marcode` program install new releases on its own, up to the VS Code extension's version (see [tui.md](tui.md)). It does not affect the VS Code extension, which VS Code updates. `marcode update` works either way.
 
 Default: `true`
 

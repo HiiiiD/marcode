@@ -15,6 +15,7 @@ export interface HostConfig {
   enabledProviders: string[];
   providerInstances: unknown;
   systemPrompts: unknown;
+  claudePath?: string;
   codexPath?: string;
   opencodePath?: string;
   opencode2Path?: string;
@@ -92,6 +93,7 @@ export function parseHostConfig(raw: unknown): { config: HostConfig; warnings: s
   }
   config.providerInstances = raw.providerInstances;
   config.systemPrompts = raw.systemPrompts;
+  if (typeof raw.claudePath === 'string' && raw.claudePath !== '') { config.claudePath = raw.claudePath; }
   if (typeof raw.codexPath === 'string' && raw.codexPath !== '') { config.codexPath = raw.codexPath; }
   if (typeof raw.opencodePath === 'string' && raw.opencodePath !== '') { config.opencodePath = raw.opencodePath; }
   if (typeof raw.opencode2Path === 'string' && raw.opencode2Path !== '') { config.opencode2Path = raw.opencode2Path; }

@@ -4,6 +4,7 @@ import * as fs from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { defaultHostConfig, parseHostConfig, reloadSignature } from '../../host/host-config';
+import { recordExtensionVersion } from '../../host/extension-version';
 import { parseArgs } from '../../tui/cli';
 import { maybeUpdateInBackground, runUpdate, startsUpdateCheck } from '../../tui/self-update/background';
 import { assetName } from '../../tui/self-update/release';
@@ -54,6 +55,22 @@ suite('self-update', () => {
       requested = [];
       assert.deepStrictEqual(await selfUpdate(deps({ latest })), { kind: 'current', version: '1.0.0' });
       assert.deepStrictEqual(requested, ['/latest']);
+    }
+  });
+  test('it follows the extension, never past it', async () => {
+    await recordExtensionVersion(dir, '1.0.0');
+    assert.deepStrictEqual(await selfUpdate(deps({ latest: '1.2.0' })), { kind: 'current', version: '1.0.0', heldBack: '1.2.0' });
+    assert.deepStrictEqual(requested, ['/latest']);
+    await recordExtensionVersion(dir, '1.1.0');
+    assert.deepStrictEqual(await selfUpdate(deps({ latest: '1.2.0' })), { kind: 'updated', version: '1.1.0' });
+    assert.strictEqual(requested.includes('/download/v1.1.0/marcode-tui-linux-x64'), true);
+  });
+  test('an extension ahead of the release page, unused for long, or not a release does not matter', async () => {
+    const DAY = 24 * 60 * 60_000;
+    for (const [version, seenAt] of [['1.3.0', Date.now()], ['1.0.0', Date.now() - 31 * DAY], ['1.0.0-dev', Date.now()]] as const) {
+      await fs.writeFile(exe, 'old program');
+      await recordExtensionVersion(dir, version, seenAt);
+      assert.deepStrictEqual(await selfUpdate(deps()), { kind: 'updated', version: '1.1.0' }, version);
     }
   });
   test('a wrong checksum, a wrong version or a broken program keeps the old one', async () => {
@@ -148,6 +165,12 @@ suite('self-update', () => {
     await runUpdate(true, dir, silent, deps());
     assert.strictEqual(await takeUpdateNotice(dir), 'marcode was updated to 1.1.0');
     assert.strictEqual(await takeUpdateNotice(dir), undefined);
+  });
+  test('marcode update explains a release it holds back', async () => {
+    await recordExtensionVersion(dir, '1.0.0');
+    const out: string[] = [];
+    assert.strictEqual(await runUpdate(false, dir, { out: (l) => out.push(l), err: (l) => out.push(l) }, deps()), 0);
+    assert.strictEqual(out[0].startsWith('Staying on 1.0.0: 1.1.0 is out'), true);
   });
   test('being offline is not worth a notice', async () => {
     await runUpdate(true, dir, { out: () => {}, err: () => {} }, deps({ fetch: async () => { throw new Error('offline'); } }));

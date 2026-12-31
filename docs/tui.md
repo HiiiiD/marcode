@@ -143,12 +143,21 @@ hours, a command you run starts a detached check. If there is a newer release it
 the release's `SHA256SUMS`, runs it once with `--version`, and only then swaps it in with a rename. The next launch uses it
 and says so. Whatever is running keeps the version it started with; an idle daemon is replaced by the next `marcode`.
 
+It never moves past the VS Code extension: both use the same daemon, and an extension older than its daemon may be refused
+by it. The extension records its version in `~/.marcode/extension.json` when a window opens, and `marcode` updates to that
+version at most. With no record from the last 30 days it follows the latest release. `marcode update` says when it is
+holding a release back.
+
 If anything fails the old program stays, and the next launch says why. A program in a folder you cannot write to is never
 updated. Set `update.auto` to `false` in `config.json` to turn this off; `marcode update` still works. Programs you build
 yourself never update.
 
 ## Runtime and limits
 
+- Claude sessions need [Claude Code](https://code.claude.com/docs/en/setup) installed: unlike the VS Code extension, the
+  standalone program does not bundle it. It uses `claude` from `PATH`, then `~/.local/bin`, `/opt/homebrew/bin` and
+  `/usr/local/bin`. `claudePath` in
+  `config.json` picks another one.
 - OpenTUI needs Bun >= 1.3 (or Node >= 26.4 with `--experimental-ffi`). The extension stays on Node 22;
   the TUI is a separate Bun/ESM build, and `bin/marcode` embeds Bun, the native library and the
   tree-sitter assets.

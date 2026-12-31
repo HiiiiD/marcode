@@ -2,6 +2,7 @@ import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import * as fs from 'node:fs/promises';
 import { promisify } from 'node:util';
+import { recentExtensionVersion } from '../../host/extension-version';
 import { APP_VERSION } from '../../shared/app-version';
 import { assetName, expectedHash, isNewerRelease, latestVersion, openDownload, type FetchFn } from './release';
 import { stagedPath, swapExecutable, sweepLeftovers } from './swap';
@@ -26,7 +27,8 @@ export interface UpdateDeps {
 export type UpdateResult =
   | { kind: 'unsupported' }
   | { kind: 'in-progress' }
-  | { kind: 'current'; version: string }
+  /** `heldBack` is a newer release the VS Code extension has not reached yet. */
+  | { kind: 'current'; version: string; heldBack?: string }
   | { kind: 'updated'; version: string }
   /** `version` is set once a newer release is known, so the failure is worth telling the user about. */
   | { kind: 'failed'; reason: string; version?: string };
@@ -56,7 +58,7 @@ async function downloadTo(file: string, chunks: AsyncIterable<Uint8Array>): Prom
   return hash.digest('hex');
 }
 
-/** Replaces this executable with the latest release. Never rejects; on any failure the old one is left in place. */
+/** Replaces this executable with the latest release, or the VS Code extension's version when that is older. Never rejects; on any failure the old one is left in place. */
 export async function selfUpdate(deps: UpdateDeps): Promise<UpdateResult> {
   const {
     home, base = RELEASE_URL, version: mine = APP_VERSION, execPath = process.execPath,
@@ -72,9 +74,14 @@ export async function selfUpdate(deps: UpdateDeps): Promise<UpdateResult> {
     if (!release) { return { kind: 'in-progress' }; }
     exe = await fs.realpath(execPath);
     await sweepLeftovers(exe);
-    const found = await latestVersion(base, fetchFn);
-    if (!isNewerRelease(found, mine)) { return { kind: 'current', version: mine }; }
-    latest = found;
+    const newest = await latestVersion(base, fetchFn);
+    // Both share one daemon per workspace, and an extension must not end up behind it.
+    const extension = await recentExtensionVersion(home);
+    const target = extension && isNewerRelease(newest, extension) ? extension : newest;
+    if (!isNewerRelease(target, mine)) {
+      return { kind: 'current', version: mine, ...(isNewerRelease(newest, mine) ? { heldBack: newest } : {}) };
+    }
+    latest = target;
 
     const asset = assetName(platform, arch);
     const expected = await expectedHash(base, latest, asset, fetchFn);

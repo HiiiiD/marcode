@@ -2,6 +2,7 @@ import { execFile } from 'node:child_process';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { projectKeysFor, readJsonMembers, removeJsonMember, setJsonMember } from '../../shared/jsonc-config';
+import { bundledClaudeCli } from './cli-path';
 import type {
   McpCapabilities, McpConfigStore, McpLocation, McpRemovableOrigin, McpScope, McpServerSpec, McpTarget,
 } from '../types';
@@ -15,17 +16,6 @@ const defaultExec: ExecCli = (file, args, opts) => new Promise((resolve, reject)
     if (err) { reject(Object.assign(err, { stderr })); } else { resolve({ stdout, stderr }); }
   });
 });
-
-/** The CLI the SDK itself spawns — shipped beside it as a per-platform package. */
-export function bundledClaudeCli(): string | undefined {
-  try {
-    const sdkDir = path.dirname(require.resolve('@anthropic-ai/claude-agent-sdk'));
-    const exe = process.platform === 'win32' ? 'claude.exe' : 'claude';
-    return path.join(sdkDir, '..', `claude-agent-sdk-${process.platform}-${process.arch}`, exe);
-  } catch {
-    return undefined;
-  }
-}
 
 export function toClaudeJson(spec: McpServerSpec): Record<string, unknown> {
   return spec.transport === 'stdio'
@@ -64,7 +54,7 @@ export class ClaudeMcpConfig implements McpConfigStore {
 
   constructor(opts: { env?: NodeJS.ProcessEnv; cliPath?: () => string | undefined; exec?: ExecCli } = {}) {
     this.env = opts.env ?? process.env;
-    this.cliPath = opts.cliPath ?? bundledClaudeCli;
+    this.cliPath = opts.cliPath ?? (() => bundledClaudeCli());
     this.exec = opts.exec ?? defaultExec;
   }
 

@@ -54,7 +54,11 @@ export async function runUpdate(
   }
   switch (result.kind) {
     case 'updated': io.out(`Updated to ${result.version}`); return 0;
-    case 'current': io.out(`Already up to date (${result.version})`); return 0;
+    case 'current':
+      io.out(result.heldBack
+        ? `Staying on ${result.version}: ${result.heldBack} is out, but your VS Code extension is older. Update the extension first.`
+        : `Already up to date (${result.version})`);
+      return 0;
     case 'in-progress': io.out('Another update is already running'); return 0;
     case 'unsupported': io.err('marcode: this build was not made by a release, so it cannot update itself'); return 1;
     case 'failed': io.err(`marcode: could not update: ${result.reason}`); return 1;

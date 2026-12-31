@@ -2,6 +2,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import * as vscode from 'vscode';
 import { spawnDetached } from '../daemon-client/spawn-daemon';
+import { APP_VERSION } from '../shared/app-version';
 import { themeToCss } from '../shared/theme-css';
 import { densityToCss } from '../shared/transcript-density';
 import { reloadSignature } from './host-config';
@@ -13,6 +14,7 @@ import { configPath, favoriteModelsSource, loadConfig, seedConfigFileSafely, wat
 import { defaultCwdOf } from './default-cwd';
 import { registerDiffContentProvider } from './diff-content-provider';
 import { EditorContextTracker } from './editor-context-tracker';
+import { recordExtensionVersion } from './extension-version';
 import { FleetPanel, FLEET_VIEW_TYPE } from './fleet-panel';
 import { HistoryPanel, HISTORY_VIEW_TYPE } from './history-panel';
 import { openHostConnection } from './host-connection';
@@ -41,6 +43,11 @@ export async function activateExtension(context: vscode.ExtensionContext): Promi
   const configFile = configPath(home);
   const seeded = await seedConfigFileSafely(configFile, legacySettings());
   if (seeded.warning) { void vscode.window.showWarningMessage(seeded.warning); }
+  if (context.extensionMode === vscode.ExtensionMode.Production) {
+    void recordExtensionVersion(home, APP_VERSION).catch((err: unknown) => {
+      console.error('[mar-code] could not record the extension version', err);
+    });
+  }
   const { config, warnings: configWarnings } = await loadConfig(configFile);
   for (const warning of configWarnings) { void vscode.window.showWarningMessage(warning); }
 

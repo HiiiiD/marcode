@@ -48,6 +48,12 @@ suite('host-config', () => {
     assert.strictEqual(warnings.some((w) => w.includes('cluade')), true);
   });
 
+  test('claudePath is read like the other binary paths, and replaces a running daemon', () => {
+    const { config } = parseHostConfig({ claudePath: '/x/claude' });
+    assert.strictEqual(config.claudePath, '/x/claude');
+    assert.strictEqual(parseHostConfig({ claudePath: '' }).config.claudePath, undefined);
+    assert.notStrictEqual(reloadSignature(config), reloadSignature(defaultHostConfig()));
+  });
   test('opencode2Path is read like the other binary paths', () => {
     assert.strictEqual(parseHostConfig({ opencode2Path: '/x' }).config.opencode2Path, '/x');
     assert.strictEqual(parseHostConfig({ opencode2Path: '' }).config.opencode2Path, undefined);

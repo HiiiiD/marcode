@@ -146,7 +146,8 @@ import { toPermissionMeta, toQuestionSpecs, toSdkAnswers } from './map-questions
 import { toToolCall } from './map-tools';
 import { redactSecrets } from '../redact';
 import { anchorFor } from './fork-anchor';
-import { bundledClaudeCli, ClaudeMcpConfig } from './mcp-config';
+import { bundledClaudeCli, claudeCliOverride } from './cli-path';
+import { ClaudeMcpConfig } from './mcp-config';
 import { toMcpStatuses, type SdkMcpStatusLike } from './mcp-status';
 import { lifecycleDebug } from '../../shared/lifecycle-debug';
 
@@ -162,7 +163,9 @@ import { lifecycleDebug } from '../../shared/lifecycle-debug';
  */
 function unavailableReason(err: unknown): string {
   const raw = errorMessage(err);
-  if (/executable not found|ENOENT/i.test(raw)) { return 'Claude Code CLI not found.'; }
+  if (/executable not found|Native CLI binary .* not found|ENOENT/i.test(raw)) {
+    return 'Claude Code CLI not found. Install Claude Code, or set claudePath in config.json.';
+  }
   return authFailureReason(raw) ?? raw;
 }
 
@@ -351,7 +354,7 @@ export class ClaudeProvider implements AgentProvider {
     this.pathToClaudeCodeExecutable = instance?.pathToClaudeCodeExecutable;
     this.mcpConfig = new ClaudeMcpConfig({
       env: this.env,
-      cliPath: () => this.pathToClaudeCodeExecutable ?? bundledClaudeCli(),
+      cliPath: () => this.cliOverride() ?? bundledClaudeCli(),
     });
     this.loginKind = instance?.loginKind;
     this.execVersion = instance?.execVersion;
@@ -360,6 +363,11 @@ export class ClaudeProvider implements AgentProvider {
   }
 
   listModels(): ModelInfo[] { return this.models; }
+
+  /** Looked up per use, so installing Claude Code is picked up by the next probe. */
+  private cliOverride(): string | undefined {
+    return claudeCliOverride(this.pathToClaudeCodeExecutable, this.env ?? process.env);
+  }
 
   async moveThread(args: MoveThreadArgs): Promise<MoveThreadResult | false> {
     const ok = await copySessionFile(sessionsRoot(this.env), args.from, args.to, args.resumeToken);
@@ -490,12 +498,13 @@ export class ClaudeProvider implements AgentProvider {
     // servers connect after init, and a closed stream ends the query first).
     const prompts = new Channel<SDKUserMessage>();
     if (!keepOpen) { prompts.close(); }
+    const cli = this.cliOverride();
     const probe = query({
       prompt: prompts,
       options: {
         cwd,
         ...(this.runEnv ? { env: this.runEnv } : {}),
-        ...(this.pathToClaudeCodeExecutable ? { pathToClaudeCodeExecutable: this.pathToClaudeCodeExecutable } : {}),
+        ...(cli ? { pathToClaudeCodeExecutable: cli } : {}),
       },
     });
     try {
@@ -642,6 +651,7 @@ export class ClaudeProvider implements AgentProvider {
       // in. An id the catalog does not list keeps whatever it was given — the
       // CLI is the authority on models this build has never heard of.
       const effort = resolveEffort(findModel(this.listModels(), pendingModel), pendingEffort);
+      const cli = this.cliOverride();
       // The SDK's own `EffortLevel` (sdk.d.ts) predates 'ultra' and has no
       // reason to grow it, so the cast below bridges our now-wider shared
       // union to the SDK's narrower one. It is safe when `resolveEffort`
@@ -674,7 +684,7 @@ export class ClaudeProvider implements AgentProvider {
             : { type: 'preset' as const, ...this.systemPrompt },
         } : {}),
         ...(this.runEnv ? { env: this.runEnv } : {}),
-        ...(this.pathToClaudeCodeExecutable ? { pathToClaudeCodeExecutable: this.pathToClaudeCodeExecutable } : {}),
+        ...(cli ? { pathToClaudeCodeExecutable: cli } : {}),
         ...(effort !== undefined ? { effort: effort as SdkEffortLevel } : {}),
         ...(isBypassMode ? { allowDangerouslySkipPermissions: true } : {}),
         // An internal run (the digest summarizer) must not inherit the user's hooks, plugins,
