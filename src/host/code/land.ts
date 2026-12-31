@@ -2,17 +2,10 @@ import { randomBytes } from 'node:crypto';
 import * as fs from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
+import type { Landing } from '../../sync/move-journal';
 import type { CodeInfo } from '../../sync/move-records';
 import { fetchOrigin, runGit } from './run-git';
 
-/** Everything a landing changed, so it can be taken back: written down before each change, not after. */
-export interface Landing {
-  mainRoot: string; root: string; ref: string; head: string;
-  branch?: string;
-  created?: true;
-  /** The branch was here, behind; this is where it was. */
-  movedFrom?: string;
-}
 export type Landed = { ok: true; landing: Landing; renamed: boolean } | { ok: false; reason: string };
 
 const heads = (branch: string): string => `refs/heads/${branch}`;

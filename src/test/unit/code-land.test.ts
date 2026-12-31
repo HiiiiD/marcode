@@ -2,8 +2,9 @@ import * as assert from 'node:assert';
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 import { suite, test } from 'mocha';
-import { landCode, type Landing, undoLanding } from '../../host/code/land';
+import { landCode, undoLanding } from '../../host/code/land';
 import { takeSnapshot } from '../../host/code/snapshot';
+import type { Landing } from '../../sync/move-journal';
 import { gitIn, originAndClones, tmpDir } from '../fixtures/git-repos';
 
 const all = (dir: string) => gitIn(dir)('for-each-ref', '--format=%(refname) %(objectname)');

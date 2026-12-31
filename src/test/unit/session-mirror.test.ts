@@ -184,8 +184,11 @@ suite('SessionMirror', () => {
     const r = await rig();
     await r.mirror.applyMove('devB', { type: 'move-request', v: 1, sessionId: 's1', requestId: 'q1', to: 'devB', cancelTurn: false });
     await r.mirror.applyMove('devA', { type: 'move-reply', v: 1, sessionId: 's1', requestId: 'q1', ok: true, lastRev: 3 });
+    await r.mirror.applyMove('devB', { type: 'move-abort', v: 1, sessionId: 's1', requestId: 'q1', reason: 'gave up' });
     const inbox = await readInbox(r.root);
-    assert.deepStrictEqual(inbox.map((m) => [m.from, m.payload.type]).sort(), [['devA', 'move-reply'], ['devB', 'move-request']]);
+    assert.deepStrictEqual(inbox.map((m) => [m.from, m.payload.type]).sort(), [['devA', 'move-reply'], ['devB', 'move-abort'], ['devB', 'move-request']]);
+    await removeInbox(r.root, 'q1', ['request', 'reply']);
+    assert.deepStrictEqual((await readInbox(r.root)).map((m) => m.payload.type), ['move-abort']);
     await removeInbox(r.root, 'q1');
     assert.deepStrictEqual(await readInbox(r.root), []);
   });

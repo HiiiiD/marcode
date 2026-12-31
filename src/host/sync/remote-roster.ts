@@ -1,7 +1,7 @@
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 import type { OwnerRecord } from '../../sync/api-types';
-import { assemble, MOVE_REQUEST_TTL_MS, type MoveReplyPayload, type MoveRequestPayload } from '../../sync/move-records';
+import { assemble, MOVE_REQUEST_TTL_MS, type MoveAbortPayload, type MoveReplyPayload, type MoveRequestPayload } from '../../sync/move-records';
 import type { MachineInfo } from '../../sync/machine-records';
 import type { PublishedState } from '../../sync/session-records';
 
@@ -17,7 +17,7 @@ export const OWNERS_FILE = 'owners.json';
 export const MACHINES_FILE = 'machines.json';
 export const INBOX_DIR = 'inbox';
 
-export interface InboxMessage { from: string; payload: MoveRequestPayload | MoveReplyPayload }
+export interface InboxMessage { from: string; payload: MoveRequestPayload | MoveReplyPayload | MoveAbortPayload }
 
 /** One chunk on disk: `<offset>-<total>.bin` under `threads/<session>/<name>/<generation>/`. */
 export const chunkFileName = (offset: number, total: number): string => `${offset}-${total}.bin`;
@@ -91,9 +91,9 @@ export async function readInbox(root: string): Promise<InboxMessage[]> {
   return out;
 }
 
-export async function removeInbox(root: string, requestId: string): Promise<void> {
+export async function removeInbox(root: string, requestId: string, kinds: Array<'request' | 'reply' | 'abort'> = ['request', 'reply', 'abort']): Promise<void> {
   const dir = path.join(root, INBOX_DIR);
-  for (const kind of ['request', 'reply']) {
+  for (const kind of kinds) {
     await fs.rm(path.join(dir, `${encodeURIComponent(requestId)}.${kind}.json`), { force: true });
   }
 }

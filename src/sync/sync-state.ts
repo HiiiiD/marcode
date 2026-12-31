@@ -1,6 +1,8 @@
 import { randomBytes } from 'node:crypto';
 import type { DigestMeta } from '../memory/types';
 import type { CommandReplyPayload } from './command-records';
+import type { Arrival, Hold } from './move-journal';
+import type { MoveReplyPayload } from './move-records';
 import { openPlainDatabase, type SqlDb } from '../memory/sqlite-driver';
 
 type PublishedKey = Pick<DigestMeta, 'forUpdatedAt' | 'source' | 'summarizerVersion'>;
@@ -22,6 +24,8 @@ export class SyncState {
       CREATE TABLE IF NOT EXISTS checkouts (projectId TEXT PRIMARY KEY, root TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS machine_pub (id INTEGER PRIMARY KEY CHECK (id = 1), fingerprint TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS commands (commandId TEXT PRIMARY KEY, claimedAt INTEGER NOT NULL, reply TEXT);
+      CREATE TABLE IF NOT EXISTS holds (sessionId TEXT PRIMARY KEY, hold TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS arrivals (sessionId TEXT PRIMARY KEY, workspace TEXT NOT NULL, arrival TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS thread_pub (sessionId TEXT NOT NULL, name TEXT NOT NULL, generation INTEGER NOT NULL, offset INTEGER NOT NULL, PRIMARY KEY (sessionId, name));
       CREATE TABLE IF NOT EXISTS session_pub (sessionId TEXT PRIMARY KEY, rev INTEGER NOT NULL DEFAULT 0, fingerprint TEXT, backfilled INTEGER NOT NULL DEFAULT 0);
     `);
@@ -31,6 +35,45 @@ export class SyncState {
     const recordId = randomBytes(16).toString('hex');
     this.db.prepare('INSERT INTO outbox (recordId, payload, createdAt) VALUES (?, ?, ?)').run(recordId, JSON.stringify(payload), Date.now());
     return recordId;
+  }
+
+  /** Both or neither: once the other device may read that it can have the session, this one must remember it said so. */
+  holdAndReply(hold: Hold, reply: MoveReplyPayload): void {
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      this.db.prepare('INSERT OR REPLACE INTO holds (sessionId, hold) VALUES (?, ?)').run(hold.sessionId, JSON.stringify(hold));
+      this.enqueue(reply);
+      this.db.exec('COMMIT');
+    } catch (err) {
+      this.db.exec('ROLLBACK');
+      throw err;
+    }
+  }
+
+  holds(): Hold[] {
+    return (this.db.prepare('SELECT hold FROM holds ORDER BY sessionId').all() as Array<{ hold: string }>).map((r) => JSON.parse(r.hold) as Hold);
+  }
+
+  hold(sessionId: string): Hold | undefined {
+    const row = this.db.prepare('SELECT hold FROM holds WHERE sessionId = ?').get(sessionId) as { hold: string } | undefined;
+    return row && JSON.parse(row.hold) as Hold;
+  }
+
+  dropHold(sessionId: string): void {
+    this.db.prepare('DELETE FROM holds WHERE sessionId = ?').run(sessionId);
+  }
+
+  saveArrival(a: Arrival): void {
+    this.db.prepare('INSERT OR REPLACE INTO arrivals (sessionId, workspace, arrival) VALUES (?, ?, ?)').run(a.sessionId, a.workspace, JSON.stringify(a));
+  }
+
+  arrivals(workspace: string): Arrival[] {
+    return (this.db.prepare('SELECT arrival FROM arrivals WHERE workspace = ? ORDER BY sessionId').all(workspace) as Array<{ arrival: string }>)
+      .map((r) => JSON.parse(r.arrival) as Arrival);
+  }
+
+  dropArrival(sessionId: string): void {
+    this.db.prepare('DELETE FROM arrivals WHERE sessionId = ?').run(sessionId);
   }
 
   peek(limit: number): Array<{ recordId: string; payload: unknown }> {
