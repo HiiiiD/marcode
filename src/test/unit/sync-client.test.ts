@@ -21,11 +21,11 @@ interface Rig { url: string; port: number; store: SyncStore; code: string; stopS
 const cleanups: Array<() => Promise<void>> = [];
 teardown(async () => { while (cleanups.length) { await cleanups.pop()!(); } });
 
-async function rig(): Promise<Rig> {
-  const store = new SyncStore(path.join(await fs.mkdtemp(path.join(os.tmpdir(), 'marcode-sync-client-')), 's.sqlite'));
+async function rig(now: () => number = Date.now): Promise<Rig> {
+  const store = new SyncStore(path.join(await fs.mkdtemp(path.join(os.tmpdir(), 'marcode-sync-client-')), 's.sqlite'), now);
   const bytes = randomBytes(16);
   store.setBootstrap(hashSecret(bytes));
-  let server = await startSyncServer({ store, host: '127.0.0.1', port: 0 });
+  let server = await startSyncServer({ store, host: '127.0.0.1', port: 0, now });
   const port = Number(new URL(server.url).port);
   const r: Rig = {
     url: server.url, port, store, code: encodeCode('MRB', bytes),
@@ -75,6 +75,25 @@ suite('SyncClient', () => {
     const pulled = ok(await b.pull(a.credentials.deviceId, 0));
     assert.deepStrictEqual(pulled.map((p) => p.payload), [{ x: 1 }, { x: 2 }]);
     assert.deepStrictEqual(pulled.map((p) => p.seq), [1, 2]);
+  });
+
+  test('a pulled record carries its age by the server clock, and none from a server that sends no time', async () => {
+    const clock = { now: 5_000 };
+    const r = await rig(() => clock.now);
+    const desk = await enrolled(r);
+    ok(await desk.push([{ hello: 1 }]));
+    clock.now = 65_000;
+    assert.strictEqual(ok(await desk.pull(desk.credentials.deviceId, 0))[0].ageMs, 60_000);
+
+    const old = createServer((_req, res) => {
+      const records = r.store.read(desk.credentials.deviceId, 0, 10).map(({ receivedAt: _at, deviceId: _id, ...rest }) => rest);
+      res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ records }));
+    });
+    await new Promise<void>((done) => { old.listen(0, '127.0.0.1', done); });
+    cleanups.push(async () => { old.close(); });
+    const viaOld = new SyncClient({ ...desk.credentials, server: `http://127.0.0.1:${(old.address() as AddressInfo).port}` });
+    const [record] = ok(await viaOld.pull(desk.credentials.deviceId, 0));
+    assert.deepStrictEqual([record.payload, record.ageMs], [{ hello: 1 }, undefined]);
   });
 
   test('two hosts sharing one device credentials both keep every record', async () => {

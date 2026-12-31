@@ -20,10 +20,14 @@ async function readRaw(file: string): Promise<{ raw: Record<string, unknown> | u
   }
 }
 
-export async function loadConfig(file: string): Promise<{ config: HostConfig; warnings: string[]; raw: Record<string, unknown> }> {
+export async function loadConfig(file: string): Promise<{
+  config: HostConfig; warnings: string[]; raw: Record<string, unknown>;
+  /** The file is there but could not be read: `config` is the defaults, not the user's choices. */
+  unreadable?: true;
+}> {
   const { raw, warning } = await readRaw(file);
   const parsed = parseHostConfig(raw);
-  return { config: parsed.config, warnings: warning ? [warning, ...parsed.warnings] : parsed.warnings, raw: raw ?? {} };
+  return { config: parsed.config, warnings: warning ? [warning, ...parsed.warnings] : parsed.warnings, raw: raw ?? {}, ...(warning ? { unreadable: true as const } : {}) };
 }
 
 const LEGACY_TOP: Record<string, string> = {
@@ -65,6 +69,16 @@ export async function patchConfig(file: string, patch: Record<string, unknown>):
   if (warning) { throw new Error(warning.replace('; using the defaults.', '; fix it before changing settings from Marcode.')); }
   await writeFileAtomic(file, JSON.stringify({ ...(raw ?? {}), ...patch }, null, 2));
 }
+
+/** Changes some `sync` keys and keeps the rest; an `undefined` value removes its key. */
+export async function patchSyncConfig(file: string, patch: Record<string, unknown>): Promise<void> {
+  const { sync } = (await loadConfig(file)).raw;
+  const previous = typeof sync === 'object' && sync !== null && !Array.isArray(sync) ? sync : {};
+  await patchConfig(file, { sync: { ...previous, ...patch } });
+}
+
+/** What leaving a server forgets; the other sync settings are the user's own. */
+export const LEFT_SYNC = { server: undefined, deviceName: undefined, acceptWork: undefined };
 
 /** In-memory favorites that every re-hydrate reads, written through to config.json one write at a time. */
 export function favoriteModelsSource(

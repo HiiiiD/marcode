@@ -1,7 +1,8 @@
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 import type { OwnerRecord } from '../../sync/api-types';
-import { assemble, type MoveReplyPayload, type MoveRequestPayload } from '../../sync/move-records';
+import { assemble, MOVE_REQUEST_TTL_MS, type MoveReplyPayload, type MoveRequestPayload } from '../../sync/move-records';
+import type { MachineInfo } from '../../sync/machine-records';
 import type { PublishedState } from '../../sync/session-records';
 
 export interface RemoteRow { deviceId: string; state: PublishedState; projectId: string; relCwd: string; branch?: string; rev: number; gap?: true }
@@ -13,6 +14,7 @@ export interface MirrorEntry { state?: PublishedState; projectId?: string; relCw
 export const SESSIONS_FILE = 'sessions.json';
 export const DEVICES_FILE = 'devices.json';
 export const OWNERS_FILE = 'owners.json';
+export const MACHINES_FILE = 'machines.json';
 export const INBOX_DIR = 'inbox';
 
 export interface InboxMessage { from: string; payload: MoveRequestPayload | MoveReplyPayload }
@@ -74,11 +76,16 @@ export async function readAttachments(root: string, deviceId: string, sessionId:
   return out;
 }
 
+/** A message past its ten minutes is dropped here: a host opened days later must not act on it. */
 export async function readInbox(root: string): Promise<InboxMessage[]> {
   const dir = path.join(root, INBOX_DIR);
   const out: InboxMessage[] = [];
   for (const name of await fs.readdir(dir).catch(() => [] as string[])) {
-    const message = await readJson<InboxMessage>(path.join(dir, name));
+    const file = path.join(dir, name);
+    const written = await fs.stat(file).then((s) => s.mtimeMs, () => undefined);
+    if (written === undefined) { continue; }
+    if (Date.now() - written > MOVE_REQUEST_TTL_MS) { await fs.rm(file, { force: true }).catch(() => { /* next read */ }); continue; }
+    const message = await readJson<InboxMessage>(file);
     if (message?.payload) { out.push(message); }
   }
   return out;
@@ -94,6 +101,11 @@ export async function removeInbox(root: string, requestId: string): Promise<void
 export async function readOwners(root: string): Promise<Map<string, OwnerRecord>> {
   const list = await readJson<OwnerRecord[]>(path.join(root, OWNERS_FILE));
   return new Map((Array.isArray(list) ? list : []).map((o) => [o.key, o]));
+}
+
+/** What each other device last said about itself, by device id. */
+export async function readMachines(root: string): Promise<Record<string, MachineInfo>> {
+  return await readJson<Record<string, MachineInfo>>(path.join(root, MACHINES_FILE)) ?? {};
 }
 
 export function mirrorStoreDir(root: string, deviceId: string): string {

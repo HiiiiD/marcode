@@ -1,6 +1,6 @@
 import * as assert from 'node:assert';
 import { suite, test } from 'mocha';
-import { codeGroups, countdown, hostOf, lastSeen, middleTruncate } from '../../client-core/sync/sync-format';
+import { acceptWorkView, codeGroups, countdown, hostOf, lastSeen, middleTruncate } from '../../client-core/sync/sync-format';
 import { initialState, reduce } from '../../webview/reducer';
 import type { SyncPanel } from '../../protocol/messages';
 import { layoutOf } from '../fixtures/protocol';
@@ -12,6 +12,15 @@ const hydrate = (syncStatus?: 'ok' | 'offline') => ({
 });
 
 suite('sync formatting', () => {
+  test('accepting work says what it means, and what stands in its way', () => {
+    const view = (over: object) => acceptWorkView({ acceptsWork: true, listener: 'running', program: 'ok', ...over });
+    assert.strictEqual(view({}).warning, undefined);
+    assert.strictEqual(view({ acceptsWork: false, listener: 'stopped' }).warning, undefined);
+    assert.strictEqual(view({ listener: 'stopped' }).warning, 'Not listening right now. Turn it off and on again.');
+    assert.strictEqual(view({ acceptsWork: false, listener: 'stopped', program: 'missing' }).warning, 'Install the marcode program on this PC to turn this on.');
+    assert.strictEqual(view({}).note.includes('awake'), true);
+  });
+
   test('hostOf keeps only the host', () => {
     assert.strictEqual(hostOf('https://sync.example.com/marcode'), 'sync.example.com');
     assert.strictEqual(hostOf('http://127.0.0.1:8787'), '127.0.0.1:8787');

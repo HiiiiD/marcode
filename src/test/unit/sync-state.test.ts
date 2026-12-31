@@ -22,6 +22,15 @@ suite('SyncState', () => {
     s.close();
   });
 
+  test('checkouts keep the newest root per project', async () => {
+    const s = new SyncState(await dbPath());
+    s.recordCheckout('p2', '/b');
+    s.recordCheckout('p1', '/old');
+    s.recordCheckout('p1', '/a');
+    assert.deepStrictEqual(s.checkouts(), [{ projectId: 'p1', root: '/a' }, { projectId: 'p2', root: '/b' }]);
+    s.close();
+  });
+
   test('two instances on one file share the outbox', async () => {
     const file = await dbPath();
     const x = new SyncState(file);

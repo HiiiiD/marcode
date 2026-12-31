@@ -118,6 +118,22 @@ Images in tool results sync when they fit a record (512 KB, shared with the rest
 
 Exactly one machine owns a session at a time: the server keeps an owner record that only a compare-and-swap claim can change. A machine that comes back after being taken over gives the session up. Anything it wrote that never reached the server is kept as a new session, titled "… (from PC-desk, offline)".
 
+## Reach a PC while Marcode is closed
+
+By default another device can only ask for a session while its project is open here. Turn on **Accept work from my other devices** in the Sync dialog (`a` in the terminal's), or run:
+
+```sh
+marcode machine enable     # also starts it at every login
+marcode machine status     # is it on, is it listening, does it start at login
+marcode machine disable
+```
+
+A small background process then listens for your paired devices and opens the project in the background when one asks for a session of it. It is off until you turn it on, on each machine by itself, and it needs the `marcode` terminal program (the VS Code extension uses that program too). The machine has to be awake and signed in: a sleeping PC answers nothing.
+
+It starts through launchd on macOS, a systemd user unit on Linux and the Run key on Windows. On a Linux box nobody signs in to, run `loginctl enable-linger` once so it keeps running. Its log is `~/.marcode/machine/listener.log`. Leaving sync turns it off.
+
+A request that waited more than ten minutes is ignored.
+
 ## From the panel
 
 Everything above also works from the sidebar and the TUI: run **Marcode: Set up sync** from the
@@ -152,9 +168,11 @@ trusted to keep and order the data; a server that withholds or drops records is 
 
 | Where | What |
 |---|---|
-| `~/.marcode/config.json` | `sync.server`, `sync.deviceName` |
+| `~/.marcode/config.json` | `sync.server`, `sync.deviceName`, `sync.acceptWork` |
 | `~/.marcode/sync/state.sqlite` | the outbox, what was published, per-device cursors |
 | `~/.marcode/sync/remote-memory.sqlite` | other devices' memory, for recall |
-| `~/.marcode/sync/mirror/<device>/` | other devices' sessions: `sessions.json` and one JSONL per session; `mirror/devices.json` holds who is online |
+| `~/.marcode/sync/mirror/<device>/` | other devices' sessions: `sessions.json` and one JSONL per session; `mirror/devices.json` holds who is online, `mirror/machines.json` what each device can do |
+| `~/.marcode/machine/` | the background listener's lock, status and log |
+| `~/.marcode/program.json` | where the `marcode` program is, for the extension |
 | `~/.marcode/sync/credentials.json` (0600) | device id, token, device key pair, every encryption key epoch |
 | the server's `--data` directory | device names, token hashes, public keys, sealed keys, encrypted records |

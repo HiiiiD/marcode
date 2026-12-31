@@ -111,6 +111,16 @@ suite('sync server HTTP', () => {
     assert.deepStrictEqual((await call(r, 'GET', '/v1/streams', undefined, a.token)).json.streams, [{ deviceId: a.deviceId, lastSeq: 3 }]);
   });
 
+  test('a page says when each record arrived and what time it is now', async () => {
+    const r = await rig();
+    r.clock.now = 1000;
+    const a = await enroll(r);
+    await call(r, 'POST', '/v1/records', { records: [{ recordId: 'r1', epoch: 1, nonce: 'n', ciphertext: 'c' }] }, a.token);
+    r.clock.now = 61_000;
+    const page = await call(r, 'GET', `/v1/streams/${a.deviceId}?after=0&limit=10`, undefined, a.token);
+    assert.deepStrictEqual([page.json.now, page.json.records[0].receivedAt], [61_000, 1000]);
+  });
+
   test('a body over the request limit is answered with 413, not a dropped connection', async () => {
     const r = await rig();
     const a = await enroll(r);

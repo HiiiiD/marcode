@@ -31,6 +31,7 @@ suite('MessageRouter sync', () => {
       { t: 'sync-open' }, { t: 'sync-refresh' }, { t: 'sync-setup', server: 's', code: 'c', name: 'n' },
       { t: 'sync-join', server: 's', code: 'c', name: 'n' }, { t: 'sync-pair' }, { t: 'sync-revoke', deviceId: 'd' },
       { t: 'sync-leave' }, { t: 'sync-forget' }, { t: 'sync-project', path: '/p', choice: 'own' },
+      { t: 'sync-accept-work', on: true },
     ] as const;
     for (const msg of messages) { await router.handle(msg); }
     assert.deepStrictEqual(seen, messages.map((m) => m.t));

@@ -7,6 +7,10 @@ interface Runtime { execPath: string; argv1: string | undefined }
 const current = (): Runtime => ({ execPath: process.execPath, argv1: process.argv[1] });
 const isBun = (execPath: string): boolean => /^bun(\.exe)?$/i.test(path.basename(execPath));
 
+/** This program's own file when it is the standalone one; a script run by Bun or Node has none. */
+export const compiledProgram = ({ execPath }: Runtime = current()): string | undefined =>
+  (process.versions.bun && !isBun(execPath) ? execPath : undefined);
+
 /** A Bun script re-runs its own entry; a compiled binary is its own entry. */
 export function daemonSpawnCommand(
   workspaceDir: string,

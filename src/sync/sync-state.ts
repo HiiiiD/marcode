@@ -18,6 +18,8 @@ export class SyncState {
       CREATE TABLE IF NOT EXISTS cursors (deviceId TEXT PRIMARY KEY, seq INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS held_epoch (sessionId TEXT PRIMARY KEY, epoch INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS last_checkout (projectId TEXT PRIMARY KEY, root TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS checkouts (projectId TEXT PRIMARY KEY, root TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS machine_pub (id INTEGER PRIMARY KEY CHECK (id = 1), fingerprint TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS thread_pub (sessionId TEXT NOT NULL, name TEXT NOT NULL, generation INTEGER NOT NULL, offset INTEGER NOT NULL, PRIMARY KEY (sessionId, name));
       CREATE TABLE IF NOT EXISTS session_pub (sessionId TEXT PRIMARY KEY, rev INTEGER NOT NULL DEFAULT 0, fingerprint TEXT, backfilled INTEGER NOT NULL DEFAULT 0);
     `);
@@ -139,6 +141,24 @@ export class SyncState {
 
   setLastCheckout(projectId: string, root: string): void {
     this.db.prepare('INSERT INTO last_checkout (projectId, root) VALUES (?, ?) ON CONFLICT(projectId) DO UPDATE SET root = excluded.root').run(projectId, root);
+  }
+
+  /** Where a project's main checkout is on this machine, whichever window last had it open. */
+  recordCheckout(projectId: string, root: string): void {
+    this.db.prepare('INSERT INTO checkouts (projectId, root) VALUES (?, ?) ON CONFLICT(projectId) DO UPDATE SET root = excluded.root').run(projectId, root);
+  }
+
+  checkouts(): Array<{ projectId: string; root: string }> {
+    return (this.db.prepare('SELECT projectId, root FROM checkouts ORDER BY projectId').all() as Array<{ projectId: string; root: string }>)
+      .map((r) => ({ ...r }));
+  }
+
+  machineFingerprint(): string | undefined {
+    return (this.db.prepare('SELECT fingerprint FROM machine_pub WHERE id = 1').get() as { fingerprint: string } | undefined)?.fingerprint;
+  }
+
+  setMachineFingerprint(value: string): void {
+    this.db.prepare('INSERT INTO machine_pub (id, fingerprint) VALUES (1, ?) ON CONFLICT(id) DO UPDATE SET fingerprint = excluded.fingerprint').run(value);
   }
 
   close(): void {

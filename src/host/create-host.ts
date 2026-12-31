@@ -1,4 +1,3 @@
-import { mkdirSync } from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import type { FtsMemoryStore } from '../memory/fts/fts-memory-store';
@@ -25,48 +24,15 @@ import { ProjectResolver } from './project/project-resolver';
 import { SyncService } from './sync/sync-service';
 import { MemoryPublisher } from './sync/memory-publisher';
 import { SyncEngine } from './sync/sync-engine';
-import { SessionMirror } from './sync/session-mirror';
 import { SessionPublisher } from './sync/session-publisher';
 import { gitBranch } from './project/git-branch';
+import { checkoutsFor } from './sync/checkouts';
+import { MachinePublisher } from './sync/machine-publisher';
+import { machineControl } from './sync/machine-control';
+import { openSync } from './sync/open-sync';
+import { readMachines } from './sync/remote-roster';
 import { wireMoves } from './sync/wire-moves';
 import { readCredentials } from '../sync/credentials';
-import { SyncState } from '../sync/sync-state';
-import { RemoteMemory } from '../memory/remote-memory';
-
-/**
- * The machine-wide sync stores under `<home>/sync/`. Writers (remote memory, the session mirror) are only
- * ever written by the engine that holds the lease; their DDL is idempotent, so opening them does no harm.
- */
-interface SyncStores {
-  state: SyncState; mirror: SessionMirror; mirrorRoot: string;
-  memory?: { reader: RemoteMemory; writer: RemoteMemory };
-  close(): void;
-}
-
-function openSync(home: string, withMemory: boolean): SyncStores | undefined {
-  try {
-    const dir = path.join(home, 'sync');
-    mkdirSync(dir, { recursive: true, mode: 0o700 });
-    const state = new SyncState(path.join(dir, 'state.sqlite'));
-    const mirrorRoot = path.join(dir, 'mirror');
-    let memory: SyncStores['memory'];
-    if (withMemory) {
-      try {
-        const file = path.join(dir, 'remote-memory.sqlite');
-        memory = { writer: new RemoteMemory(file), reader: new RemoteMemory(file, { readOnly: true }) };
-      } catch (err) {
-        console.warn('[mar-code] sync: memory sync unavailable', err);
-      }
-    }
-    return {
-      state, mirror: new SessionMirror(mirrorRoot), mirrorRoot, memory,
-      close: () => { memory?.reader.close(); memory?.writer.close(); state.close(); },
-    };
-  } catch (err) {
-    console.warn('[mar-code] sync unavailable', err);
-    return undefined;
-  }
-}
 import { configPath } from './config-file';
 import { FallbackSummarizer } from './digest/fallback-summarizer';
 import { LlmSummarizer } from './digest/llm-summarizer';
@@ -175,10 +141,12 @@ export async function createHost(opts: CreateHostOptions): Promise<HostHandle> {
   manager.setShellAliases(config.shell.aliases);
   const accountCache = opts.marcodeHome ? AccountCache.open(path.join(opts.marcodeHome, 'account.sqlite')) : undefined;
   if (accountCache) { manager.setAccountCache(accountCache, { pollMs: opts.pollMs }); }
+  const mirrorRoot = path.join(opts.marcodeHome ?? opts.workspaceDir, 'sync', 'mirror');
   const sync = opts.marcodeHome
     ? new SyncService({
       home: opts.marcodeHome, configFile: configPath(opts.marcodeHome), roots: opts.workspaceRoots,
       overrides: config.projects.overrides, resolve: (cwd) => projects.resolve(cwd), broadcast: opts.emit,
+      machine: machineControl(opts.marcodeHome), machines: () => readMachines(mirrorRoot),
     })
     : undefined;
   if (sync) {
@@ -200,6 +168,16 @@ export async function createHost(opts: CreateHostOptions): Promise<HostHandle> {
     sessionPublisher.start();
     manager.setPersistListener((states) => { void sessionPublisher.publishMeta(states); });
   }
+  const machine = syncStores && opts.marcodeHome ? new MachinePublisher({
+    home: opts.marcodeHome, state: syncStores.state,
+    refresh: async () => {
+      for (const root of opts.workspaceRoots()) {
+        const projectId = (await projects.resolve(root))?.projectId;
+        const main = projectId ? (await checkoutsFor(projectId, [root], projects)).find((c) => c.main) : undefined;
+        if (projectId && main) { syncStores.state.recordCheckout(projectId, main.root); }
+      }
+    },
+  }) : undefined;
   const moves = syncStores && syncCreds && opts.marcodeHome && sessionPublisher
     ? wireMoves({
       manager, stores: syncStores, creds: syncCreds, home: opts.marcodeHome, sessions: sessionPublisher, providers, projects,
@@ -428,6 +406,7 @@ export async function createHost(opts: CreateHostOptions): Promise<HostHandle> {
       void sessionPublisher?.backfill(manager.publishableStates())
         .catch((err: unknown) => { console.error('[mar-code] sync: session backfill failed', err); });
       manager.startRosterSync(opts.pollMs);
+      machine?.start();
     },
     dispose: async () => {
       await manager.dispose();
@@ -435,6 +414,7 @@ export async function createHost(opts: CreateHostOptions): Promise<HostHandle> {
       sync?.dispose();
       moves?.dispose();
       sessionPublisher?.dispose();
+      await machine?.dispose();
       await engine?.dispose();
       syncStores?.close();
       await selfControlServer.dispose();

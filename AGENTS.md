@@ -141,6 +141,9 @@ router. See `docs/daemon.md`.
 | `src/host/sync/thread-publisher.ts`, `thread-paths.ts`, `materialize.ts` | A native thread uploaded at every turn end (incremental, a new generation when the file shrank); cross-OS path rewrite of a moved thread; a mirrored session rebuilt under the target checkout (thread imported, else `buildSeed`) |
 | `src/host/sync/move-responder.ts`, `move-service.ts`, `checkouts.ts`, `wire-moves.ts`, `src/host/project/checkout-state.ts` | The source answering a move (refusals, finish or cancel the turn, yield, reply with `lastRev`); the target's move here, take over and move panel; checkout choice and `git fetch` + `createWorktree`; the wiring in `createHost`; the "all pushed" check |
 | `src/client-core/sync/move-dialog.ts`, `src/history/move-dialog.tsx`, `src/tui/ui/move-dialog.tsx` | The move dialog's slice (`reduceMove`) and every word of it (`moveDialogView`, `moveMessage`), and its two renderings: "Move here…" on a remote History row, `m` in the TUI roster |
+| `src/machine/` | The listener behind "accept work": `listener.ts` (one per machine by `~/.marcode/machine/listener.lock`; runs the sync engine and `MachinePublisher`, wakes workspaces), `wake.ts` (`WakeFinder`: a move request nobody live can answer), `serve.ts` (the process: log, login shell environment, restart after an update), `login-item.ts` (launchd, systemd user unit, Windows Run key), `program-record.ts` (`program.json`, how the extension finds the terminal program) |
+| `src/sync/machine-records.ts`, `src/host/sync/machine-publisher.ts`, `machine-control.ts`, `open-sync.ts` | What a device says about itself (accepts work, providers, projects), sent only when it changed; the host turning the listener on by running `marcode machine enable`; opening the machine-wide sync stores |
+| `src/tui/machine-commands.ts` | `marcode machine` status, enable, disable, serve |
 | `src/tui/sync-commands.ts` | `marcode sync` setup, join, pair, devices, revoke, status, leave |
 | `src/tui/self-update/` | The released `marcode` updating itself: `release.ts` (latest version, checksum, download), `swap.ts` (rename over the executable, aside first on Windows), `update-state.ts` (`~/.marcode/update.json` and the updater lock), `self-update.ts` (the whole update, never rejects), `background.ts` (when to check; `marcode update`). `MARCODE_RELEASE_URL` is baked in by `publish.yml` only |
 | `src/host/extension-version.ts` | `~/.marcode/extension.json`: the extension's version, written at activation; the self-updater never moves past it |
@@ -299,6 +302,10 @@ These are not style preferences. Breaking one breaks the design.
   (read-only, flushed) before replying with its `lastRev`; the target claims only once its mirror holds that rev. A host
   that sees another device's record for a session it holds gives it up: anything it never published past the record's
   `baseRev` becomes a fork, its outbox for that session is dropped, and the local row goes.
+- **The listener is not a host.** It opens no workspace store and answers no request: it wakes the workspace's daemon, which
+  does. Its locks use the lease host `daemon`, since an older build reads an unknown value as "no lease" and steals it. It
+  runs the sync engine with `RemoteMemory` whenever memory is on, because an engine without one skips memory records for good.
+  Only the `marcode` program installs or removes the login item.
 - **A host never writes a session it does not own.** The lease file is the owner. A session leased
   by another live host is opened over a dormant provider and `TranscriptStore.markForeign` turns
   every append, replace, flush and remove for it into a no-op, so even a mutator that slips past the

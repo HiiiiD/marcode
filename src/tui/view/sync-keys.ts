@@ -8,7 +8,7 @@ export type SyncKeyAction =
   | { t: 'move'; index: number }
   | { t: 'confirm'; what: SyncConfirm }
   | { t: 'revoke'; deviceId: string }
-  | { t: 'leave' | 'cancel' | 'close' | 'pair' | 'refresh' }
+  | { t: 'leave' | 'cancel' | 'close' | 'pair' | 'refresh' | 'accept-work' }
   | { t: 'project'; path: string; choice: 'shared' | 'own' };
 
 export interface SyncKeyContext { rows: SyncRow[]; index: number; busy: boolean; confirming?: SyncConfirm }
@@ -26,6 +26,7 @@ export function syncKey(key: string, ctx: SyncKeyContext): SyncKeyAction | undef
   if (ctx.busy) { return undefined; }
   const row = ctx.rows[ctx.index];
   switch (key) {
+    case 'a': return { t: 'accept-work' };
     case 'p': return { t: 'pair' };
     case 'g': return { t: 'refresh' };
     case 'l': return { t: 'confirm', what: { t: 'leave' } };

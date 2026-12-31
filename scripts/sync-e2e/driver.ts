@@ -5,8 +5,10 @@ import * as fs from 'node:fs/promises';
 import { createServer, type IncomingMessage } from 'node:http';
 import * as path from 'node:path';
 import { createHost, type HostHandle } from '../../src/host/create-host';
+import { configPath } from '../../src/host/config-file';
 import { defaultHostConfig } from '../../src/host/host-config';
 import { resolveWorkspaceDir } from '../../src/host/workspace-dir';
+import { listenerStatus, runListener } from '../../src/machine/listener';
 import type { HostToWebview, MoveStatus } from '../../src/protocol/messages';
 import { readCredentials, writeCredentials } from '../../src/sync/credentials';
 import { SyncClient } from '../../src/sync/sync-client';
@@ -78,6 +80,15 @@ const routes: Record<string, Handler> = {
     return { deviceId: r.value.deviceId };
   },
   'POST /start': async () => { await start(); return { ok: true }; },
+  // Nothing open on this device any more, only the listener; it opens the project again when asked.
+  'POST /listen-only': async () => {
+    await need().dispose();
+    host = undefined;
+    await fs.writeFile(configPath(HOME), JSON.stringify({ sync: { acceptWork: true } }));
+    void runListener({ home: HOME, version: 'e2e', log: (l) => { console.log(`[listener] ${l}`); }, wake: () => start(), programChanged: async () => false });
+    if (!await until(async () => (await listenerStatus(HOME)) !== undefined, 10_000)) { throw new Error('the listener did not start'); }
+    return { ok: true };
+  },
   'GET /health': async () => ({ name: NAME, started: host !== undefined }),
   'POST /session': async (b) => {
     const s = await need().manager.create('fake', REPO);

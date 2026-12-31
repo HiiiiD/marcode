@@ -85,3 +85,27 @@ test('a re-hydrate while open asks for the panel again', async () => {
   await m!.fromHost(hydrateMsg({}));
   expect(m!.posted.filter((p) => p.t === 'sync-open').length).toBe(2);
 });
+
+test('a turns accepting work the other way; busy ignores it', async () => {
+  const machine = { acceptsWork: false, listener: 'stopped', program: 'ok' } as const;
+  await open({ ...PAIRED, machine } as SyncPanel);
+  expect(m!.frame()).toContain('Accept work from my other devices  off');
+  expect(m!.frame()).toContain('a accept work');
+  await m!.press('a');
+  expect(m!.posted.at(-1)).toEqual({ t: 'sync-accept-work', on: true });
+  await m!.fromHost({ t: 'sync-panel', panel: { ...PAIRED, machine: { ...machine, acceptsWork: true }, busy: 'accept-work' } as SyncPanel });
+  const before = m!.posted.length;
+  await m!.press('a');
+  expect(m!.posted.length).toBe(before);
+});
+
+test('without the marcode program it can be turned off but not on', async () => {
+  const machine = { acceptsWork: false, listener: 'stopped', program: 'missing' } as const;
+  await open({ ...PAIRED, machine } as SyncPanel);
+  expect(m!.frame()).toContain('Install the marcode program');
+  await m!.press('a');
+  expect(m!.posted.some((p) => p.t === 'sync-accept-work')).toBe(false);
+  await m!.fromHost({ t: 'sync-panel', panel: { ...PAIRED, machine: { ...machine, acceptsWork: true } } as SyncPanel });
+  await m!.press('a');
+  expect(m!.posted.at(-1)).toEqual({ t: 'sync-accept-work', on: false });
+});

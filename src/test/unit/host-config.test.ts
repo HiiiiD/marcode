@@ -183,11 +183,11 @@ suite('host-config', () => {
   });
   suite('sync', () => {
     test('defaults to nothing configured', () => {
-      assert.deepStrictEqual(defaultHostConfig().sync, { excludeProjects: [], takeOverAfterMinutes: 10 });
+      assert.deepStrictEqual(defaultHostConfig().sync, { excludeProjects: [], takeOverAfterMinutes: 10, acceptWork: false });
     });
     test('keeps a valid server and device name', () => {
       const { config } = parseHostConfig({ sync: { server: 'https://sync.example.com/', deviceName: 'desk' } });
-      assert.deepStrictEqual(config.sync, { server: 'https://sync.example.com', deviceName: 'desk', excludeProjects: [], takeOverAfterMinutes: 10 });
+      assert.deepStrictEqual(config.sync, { server: 'https://sync.example.com', deviceName: 'desk', excludeProjects: [], takeOverAfterMinutes: 10, acceptWork: false });
     });
     test('excludeProjects defaults to empty and keeps only strings', () => {
       assert.deepStrictEqual(defaultHostConfig().sync.excludeProjects, []);
@@ -203,6 +203,15 @@ suite('host-config', () => {
         assert.strictEqual(config.sync.takeOverAfterMinutes, 10);
         assert.strictEqual(warnings.some((w) => w.includes('sync.takeOverAfterMinutes')), true);
       }
+    });
+
+    test('acceptWork is off unless set to true, and changing it never asks for a reload', () => {
+      assert.strictEqual(parseHostConfig({}).config.sync.acceptWork, false);
+      assert.strictEqual(parseHostConfig({ sync: { acceptWork: true } }).config.sync.acceptWork, true);
+      const bad = parseHostConfig({ sync: { acceptWork: 'yes' } });
+      assert.strictEqual(bad.config.sync.acceptWork, false);
+      assert.deepStrictEqual(bad.warnings, ['config.json: sync.acceptWork is not a boolean; using the default.']);
+      assert.strictEqual(reloadSignature(parseHostConfig({ sync: { acceptWork: true } }).config), reloadSignature(parseHostConfig({}).config));
     });
 
     test('drops a plain-http public server with a warning naming sync.server', () => {

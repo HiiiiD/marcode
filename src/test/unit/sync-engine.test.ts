@@ -4,7 +4,7 @@ import * as fs from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { suite, teardown, test } from 'mocha';
-import { readInbox, readOwners, readRemoteRoster } from '../../host/sync/remote-roster';
+import { readInbox, readMachines, readOwners, readRemoteRoster } from '../../host/sync/remote-roster';
 import { mirrorStoreDir, SessionMirror } from '../../host/sync/session-mirror';
 import { SyncEngine } from '../../host/sync/sync-engine';
 import { TranscriptStore } from '../../host/transcript-store';
@@ -16,6 +16,7 @@ import { encryptRecord } from '../../sync/crypto';
 import type { MemoryPayload } from '../../sync/memory-records';
 import { encodeCode } from '../../sync/pairing-code';
 import { SyncClient } from '../../sync/sync-client';
+import { MOVE_REQUEST_TTL_MS } from '../../sync/move-records';
 import { SyncState } from '../../sync/sync-state';
 import { hashSecret } from '../../sync-server/auth';
 import { startSyncServer } from '../../sync-server/server';
@@ -32,11 +33,11 @@ const until = async (done: () => boolean | Promise<boolean>, ms = 8000) => {
 interface EngineOpts { remote?: boolean; mirror?: SessionMirror }
 interface Device { home: string; deviceId: string; state: SyncState; remote: RemoteMemory; mirrorRoot: string; engine(opts?: EngineOpts): SyncEngine }
 
-async function world() {
-  const store = new SyncStore(path.join(await fs.mkdtemp(path.join(os.tmpdir(), 'marcode-engine-srv-')), 's.sqlite'));
+async function world(now: () => number = Date.now) {
+  const store = new SyncStore(path.join(await fs.mkdtemp(path.join(os.tmpdir(), 'marcode-engine-srv-')), 's.sqlite'), now);
   const bytes = randomBytes(16);
   store.setBootstrap(hashSecret(bytes));
-  let server = await startSyncServer({ store, host: '127.0.0.1', port: 0 });
+  let server = await startSyncServer({ store, host: '127.0.0.1', port: 0, now });
   const url = server.url;
   const port = Number(new URL(url).port);
   let up = true;
@@ -328,6 +329,40 @@ suite('SyncEngine', function () {
     const won = await claimer.claimOwner('s1', { epoch: 1, expect: 0, baseRev: 2 });
     assert.strictEqual(won.ok, true);
     await until(async () => [...(await readOwners(w.a.mirrorRoot)).values()].some((o) => o.deviceId === b.deviceId && o.epoch === 1));
+  });
+
+  test('what another device says about itself is stored, replaced, and survives a new lease', async () => {
+    const w = await world();
+    const b = await w.join('laptop');
+    const info = (acceptsWork: boolean) => ({ acceptsWork, providers: ['claude'], projects: ['github.com/a/b'] });
+    const sender = new SyncClient((await readCredentials(b.home))!);
+    const mirror = new SessionMirror(w.a.mirrorRoot);
+    const e = w.a.engine({ mirror }); e.start();
+    assert.deepStrictEqual(await readMachines(w.a.mirrorRoot), {});
+    await sender.push([{ type: 'machine-info', v: 1, ...info(true) }]);
+    await until(async () => (await readMachines(w.a.mirrorRoot))[b.deviceId]?.acceptsWork === true);
+    await sender.push([{ type: 'machine-info', v: 1, ...info(false) }]);
+    await until(async () => (await readMachines(w.a.mirrorRoot))[b.deviceId]?.acceptsWork === false);
+    mirror.reset();
+    assert.deepStrictEqual(await readMachines(w.a.mirrorRoot), { [b.deviceId]: info(false) });
+  });
+
+  test('a move request that waited too long is dropped, everything beside it is kept', async () => {
+    const clock = { now: 1_000_000 };
+    const w = await world(() => clock.now);
+    const b = await w.join('laptop');
+    const sender = new SyncClient((await readCredentials(b.home))!);
+    const request = (requestId: string) => ({ type: 'move-request', v: 1, sessionId: 's1', requestId, to: b.deviceId, cancelTurn: false });
+    await sender.push([request('old'), ...sessionRecords('s1')]);
+    clock.now += MOVE_REQUEST_TTL_MS + 1;
+    await sender.push([request('fresh')]);
+    clock.now += 1000;
+    const e = w.a.engine(); e.start();
+    await until(async () => (await readInbox(w.a.mirrorRoot)).length > 0);
+    assert.deepStrictEqual((await readInbox(w.a.mirrorRoot)).map((m) => m.payload.requestId), ['fresh']);
+    assert.deepStrictEqual((await readRemoteRoster(w.a.mirrorRoot)).rows.map((r) => r.state.id), ['s1']);
+    assert.strictEqual(e.stats().skipped, 1);
+    await until(() => w.a.state.cursor(b.deviceId) === sessionRecords('s1').length + 2);
   });
 
   test('a move reply from another device reaches the inbox', async () => {

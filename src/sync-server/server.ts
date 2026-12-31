@@ -209,8 +209,8 @@ export async function startSyncServer(opts: SyncServerOptions): Promise<{ url: s
     if (method === 'GET' && at('v1', 'streams', '*')) {
       const after = Math.max(0, Number(url.searchParams.get('after') ?? 0) || 0);
       const limit = Math.min(MAX_PAGE, Math.max(1, Number(url.searchParams.get('limit') ?? MAX_PAGE) || MAX_PAGE));
-      const page = store.read(parts[2], after, limit).map(({ seq, recordId, epoch, nonce, ciphertext }) => ({ seq, recordId, epoch, nonce, ciphertext }));
-      return { records: page };
+      const page = store.read(parts[2], after, limit).map(({ deviceId: _deviceId, ...record }) => record);
+      return { records: page, now: now() };
     }
 
     throw new HttpError(404, 'not found');

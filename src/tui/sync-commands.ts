@@ -1,14 +1,15 @@
 import * as os from 'node:os';
-import { configPath, loadConfig, patchConfig } from '../host/config-file';
+import { configPath, LEFT_SYNC, patchSyncConfig } from '../host/config-file';
+import { loginItem, type LoginItem } from '../machine/login-item';
 import { marcodeHome } from '../host/workspace-dir';
-import { readCredentials, removeCredentials, writeCredentials, type SyncCredentials } from '../sync/credentials';
+import { readCredentials, removeCredentials, writeCredentials } from '../sync/credentials';
 import { SyncClient } from '../sync/sync-client';
 import type { CliCommand } from './cli';
 
 type SyncCommand = Extract<CliCommand, { kind: 'sync' }>;
-export interface SyncIo { home?: string; out(line: string): void; err(line: string): void }
+export interface SyncIo { home?: string; login?: LoginItem; out(line: string): void; err(line: string): void }
 
-const realIo: SyncIo = { out: (l) => console.log(l), err: (l) => console.error(l) };
+const realIo: SyncIo = { login: loginItem(), out: (l) => console.log(l), err: (l) => console.error(l) };
 
 function split(args: string[]): { operands: string[]; name?: string } {
   const operands: string[] = [];
@@ -18,13 +19,6 @@ function split(args: string[]): { operands: string[]; name?: string } {
     operands.push(args[i]);
   }
   return { operands, name };
-}
-
-async function rememberServer(home: string, creds: SyncCredentials): Promise<void> {
-  const file = configPath(home);
-  const raw = (await loadConfig(file).catch(() => undefined))?.raw as Record<string, unknown> | undefined;
-  const previous = raw && typeof raw.sync === 'object' && raw.sync !== null ? raw.sync as Record<string, unknown> : {};
-  await patchConfig(file, { sync: { ...previous, server: creds.server, deviceName: creds.deviceName } });
 }
 
 const ago = (ms: number): string => {
@@ -51,7 +45,7 @@ export async function runSyncCommand(cmd: SyncCommand, io: SyncIo = realIo): Pro
       : await SyncClient.join(server, code, deviceName);
     if (!result.ok) { io.err(`marcode sync ${cmd.action}: ${result.error}`); return 1; }
     await writeCredentials(home, result.value);
-    await rememberServer(home, result.value);
+    await patchSyncConfig(configPath(home), { server: result.value.server, deviceName: result.value.deviceName });
     io.out(`Paired "${result.value.deviceName}" with ${result.value.server}.`);
     if (cmd.action === 'setup') { io.out('Add another device with `marcode sync pair` here, then `marcode sync join` there.'); }
     return 0;
@@ -109,6 +103,8 @@ export async function runSyncCommand(cmd: SyncCommand, io: SyncIo = realIo): Pro
     case 'leave': {
       const result = await client.leave();
       await removeCredentials(home);
+      await patchSyncConfig(configPath(home), LEFT_SYNC).catch((err: unknown) => { io.err(`marcode sync leave: ${err instanceof Error ? err.message : String(err)}`); });
+      await io.login?.remove().catch((err: unknown) => { io.err(`marcode still starts at login: ${err instanceof Error ? err.message : String(err)}`); });
       io.out(result.ok ? 'This device left the sync server.' : `Removed this device's credentials; the server could not be told (${result.error}).`);
       return 0;
     }

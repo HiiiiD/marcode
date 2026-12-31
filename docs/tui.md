@@ -26,6 +26,7 @@ yarn build:tui:bin    # bin/marcode.exe (bin/marcode elsewhere): standalone, Bun
 | `marcode config` | print the path of `config.json` and open it in `$EDITOR` |
 | `marcode migrate <old-dir>` | copy an old VS Code storage folder into the workspace directory |
 | `marcode daemon --status` / `--stop [--force]` | show or stop this workspace's background host (see [daemon.md](daemon.md)) |
+| `marcode machine status` / `enable` / `disable` | let your other devices reach this PC while Marcode is closed (see [sync.md](sync.md)); `a` in the `/sync` dialog does the same |
 | `marcode update` | install the latest release now |
 | `marcode --version` | print the version |
 | `marcode -- <prompt...>` | a prompt that starts with a subcommand word |

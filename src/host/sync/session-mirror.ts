@@ -1,13 +1,14 @@
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 import type { OwnerRecord } from '../../sync/api-types';
+import type { MachineInfo } from '../../sync/machine-records';
 import type { MovePayload } from '../../sync/move-records';
 import type { SessionPayload } from '../../sync/session-records';
 import { writeFileAtomic } from '../atomic-file';
 import { TranscriptStore } from '../transcript-store';
 import {
-  attachmentDir, chunkFileName, DEVICES_FILE, type DevicePresence, INBOX_DIR, type MirrorEntry, mirrorStoreDir, OWNERS_FILE,
-  readEntries, readJson, SESSIONS_FILE, threadDir,
+  attachmentDir, chunkFileName, DEVICES_FILE, type DevicePresence, INBOX_DIR, MACHINES_FILE, type MirrorEntry, mirrorStoreDir, OWNERS_FILE,
+  readEntries, readJson, readMachines, SESSIONS_FILE, threadDir,
 } from './remote-roster';
 
 export { mirrorStoreDir } from './remote-roster';
@@ -79,6 +80,11 @@ export class SessionMirror {
       const generation = Number(entry);
       if (Number.isSafeInteger(generation) && generation < payload.generation) { await fs.rm(path.join(base, entry), { recursive: true, force: true }); }
     }
+  }
+
+  async applyMachine(deviceId: string, { acceptsWork, providers, projects }: MachineInfo): Promise<void> {
+    const machines = await readMachines(this.root);
+    await writeFileAtomic(path.join(this.root, MACHINES_FILE), JSON.stringify({ ...machines, [deviceId]: { acceptsWork, providers, projects } }));
   }
 
   private owners: OwnerRecord[] | undefined;
