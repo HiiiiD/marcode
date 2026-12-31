@@ -265,6 +265,8 @@ export interface SessionState {
   outgoing?: OutgoingCommand[];
   /** Host-derived while this session is being handed to another machine, or after that failed; never persisted. */
   handoff?: HandoffProgress;
+  /** Host-only: it moved here without its agent thread, and the next message has to bring the transcript along. */
+  owesSeed?: true;
   /**
    * The session's project (normalised git remote of its checkout), persisted. Set by the host when
    * the session is created, loaded or relocated; never cleared because a later cwd resolves to none.

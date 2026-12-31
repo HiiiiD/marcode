@@ -1,3 +1,4 @@
+import type { SessionState } from '../protocol/messages';
 import type { CodeInfo } from './move-records';
 
 /** A session this machine handed over, from its answer until somebody's claim settles whose it is. Read-only here meanwhile. */
@@ -22,6 +23,18 @@ export interface Landing {
   movedFrom?: string;
 }
 
+/** The checkout a session left, updated with what came back. The folder is the user's own: undoing this never deletes it. */
+export interface InPlace {
+  kind: 'in-place'; root: string;
+  /** The branch's name here; none for a detached checkout. */
+  branch?: string;
+  /** `index` is the tree of what was staged. */
+  from: { head: string; tree: string; index: string };
+  to: { head: string; tree: string };
+  /** The hidden ref `from` is saved under. */
+  kept: string;
+}
+
 /** A session on its way here. Whatever stage a crash left it in, the next start finishes it or takes it back. */
 export interface Arrival {
   sessionId: string;
@@ -37,5 +50,7 @@ export interface Arrival {
   blobId?: string;
   prompt?: string;
   offer?: true;
+  /** The session as the other device last described it, from when the claim is made: afterwards it may be listed nowhere. */
+  row?: SessionState;
   notes: string[];
 }

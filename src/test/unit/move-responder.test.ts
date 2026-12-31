@@ -43,7 +43,7 @@ const until = async (done: () => boolean | Promise<boolean>, ms = 5000) => {
 };
 
 async function rig(
-  script: () => AgentEvent[] = () => [{ kind: 'text', delta: 'ok' }, { kind: 'turn-end', reason: 'done' }], claimTimeoutMs = 60_000,
+  script: (text: string) => AgentEvent[] = () => [{ kind: 'text', delta: 'ok' }, { kind: 'turn-end', reason: 'done' }], claimTimeoutMs = 60_000,
   opts: { threadFile?: string; offers?: OfferBook } = {},
 ) {
   const repo = await pushedRepo();
@@ -358,5 +358,71 @@ suite('MoveResponder', function () {
     assert.strictEqual(pushFirstReason('PC-desk', { modified: 1, unpushed: 3, upstream: true }), 'Push your changes on PC-desk first: 1 modified file and 3 unpushed commits.');
     assert.strictEqual(pushFirstReason('PC-desk', { modified: 0, unpushed: 0, upstream: false }), 'Push your changes on PC-desk first: this branch has no upstream.');
     assert.strictEqual(pushFirstReason('PC-desk', { modified: 0, unpushed: 0, upstream: true }), undefined);
+  });
+
+  test('the code comes from where the session is once its turn ended, not from where it was asked for', async () => {
+    const r = await rig(() => [{ kind: 'text', delta: 'working…' }]);
+    const id = r.session.state.id;
+    const other = path.join(await tmp('mar-other-'), 'wt');
+    git(r.repo, 'worktree', 'add', '-q', '-b', 'elsewhere', other);
+    await fs.writeFile(path.join(other, 'work.txt'), 'the work');
+    r.session.send('long job');
+    await until(() => r.session.state.status === 'running');
+    r.store.append(id, { id: 'r1', ts: 1, role: 'relocation', path: other, state: 'pending' } as never);
+    await r.store.flush(id);
+    // Queued behind the turn, then the handoff arrives and the turn ends.
+    const stop = r.provider.runs.at(-1)!;
+    const interrupt = stop.interrupt.bind(stop);
+    stop.interrupt = async () => { await new Promise((res) => setTimeout(res, 100)); await interrupt(); };
+    await r.ask({ code: 'always', cancelTurn: false });
+    await new Promise((res) => setTimeout(res, 60));
+    await r.manager.relocate(id, 'r1', true);
+    await until(() => r.replies().length === 1);
+    const [reply] = r.replies();
+    assert.strictEqual(reply.ok && reply.code?.branch, 'elsewhere', JSON.stringify(reply));
+    assert.strictEqual(r.state.hold(id)?.code?.root, other);
+  });
+
+  test('a message typed while the session is being got ready runs first, and its answer travels', async () => {
+    const r = await rig((text) => (text === 'first'
+      ? [{ kind: 'text', delta: 'ok' }, { kind: 'turn-end', reason: 'done' }]
+      : [{ kind: 'text', delta: 'half ' }]));
+    const id = r.session.state.id;
+    r.session.send('first');
+    await until(() => r.session.state.status === 'idle');
+    const files = r.manager.attachmentFiles.bind(r.manager);
+    let typed = false;
+    r.manager.attachmentFiles = async (x) => {
+      const found = await files(x);
+      if (!typed) { typed = true; r.session.send('one more thing');
+        setTimeout(() => {
+          r.provider.runs.at(-1)!.emit({ kind: 'text', delta: 'done' });
+          r.provider.runs.at(-1)!.emit({ kind: 'turn-end', reason: 'done' });
+        }, 200);
+      }
+      return found;
+    };
+    await r.ask();
+    await until(() => r.replies().length === 1);
+    assert.strictEqual(r.replies()[0].ok, true);
+    const items = (await new TranscriptStore(r.store.root).tail(id, 1000)).items;
+    assert.deepStrictEqual(items.flatMap((i) => (i.role === 'user' || i.role === 'assistant' ? [i.text] : [])), ['first', 'ok', 'one more thing', 'half done']);
+    assert.strictEqual(items.some((i) => i.role === 'error'), false);
+  });
+
+  test('subagents started by the turn that is finishing stop the handoff', async () => {
+    const r = await rig(() => [{ kind: 'text', delta: 'working…' }]);
+    r.session.send('long job');
+    await until(() => r.session.state.status === 'running');
+    let started = false;
+    const blocker = r.manager.moveBlocker.bind(r.manager);
+    r.manager.moveBlocker = (id) => (started ? 'subagents' : blocker(id));
+    await r.ask();
+    await new Promise((res) => setTimeout(res, 100));
+    started = true;
+    await r.session.interrupt();
+    await until(() => r.replies().length === 1);
+    assert.strictEqual(reasonOf(r.replies()[0]), 'This session has running subagents on PC-desk.');
+    assert.strictEqual(usable(r), true);
   });
 });

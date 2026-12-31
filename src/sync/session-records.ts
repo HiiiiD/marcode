@@ -4,7 +4,7 @@ import { bytes, trimDeep } from './payload-size';
 
 const HOST_ONLY = [
   'owner', 'children', 'subagents', 'backgroundTasks', 'backgroundCommands',
-  'pinned', 'summary', 'open', 'draft', 'remote', 'finishedAt', 'outgoing', 'handoff',
+  'pinned', 'summary', 'open', 'draft', 'remote', 'finishedAt', 'outgoing', 'handoff', 'owesSeed',
 ] as const;
 
 const QUEUED_TEXT = 2000;

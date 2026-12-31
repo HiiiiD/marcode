@@ -84,7 +84,7 @@ export class Arrivals {
 
   /** The point of no return. Everything that can fail has been done by now. */
   async claim(a: Arrival, row: SessionState): Promise<void> {
-    this.save(a, { stage: 'claiming' });
+    this.save(a, { stage: 'claiming', row });
     const client = await this.client();
     for (let n = 1; ; n++) {
       const claim = await claimOrConfirm(client, a.sessionId, a);
@@ -139,15 +139,25 @@ export class Arrivals {
 
   /** Finishes or takes back whatever a crash or a silent server left half done. Never rejects. */
   async settle(): Promise<void> {
-    for (const a of this.deps.state.arrivals(this.deps.workspace)) {
-      if (this.running.has(a.sessionId) || Date.now() < (this.retryAt.get(a.sessionId) ?? 0)) { continue; }
-      this.retryAt.set(a.sessionId, Date.now() + (this.deps.retryMs ?? 10_000));
-      await this.exclusive(a.sessionId, async () => {
-        // Read again under the lock: another host may just have finished it.
-        const current = this.deps.state.arrivals(this.deps.workspace).find((x) => x.sessionId === a.sessionId);
-        if (current) { await this.settleOne(current); }
-      }).catch((err: unknown) => { console.error('[mar-code] sync: could not finish moving', a.sessionId, err); });
+    try {
+      for (const a of this.deps.state.arrivals(this.deps.workspace)) {
+        if (this.running.has(a.sessionId) || Date.now() < (this.retryAt.get(a.sessionId) ?? 0)) { continue; }
+        this.retryAt.set(a.sessionId, Date.now() + (this.deps.retryMs ?? 10_000));
+        await this.exclusive(a.sessionId, () => this.settleNow(a.sessionId))
+          .catch((err: unknown) => { console.error('[mar-code] sync: could not finish moving', a.sessionId, err); });
+      }
+    } catch (err) {
+      console.error('[mar-code] sync: could not read what is on its way here', err);
     }
+  }
+
+  /** For a caller that already has the session to itself. True while its fate is still open. */
+  async settleNow(id: SessionId): Promise<boolean> {
+    const find = (): Arrival | undefined => this.deps.state.allArrivals().find((x) => x.sessionId === id);
+    // Read under the lock: another host may just have finished it. Another workspace's is that one's to finish.
+    const current = find();
+    if (current?.workspace === this.deps.workspace) { await this.settleOne(current); }
+    return find() !== undefined;
   }
 
   private async settleOne(a: Arrival): Promise<void> {
@@ -160,8 +170,8 @@ export class Arrivals {
       this.won(a);
     }
     const local = manager.publishableSession(a.sessionId) !== undefined;
-    if (a.stage === 'claimed' && !local) {
-      const row = manager.remoteRow(a.sessionId);
+    if (a.stage === 'claimed') {
+      const row = manager.remoteRow(a.sessionId) ?? a.row;
       // Not listed yet; it is this device's now, so it is looked for again.
       if (!row) { return; }
       await this.finish(a, row, await this.prepare(a, row));

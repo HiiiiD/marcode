@@ -33,6 +33,7 @@ export async function carryRefusal(cwd: string): Promise<string | undefined> {
   for (const [file, what] of UNFINISHED) {
     if (await exists(path.join(gitDir, file))) { return `Finish or abort ${what} in this checkout first.`; }
   }
+  if ((await runGit(root, ['ls-files', '--unmerged', '-z'])).out !== '') { return 'Resolve the conflicts in this checkout first.'; }
   const submodule = await changedSubmodule(root);
   return submodule ? `The submodule ${submodule} has changes, and those cannot be sent.` : undefined;
 }

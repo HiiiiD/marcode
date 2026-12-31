@@ -185,4 +185,40 @@ suite('receiving a session with its code', function () {
     const items = (await w.manager.transcriptTail('mv1', 200))?.items ?? [];
     assert.deepStrictEqual([await w.prompts(), items.filter((i) => i.role === 'error' && /may not have been sent/.test(i.message)).length], [[], 1]);
   });
+
+  test('whatever stops it while the conversation is being copied, the next start brings all of it', async () => {
+    const w = await codeWorld();
+    const manager = w.manager as unknown as { installAttachments(...args: unknown[]): Promise<unknown> };
+    const real = manager.installAttachments.bind(w.manager);
+    manager.installAttachments = async () => { await w.manager.persistNow(); throw new Error('killed'); };
+    const done = w.service.receiveOffer({ sessionId: 'mv1', from: w.a.deviceId, offerId: 'o1', prompt: 'go on', cancelTurn: false });
+    await w.reply();
+    await done;
+    manager.installAttachments = real;
+    await settled(w);
+    const items = (await w.manager.transcriptTail('mv1', 200))?.items ?? [];
+    assert.deepStrictEqual([items.filter((i) => i.id === 'u1').length, items.filter((i) => i.role === 'switch').length, await w.prompts()], [1, 1, ['go on']]);
+  });
+
+  test('trying again while the claim is undecided finishes the first try instead of losing it', async () => {
+    const w = await codeWorld();
+    // Won, but no answer ever arrives.
+    w.hooks.claim = async (real) => { await real(); return { ok: false, error: 'timeout' }; };
+    const first = w.move();
+    await w.reply();
+    assert.strictEqual((await first).at(-1)?.state, 'failed');
+    const second = (await w.move()).at(-1);
+    assert.match(second?.state === 'failed' ? second.reason : '', /already on its way here/);
+    assert.deepStrictEqual([w.service.active(), w.worktrees()], [1, 2]);
+    w.hooks.claim = undefined;
+    assert.strictEqual((await w.move()).at(-1)?.state, 'done');
+    assert.deepStrictEqual([w.manager.isRemote('mv1'), w.service.active(), w.worktrees(), await w.ownerNow()], [false, 0, 2, [['here', 1]]]);
+  });
+
+  test('a project kept out of sync here never arrives', async () => {
+    const w = await codeWorld({ excluded: ['github.com/a/b'] });
+    const last = (await w.move()).at(-1);
+    assert.match(last?.state === 'failed' ? last.reason : '', /kept out of sync here/);
+    assert.deepStrictEqual([w.untouched(), w.manager.isRemote('mv1')], [CLEAN, true]);
+  });
 });

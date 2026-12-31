@@ -5,6 +5,7 @@ import { readCredentials, type SyncCredentials } from '../../sync/credentials';
 import { CARRIES_CODE } from '../../sync/command-records';
 import type { Arrival } from '../../sync/move-journal';
 import type { MoveReplyPayload } from '../../sync/move-records';
+import { isShareableProject } from '../../sync/memory-records';
 import { ownerKey } from '../../sync/owner-key';
 import { SyncClient, type SyncClientOptions } from '../../sync/sync-client';
 import type { SyncState } from '../../sync/sync-state';
@@ -37,6 +38,7 @@ export interface MoveServiceDeps {
   now?: () => number;
   client?: (creds: SyncCredentials) => SyncClient;
   clientOptions?: SyncClientOptions;
+  excluded?: string[];
 }
 
 export interface Offer { sessionId: SessionId; from: string; offerId: string; prompt: string; cancelTurn: boolean }
@@ -170,7 +172,11 @@ export class MoveService {
     id: SessionId, how: { requestId: string; verb: string; prompt?: string; offer?: boolean; seen?: true }, work: (a: Arrival, row: SessionState) => Promise<Arrived>,
   ): Promise<Arrived> {
     const done = await this.arrivals.exclusive(id, async () => {
+      // An earlier try may have won the session already: a new one must not forget that.
+      if (await this.arrivals.settleNow(id)) { throw new MoveFailed('This session is already on its way here. The move finishes by itself once the sync server can be reached.'); }
+      if (this.deps.manager.publishableSession(id)) { return { sessionId: id, thread: 'restarted' as const }; }
       const row = this.row(id);
+      if (row.projectId && !isShareableProject(row.projectId, this.deps.excluded ?? [])) { throw new MoveFailed('This project is kept out of sync here, so its sessions cannot move here.'); }
       const { deviceId, deviceName, lastSeenAt } = row.remote!;
       const a: Arrival = {
         sessionId: id, workspace: this.deps.workspace, from: deviceId, requestId: how.requestId, stage: 'landing', expect: 0, baseRev: 0, root: '',

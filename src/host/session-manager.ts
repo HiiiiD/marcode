@@ -123,6 +123,8 @@ export class SessionManager implements SessionSink {
    * transcript is handed to a pane.
    */
   private queuedMoves = new Map<SessionId, string>();
+  /** Queued moves being performed: the session is idle, but about to be somewhere else. */
+  private movesRunning = new Map<SessionId, Promise<void>>();
   /**
    * setVisible() reveals a session by fetching its snapshot (an await), then
    * emitting `session-snapshot`. A patch for that same id can arrive from
@@ -2024,7 +2026,9 @@ export class SessionManager implements SessionSink {
       await this.adoptDiskCopy(state);
     }
     state.status = 'idle';
-    const session = new AgentSession(state, provider, this.store, this);
+    // Said to restart from the transcript, and not spoken to since: the text itself was only in memory.
+    const owed = state.owesSeed ? buildSeed((await this.store.tail(id, 200)).items, undefined, state.cwd) : undefined;
+    const session = new AgentSession(state, provider, this.store, this, owed);
     this.live.set(id, session);
     const cached = this.catalogSvc.get(this.keyOf(state));
     if (cached) { session.setInvocables(cached); }
@@ -2499,10 +2503,11 @@ export class SessionManager implements SessionSink {
     if (itemId === undefined) { return; }
     this.queuedMoves.delete(id);
     if (this.disposed || !this.live.has(id)) { return; }
-    void this.performQueuedMove(id, itemId).catch(() => {
+    const move = this.performQueuedMove(id, itemId).catch(() => {
       // Errors are state. The move records what it can in the transcript;
       // there is nothing to throw at from an event pump.
-    });
+    }).finally(() => { if (this.movesRunning.get(id) === move) { this.movesRunning.delete(id); } });
+    this.movesRunning.set(id, move);
   }
 
   /**
@@ -2792,21 +2797,33 @@ export class SessionManager implements SessionSink {
 
   /** Lets the current turn finish (or interrupts it), resolving once the session is idle or `timeoutMs` passed. */
   async finishTurn(id: SessionId, cancel: boolean, timeoutMs = 5 * 60_000): Promise<boolean> {
-    const session = this.live.get(id);
-    if (!session) { return true; }
-    const busy = (): boolean => session.state.status === 'running' || session.state.status === 'awaiting-approval';
-    if (busy() && cancel) { await session.interrupt(); }
+    if (!this.live.has(id)) { return true; }
+    if (this.isBusy(id) && cancel) { await this.live.get(id)?.interrupt(); }
     const deadline = Date.now() + timeoutMs;
-    while (busy()) {
+    while (this.isBusy(id)) {
       if (Date.now() > deadline) { return false; }
       await new Promise((r) => setTimeout(r, 100));
     }
     return true;
   }
 
-  /** Stops this host writing the session: flushed, then foreign, with no live run. The lease stays held. */
-  async yieldSession(id: SessionId): Promise<void> {
+  private isBusy(id: SessionId): boolean {
+    const status = this.live.get(id)?.state.status;
+    return status === 'running' || status === 'awaiting-approval' || this.movesRunning.has(id);
+  }
+
+  /** `yieldSession`, unless something started since the caller last looked; then nothing happens and this says false. */
+  async yieldIfQuiet(id: SessionId): Promise<boolean> {
+    const at = this.meta.get(id)?.updatedAt;
     await this.store.flush(id);
+    if (this.isBusy(id) || this.moveBlocker(id) || this.meta.get(id)?.updatedAt !== at) { return false; }
+    await this.yieldSession(id, true);
+    return true;
+  }
+
+  /** Stops this host writing the session: flushed, then foreign, with no live run. The lease stays held. */
+  async yieldSession(id: SessionId, flushed = false): Promise<void> {
+    if (!flushed) { await this.store.flush(id); }
     this.yielded.add(id);
     this.store.markForeign(id);
     const session = this.live.get(id);
@@ -2945,15 +2962,18 @@ export class SessionManager implements SessionSink {
     // Its parked messages and open approvals belong to the device it came from, which may already have run them.
     const { remote: _remote, queued: _queued, waitingOn: _waitingOn, outgoing: _outgoing, finishedAt: _finishedAt, ...state } = input.state;
     this.store.clearForeign(id);
-    // Listed as this host's before the first write: the publisher only sends a session it can see is ours.
-    this.meta.set(id, state as SessionState);
-    this.handedOff?.unmark(id);
     // A crash can have cut an earlier try short: what it wrote stays, the rest follows.
     const had = new Set((await this.store.tail(id, Number.MAX_SAFE_INTEGER)).items.map((i) => i.id));
     const note: TranscriptItem = { id: input.noticeId ?? `moved-${Date.now()}`, ts: Date.now(), role: 'switch', kind: 'relocation', text: input.notice };
-    for (const item of [...await this.installAttachments(id, input.items, input.attachments), note]) {
+    for (const item of await this.installAttachments(id, input.items, input.attachments)) {
       if (!had.has(item.id)) { this.store.append(id, item); }
     }
+    await this.store.flush(id);
+    // Listed only once the conversation is on disk: a crash before this leaves another device's session, to be fetched again.
+    // The note comes after, as the first write of a session the publisher can see is ours: it then sends all of it.
+    this.meta.set(id, { ...state, ...(input.seed ? { owesSeed: true } : {}) } as SessionState);
+    this.handedOff?.unmark(id);
+    if (!had.has(note.id)) { this.store.append(id, note); }
     await this.store.flush(id);
     await this.ownership?.claim(id);
     const session = new AgentSession(this.meta.get(id) as SessionState, provider, this.store, this, input.seed);

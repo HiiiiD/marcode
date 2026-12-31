@@ -29,4 +29,32 @@ suite('adopting a moved session', () => {
       assert.deepStrictEqual(said, ['typed here']);
     } finally { await manager.dispose(); }
   });
+
+  test('a restart before the first message does not cost the agent the conversation it was told to restart from', async () => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'marcode-adopt-'));
+    const now = Date.now();
+    const state = {
+      id: 'mv', providerId: 'fake', model: 'm', title: 't', name: 'n', cwd: dir, status: 'idle', permissionMode: 'default',
+      includeEditorContext: false, resumeTokens: {}, createdAt: now, updatedAt: now,
+    } as SessionState;
+    const boot = async () => {
+      const provider = new FakeProvider(() => [{ kind: 'turn-end', reason: 'done' }]);
+      const manager = new SessionManager(new TranscriptStore(dir), new Map<string, AgentProvider>([['fake', provider]]), () => {});
+      await manager.init();
+      return { provider, manager };
+    };
+    const first = await boot();
+    await first.manager.adoptMoved({ state, items: [{ id: 'u1', ts: 1, role: 'user', text: 'the plan is blue' }], seed: 'the plan is blue', notice: 'moved' });
+    await first.manager.dispose();
+    const second = await boot();
+    (await second.manager.open('mv')).send('continue');
+    assert.match(second.provider.sent[0].text, /the plan is blue[^]*continue$/);
+    await second.manager.flushSession('mv');
+    await second.manager.dispose();
+    // Told once.
+    const third = await boot();
+    (await third.manager.open('mv')).send('again');
+    assert.strictEqual(third.provider.sent[0].text, 'again');
+    await third.manager.dispose();
+  });
 });

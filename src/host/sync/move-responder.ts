@@ -19,6 +19,7 @@ import type { ThreadPublisher } from './thread-publisher';
 export interface MoveSource extends HeldSessions {
   moveBlocker(id: SessionId): 'subagents' | 'side' | undefined;
   finishTurn(id: SessionId, cancel: boolean): Promise<boolean>;
+  yieldIfQuiet(id: SessionId): Promise<boolean>;
   attachmentFiles(id: SessionId): Promise<Array<{ attachmentId: string; name: string; mime: string; path: string }>>;
 }
 
@@ -42,6 +43,8 @@ export interface MoveResponderDeps {
   pollMs?: number;
 }
 
+/** Each is a whole turn somebody started while the session was being got ready. */
+const MAX_ROUNDS = 10;
 class Refused extends Error {}
 const UNREACHABLE = 'could not reach the sync server';
 
@@ -134,22 +137,34 @@ export class MoveResponder {
   private async answer(from: string, request: MoveRequestPayload): Promise<void> {
     const { manager, deviceName, state: sync, offers } = this.deps;
     const { sessionId: id, offerId } = request;
-    const blocker = manager.moveBlocker(id);
-    if (blocker) { throw new Refused(blocker === 'subagents' ? `This session has running subagents on ${deviceName}.` : `This session has an open side chat on ${deviceName}.`); }
+    const refuseBlocked = () => {
+      const blocker = manager.moveBlocker(id);
+      if (blocker) { throw new Refused(blocker === 'subagents' ? `This session has running subagents on ${deviceName}.` : `This session has an open side chat on ${deviceName}.`); }
+    };
+    refuseBlocked();
     if (offerId && !offers?.expects(offerId, id, from)) { throw new Refused(`${deviceName} is no longer handing this session off.`); }
-    const { cwd } = manager.publishableSession(id)!;
+    const cwdNow = (): string => manager.publishableSession(id)!.cwd;
     // Before the turn is touched: a request that cannot work must cost nothing.
-    await this.sendsCode(request, cwd);
+    await this.sendsCode(request, cwdNow());
 
     if (offerId) { offers?.step(offerId, 'turn'); }
-    if (!(await manager.finishTurn(id, request.cancelTurn))) { throw new Refused(`The turn running on ${deviceName} did not finish in time.`); }
-    // Ahead of the reply in this device's stream, so the target has them by the time it reads the reply.
-    await this.deps.threads.attachments(id, await manager.attachmentFiles(id));
-    // Uploaded while still ours: once yielded, the thread publisher no longer counts it as this host's.
-    const thread = await this.deps.threads.turnEnded(id);
-    try {
+    let thread: Awaited<ReturnType<ThreadPublisher['turnEnded']>>;
+    let cwd: string;
+    for (let n = 1; ; n++) {
+      // Only the turn that was running when it was asked for is stopped, not a message typed since.
+      if (!(await manager.finishTurn(id, request.cancelTurn && n === 1)) || n > MAX_ROUNDS) { throw new Refused(`The turn running on ${deviceName} did not finish in time.`); }
+      // Again: the turn may have started some.
+      refuseBlocked();
+      // Ahead of the reply in this device's stream, so the target has them by the time it reads the reply.
+      await this.deps.threads.attachments(id, await manager.attachmentFiles(id));
+      // Uploaded while still ours: once yielded, the thread publisher no longer counts it as this host's.
+      thread = await this.deps.threads.turnEnded(id);
+      // Only now: a move to another folder can have been waiting for the turn to end.
+      cwd = cwdNow();
       // Flushed and read-only before the rev is read: nothing written after it could be missed by the target.
-      await manager.yieldSession(id);
+      if (await manager.yieldIfQuiet(id)) { break; }
+    }
+    try {
       await this.deps.sessions.settled(id);
       if (offerId) { offers?.step(offerId, 'code'); }
       const code = await this.sendsCode(request, cwd) ? await this.sendCode(cwd) : undefined;

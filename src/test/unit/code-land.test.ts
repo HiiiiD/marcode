@@ -92,4 +92,39 @@ suite('landing unfinished work', function () {
     assert.match(String(got(await r.land())), /^The code could not be unpacked\./);
     assert.deepStrictEqual([all(r.laptop), trees(r.laptop)], before);
   });
+
+  test('two landings of one branch at the same moment both arrive, each in its own worktree on its own branch', async () => {
+    const r = await rig('feat/csv');
+    const landed = await Promise.all([r.land(), r.land(), r.land()]);
+    const places = landed.map((l) => (l.ok ? [path.basename(l.landing.root), l.landing.branch] : l.reason));
+    assert.deepStrictEqual(places.map((p) => p[0]).sort(), ['feat-csv', 'feat-csv-2', 'feat-csv-3']);
+    assert.strictEqual(new Set(places.map((p) => p[1])).size, 3, JSON.stringify(places));
+    for (const l of landed) {
+      if (!l.ok) { continue; }
+      assert.strictEqual(await fs.readFile(path.join(l.landing.root, 'README.md'), 'utf8'), 'uncommitted\n');
+      assert.strictEqual(gitIn(l.landing.root)('branch', '--show-current').trim(), l.landing.branch);
+      assert.strictEqual(gitIn(l.landing.root)('rev-parse', 'HEAD').trim(), r.code.head);
+    }
+  });
+
+  test('undoing never removes a folder or a branch that is somebody else\'s by now', async () => {
+    const r = await rig();
+    const first = await r.land();
+    if (!first.ok) { throw new Error(first.reason); }
+    await undoLanding(first.landing);
+    const second = await r.land();
+    if (!second.ok) { throw new Error(second.reason); }
+    assert.strictEqual(second.landing.root, first.landing.root);
+    await fs.writeFile(path.join(second.landing.root, 'precious.txt'), 'mine');
+    const before = [all(r.laptop), trees(r.laptop)];
+    await undoLanding(first.landing);
+    assert.deepStrictEqual([all(r.laptop), trees(r.laptop)], before);
+    assert.strictEqual(await fs.readFile(path.join(second.landing.root, 'precious.txt'), 'utf8'), 'mine');
+    // A plain folder made there after a crash, too.
+    const plain = path.join(r.laptop, '.worktrees', 'plain');
+    await fs.mkdir(plain, { recursive: true });
+    await fs.writeFile(path.join(plain, 'precious.txt'), 'mine');
+    await undoLanding({ mainRoot: r.laptop, root: plain, ref: 'refs/marcode/in/x', head: r.code.head });
+    assert.strictEqual(await fs.readFile(path.join(plain, 'precious.txt'), 'utf8'), 'mine');
+  });
 });

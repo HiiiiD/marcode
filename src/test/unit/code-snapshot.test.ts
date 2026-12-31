@@ -4,6 +4,7 @@ import * as path from 'node:path';
 import { suite, test } from 'mocha';
 import { codePreview } from '../../host/code/carry-check';
 import { landCode } from '../../host/code/land';
+import { runGit } from '../../host/code/run-git';
 import { snapshotTree, takeSnapshot } from '../../host/code/snapshot';
 import { gitIn, originAndClones, tmpDir } from '../fixtures/git-repos';
 
@@ -136,5 +137,30 @@ suite('taking unfinished work', function () {
     await fs.writeFile(path.join(desk, 'big.bin'), randomBytes(51 * 1024 * 1024));
     assert.match(await refusal(desk), /^The unfinished work is 5\d MB, and at most 50 MB can be sent\. Push the branch first\.$/);
     assert.strictEqual(refs(desk).includes('marcode'), false);
+  });
+
+  test('conflicts left by a stash refuse, though no merge is in progress', async () => {
+    const { dirs: [desk] } = await originAndClones(['desk']);
+    const git = gitIn(desk);
+    await fs.writeFile(path.join(desk, 'README.md'), 'mine\n');
+    git('stash', '-q');
+    await fs.writeFile(path.join(desk, 'README.md'), 'other\n');
+    git('commit', '-qam', 'other');
+    assert.throws(() => git('stash', 'pop', '-q'));
+    assert.strictEqual(await refusal(desk), 'Resolve the conflicts in this checkout first.');
+  });
+
+  test('a git whose helper hangs is given up on time, and the helper goes with it', async () => {
+    if (process.platform === 'win32') { return; }
+    const { dirs: [desk] } = await originAndClones(['desk']);
+    const dir = await tmpDir('marcode-ssh-');
+    const ssh = path.join(dir, 'ssh');
+    await fs.writeFile(ssh, `#!/bin/sh\necho $$ > ${dir}/pid\nexec sleep 20\n`, { mode: 0o755 });
+    const at = Date.now();
+    const run = await runGit(desk, ['ls-remote', 'ssh://nowhere.invalid/x.git'], { timeoutMs: 1000, env: { GIT_SSH_COMMAND: ssh } });
+    assert.deepStrictEqual([run.ok, run.err, Date.now() - at < 5000], [false, 'git ls-remote took too long', true]);
+    await new Promise((r) => setTimeout(r, 200));
+    const pid = Number(await fs.readFile(path.join(dir, 'pid'), 'utf8'));
+    assert.throws(() => process.kill(pid, 0));
   });
 });

@@ -517,6 +517,7 @@ export class AgentSession {
       && this.sink.recall !== undefined;
     this.firstDelivered = true;
     this.seed = undefined;
+    delete this._state.owesSeed;
     const dispatch = (body: string) => {
       if (this.disposed) { return; }
       try {

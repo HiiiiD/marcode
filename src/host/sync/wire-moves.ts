@@ -62,7 +62,7 @@ export function wireMoves(deps: {
     return unreadable ? { acceptWork: false, allowBypass: false } : config.sync;
   };
   const moves = new MoveService({
-    manager, state: stores.state, home: deps.home, mirrorRoot: stores.mirrorRoot, roots: deps.roots, projects: deps.projects,
+    manager, state: stores.state, home: deps.home, mirrorRoot: stores.mirrorRoot, roots: deps.roots, projects: deps.projects, excluded: deps.excluded,
     hostKind: deps.hostKind, workspace: deps.workspace, allowBypass: async () => (await settings()).allowBypass,
     takeOverAfterMs: deps.takeOverAfterMinutes * 60_000, ...(deps.pollMs !== undefined ? { pollMs: deps.pollMs } : {}),
   });
@@ -78,7 +78,7 @@ export function wireMoves(deps: {
     settings,
     receive: {
       has: async (projectId) => (await checkoutsFor(projectId, deps.roots(), deps.projects)).some((c) => c.main),
-      start: (offer) => { void moves.receiveOffer(offer); },
+      start: (offer) => { void moves.receiveOffer(offer).catch((err: unknown) => { console.error('[mar-code] sync: could not take a handed-off session', err); }); },
     },
   });
   executor.start();

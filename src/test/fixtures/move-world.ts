@@ -32,7 +32,7 @@ export const ok = <T>(r: { ok: true; value: T } | { ok: false; error: string }):
 export const item = (id: string, text: string): TranscriptItem => ({ id, ts: 1, role: 'user', text });
 
 /** The receiving device of a move over a real server and mirror; the sending one is played by `answer`. */
-export async function world(opts: { root?: string; state?: Partial<SessionState>; threads?: boolean; online?: boolean; lastSeenAt?: number; now?: () => number } = {}) {
+export async function world(opts: { root?: string; state?: Partial<SessionState>; threads?: boolean; online?: boolean; lastSeenAt?: number; now?: () => number; excluded?: string[] } = {}) {
   const store = new SyncStore(path.join(await tmp('mar-ms-srv-'), 's.sqlite'));
   const bytes = randomBytes(16);
   store.setBootstrap(hashSecret(bytes));
@@ -71,7 +71,7 @@ export async function world(opts: { root?: string; state?: Partial<SessionState>
   const service = new MoveService({
     manager, state, home, mirrorRoot, roots: () => [root], projects: new ProjectResolver([]),
     hostKind: 'vscode', workspace: ws, allowBypass: async () => hooks.allowBypass === true, retryMs: 20,
-    takeOverAfterMs: 10 * 60_000, replyTimeoutMs: 1500, mirrorTimeoutMs: 1500, pollMs: 20, now: opts.now,
+    takeOverAfterMs: 10 * 60_000, replyTimeoutMs: 1500, mirrorTimeoutMs: 1500, pollMs: 20, now: opts.now, excluded: opts.excluded,
     client: (creds) => new (class extends SyncClient {
       override claimOwner(id: string, claim: Claim) {
         const real = () => super.claimOwner(id, claim);
