@@ -2,6 +2,7 @@ import { useKeyboard } from '@opentui/react';
 import type { KeyBinding, TextareaRenderable } from '@opentui/core';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { parseAttachCommand, parsePastedPaths } from '../../client-core/path-paste';
+import { remoteTextRefusal } from '../../client-core/remote-session';
 import { parseShellCommand } from '../../client-core/shell-command';
 import { sideChatText } from '../../client-core/side-chat-command';
 import { promptHistory } from '../../client-core/prompt-history';
@@ -36,6 +37,7 @@ export function Composer({ sessionId, focused, onOpenPicker }: { sessionId: Sess
   const { state, post, drafts, setMentionOpen, setNotice, dismissRejection } = useTuiStore();
   const pane = state.byId[sessionId];
   const running = pane?.summary.status === 'running';
+  const device = pane?.summary.remote?.deviceName;
   const queued = pane?.summary.queued ?? [];
   const attachments = pane?.attachments ?? [];
   const rejected = state.rejectionBySession[sessionId] ?? [];
@@ -48,9 +50,11 @@ export function Composer({ sessionId, focused, onOpenPicker }: { sessionId: Sess
   const [text, setText] = useState('');
   const [caret, setCaret] = useState(0);
   const tokens = useTokens();
-  const shellMode = parseShellCommand(text) !== undefined;
-  const popup = useMentionPopup({ sessionId, text: shellMode ? '' : text, caret });
-  const slash = useInvocablePopup({ sessionId, text: shellMode ? '' : text });
+  const shellMode = device === undefined && parseShellCommand(text) !== undefined;
+  // Both menus list what this machine has, which a session on another device cannot use.
+  const menuText = shellMode || device !== undefined ? '' : text;
+  const popup = useMentionPopup({ sessionId, text: menuText, caret });
+  const slash = useInvocablePopup({ sessionId, text: menuText });
   const anyOpen = popup.open || slash.open;
   useEffect(() => { setMentionOpen(anyOpen); return () => { setMentionOpen(false); }; }, [anyOpen]);
 
@@ -114,6 +118,8 @@ export function Composer({ sessionId, focused, onOpenPicker }: { sessionId: Sess
   const submit = () => {
     const value = (box.current?.plainText ?? '').trim();
     if (value === '') { return; }
+    const refused = device === undefined ? undefined : remoteTextRefusal(value);
+    if (refused) { setNotice(refused); return; }
     const sideQuestion = sideChatText(value);
     if (sideQuestion !== undefined) {
       popup.prune(value);
@@ -222,7 +228,7 @@ export function Composer({ sessionId, focused, onOpenPicker }: { sessionId: Sess
           ref={box}
           focused={focused}
           keyBindings={KEY_BINDINGS}
-          placeholder={running ? 'Working… Esc to interrupt' : 'Message — Enter send, Ctrl+J newline'}
+          placeholder={device !== undefined ? `Message ${device}` : running ? 'Working… Esc to interrupt' : 'Message — Enter send, Ctrl+J newline'}
           onContentChange={onContentChange}
           onCursorChange={() => { setCaret(box.current?.cursorOffset ?? 0); }}
           onPaste={(event) => {

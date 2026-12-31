@@ -52,7 +52,7 @@ export function Pane({ rect, compact, focused, liveZone, onFocus, onHide, onFork
       <Transcript
         sessionId={id}
         focused={focused && liveZone === 'transcript'}
-        relocationKeys={summary?.owner ? 'none' : focused ? 'live' : 'idle'}
+        relocationKeys={summary?.owner || summary?.remote ? 'none' : focused ? 'live' : 'idle'}
         onFork={(itemId) => { onFork(id, itemId); }}
       />
       <box flexShrink={0}>

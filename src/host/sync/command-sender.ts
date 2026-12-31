@@ -141,7 +141,8 @@ export class CommandSender {
   private publish(id: SessionId): void {
     if (this.disposed) { return; }
     this.deps.changed(id, (this.entries.get(id) ?? []).map((e) => ({
-      id: e.commandId, kind: e.body.kind, ...(e.body.kind === 'send' ? { text: e.body.text } : {}), state: e.state, ...(e.reason ? { reason: e.reason } : {}),
+      id: e.commandId, kind: e.body.kind, ...(e.body.kind === 'send' ? { text: e.body.text } : {}),
+      ...('requestId' in e.body ? { requestId: e.body.requestId } : {}), state: e.state, ...(e.reason ? { reason: e.reason } : {}),
     })));
   }
 

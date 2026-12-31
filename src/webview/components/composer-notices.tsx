@@ -3,23 +3,30 @@ import { cn } from "@/lib/utils";
 import { Clock, Loader, TriangleAlert, X } from "lucide-react";
 import type { PaneShell } from "../lib/client-store";
 import { useStore } from "../store";
+import { gapNotice } from "../../client-core/remote-session";
 import { AttachmentChip } from "./attachment-chips";
+import { OutgoingCommands } from "./outgoing-commands";
 
 export function ComposerNotices({
   pane,
   blockedReason,
   blockedReasonId,
+  refusal,
 }: {
   pane: PaneShell;
   blockedReason: string | undefined;
   blockedReasonId: string;
+  /** Why the text just submitted was kept in the box. */
+  refusal?: string;
 }) {
   const { post } = useStore();
   const disabled = blockedReason !== undefined;
   const backgroundTasks = pane.summary.backgroundTasks;
   const queued = pane.summary.queued;
+  const gap = gapNotice(pane.summary);
   return (
     <>
+      {gap && <p className="mb-1.5 text-xs text-muted-foreground">{gap}</p>}
       {disabled && (
         // Visible, not sr-only, unlike the other disabled-reasons in this
         // row: those explain a control the user can re-enable in a second
@@ -100,6 +107,15 @@ export function ComposerNotices({
             </div>
           ))}
         </div>
+      )}
+      {pane.summary.remote && (
+        <OutgoingCommands sessionId={pane.summary.id} deviceName={pane.summary.remote.deviceName} commands={pane.summary.outgoing ?? []} />
+      )}
+      {refusal && (
+        <p role="alert" className="mb-1.5 flex items-start gap-1.5 text-xs text-foreground">
+          <TriangleAlert className="mt-px size-3.5 shrink-0 text-attention" aria-hidden />
+          <span>{refusal}</span>
+        </p>
       )}
     </>
   );

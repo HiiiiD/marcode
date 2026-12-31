@@ -1,9 +1,10 @@
-import { useState } from 'react';
 import { ListChecksIcon, TriangleAlertIcon } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { useStore } from '../store';
 import { folderName } from '../format';
 import type { PermissionMeta, SessionId, TranscriptItem } from '../../protocol/messages';
+import { isLivePrompt } from '../lib/pending-prompts';
+import { useAnswered } from '../lib/use-answered';
 import { requestTitle } from '../lib/permission-copy';
 import { approvalNotes } from '../../client-core/fold-approvals';
 import { Markdown } from './markdown';
@@ -72,7 +73,7 @@ export function PermissionCard({
   // double-click (or Allow-then-panic-Deny) gets no feedback that the
   // second click did nothing. Disable both the instant either is clicked,
   // independent of the patch round trip.
-  const [answered, setAnswered] = useState(false);
+  const [answered, setAnswered] = useAnswered(sessionId, item.requestId);
 
   if (item.state !== 'pending') {
     // What the backend and the user said about it rides along as the row's expandable result.
@@ -96,7 +97,8 @@ export function PermissionCard({
   // or late response. Only present live Allow/Deny controls when the host
   // still has this requestId outstanding; otherwise render it as stale so
   // the user isn't offered buttons that do nothing.
-  const isLive = state.byId[sessionId]?.pending.some((p) => p.requestId === item.requestId) ?? false;
+  const pane = state.byId[sessionId];
+  const isLive = pane !== undefined && isLivePrompt(item, pane);
 
   if (!isLive) {
     return (

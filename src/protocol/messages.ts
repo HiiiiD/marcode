@@ -216,6 +216,8 @@ export interface OutgoingCommand {
   kind: 'send' | 'stop' | 'permission' | 'question' | 'cancel-queued' | 'set-model' | 'set-effort' | 'set-mode';
   /** The message, for `send`. */
   text?: string;
+  /** What `permission` and `question` answer. */
+  requestId?: string;
   state: 'sending' | 'failed' | 'unsure';
   reason?: string;
 }

@@ -37,6 +37,8 @@ export function useComposerMenus({
   openHandoff: () => void;
 }) {
   const { state, post } = useStore();
+  // Both menus list what this machine has, which a session on another device cannot use.
+  const local = pane.summary.remote === undefined;
   const entries = withPanelCommands(pane.invocables);
   /**
    * Two entry points, ONE state machine. The control does not have an
@@ -45,7 +47,7 @@ export function useComposerMenus({
    * indistinguishable. A separate flag was the earlier shape and it made the
    * clicked menu keyboard-dead and closed it on the first character typed.
    */
-  const query = menuQuery(text);
+  const query = local ? menuQuery(text) : undefined;
   const view = query !== undefined
     ? (() => { const v = menuView(entries, query); return { ...v, rows: groupInvocables(v.rows) }; })()
     : { rows: [], overflow: 0 };
@@ -70,7 +72,7 @@ export function useComposerMenus({
   // flickering in and out of a row that already wraps.
   const menuBlocked = text.trim().length > 0;
 
-  const refHit = mentionQuery(text, caret);
+  const refHit = local ? mentionQuery(text, caret) : undefined;
   /**
    * Only what is on screen is referable. The roster outlives the split — a
    * closed pane leaves its session alive — so the whole roster would grow the
@@ -100,7 +102,7 @@ export function useComposerMenus({
     )
     : [];
   const refListId = `session-refs-${pane.summary.id}`;
-  const shellMode = isShellPrefix(text);
+  const shellMode = local && isShellPrefix(text);
   const refMenu = useMentionMenu({
     triggered: refHit !== undefined && !shellMode,
     rows: refRows,

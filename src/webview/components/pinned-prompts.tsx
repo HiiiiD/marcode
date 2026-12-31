@@ -13,14 +13,16 @@ import { QuestionCard } from './question-card';
 export function PinnedPrompts({ pane, sessionId, fill }: { pane: PaneState; sessionId: SessionId; fill?: boolean }) {
   const post = usePost();
   const entries = pendingPrompts(pane);
+  // Another device's path names no file here, or the wrong one.
+  const remote = pane.summary.remote !== undefined;
   const sent = useRef(new Set<string>());
   useEffect(() => {
     for (const { item } of entries) {
       if (item.role !== 'permission' || item.tool.kind !== 'plan' || sent.current.has(item.requestId)) { continue; }
       sent.current.add(item.requestId);
-      post({ t: 'open-plan', requestId: item.requestId, text: item.tool.text, ...(item.tool.path ? { path: item.tool.path } : {}) });
+      post({ t: 'open-plan', requestId: item.requestId, text: item.tool.text, ...(item.tool.path && !remote ? { path: item.tool.path } : {}) });
     }
-  }, [entries, post]);
+  }, [entries, post, remote]);
   const [selectedId, setSelectedId] = useState<string>();
   if (entries.length === 0) { return null; }
   const index = Math.max(0, entries.findIndex(({ item }) => item.id === selectedId));

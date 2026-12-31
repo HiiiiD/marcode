@@ -1,5 +1,7 @@
 import { useKeyboard, useRenderer } from '@opentui/react';
 import { useEffect, useRef } from 'react';
+import { ownerReason } from '../../client-core/owner-reason';
+import { canStop, stuckCommand } from '../../client-core/remote-session';
 import type { SessionSummary } from '../../protocol/messages';
 import { actionFor, type Zone } from '../keymap';
 import type { PickerKind } from '../view/pickers';
@@ -58,17 +60,24 @@ export function useAppKeys(k: AppKeys): void {
     // A popup or the roster filter owns Esc and Tab while open; Esc must not also interrupt the turn.
     if (key.name === 'tab' && ((mentionOpen && !key.shift) || rosterFiltering)) { return; }
     if (key.name === 'escape' && (mentionOpen || rosterFiltering)) { return; }
-    // A foreign session is read-only here: no interrupt and no model/effort/mode switch may be posted for it.
-    const s = k.summary && !k.summary.owner ? k.summary : undefined;
-    const busy = s?.status === 'running' || s?.status === 'awaiting-approval';
+    const stuck = k.summary && stuckCommand(k.summary);
+    if (k.summary && stuck && key.ctrl && (key.name === 'r' || key.name === 'x')) {
+      key.preventDefault();
+      post({ t: key.name === 'r' ? 'retry-command' : 'discard-command', id: k.summary.id, commandId: stuck.id });
+      return;
+    }
+    // A session nothing can be sent to from here gets no switch; stopping one on another device needs less.
+    const s = k.summary && ownerReason(k.summary) === undefined ? k.summary : undefined;
+    const target = k.summary && canStop(k.summary) ? k.summary : undefined;
+    const busy = target?.status === 'running' || target?.status === 'awaiting-approval';
     const action = actionFor(k.zone, key, { running: busy, shellRunning: k.runningShellId !== undefined });
     switch (action?.do) {
       case 'toggle-roster': k.toggleRoster(); return;
       case 'new-session': k.openDialog(); return;
       case 'cycle-zone': k.cycleZone(); return;
       case 'interrupt': {
-        if (!s) { return; }
-        const interrupt = () => { post({ t: 'interrupt', id: s.id }); };
+        if (!target) { return; }
+        const interrupt = () => { post({ t: 'interrupt', id: target.id }); };
         // Prompts subscribe after App, so they see this Esc later; one that uses it (leaving a text entry) marks it.
         if (key.name === 'escape' && (k.zone === 'approval' || k.zone === 'question')) {
           queueMicrotask(() => { if (!key.defaultPrevented) { interrupt(); } });
@@ -98,7 +107,7 @@ export function useAppKeys(k: AppKeys): void {
       case 'open-model': if (s) { k.openPicker('model'); } return;
       case 'open-effort': if (s) { k.openPicker('effort'); } return;
       case 'open-mode': if (s) { k.openPicker('mode'); } return;
-      case 'open-context': if (s) { k.openPicker('context'); } return;
+      case 'open-context': if (s && !s.remote) { k.openPicker('context'); } return;
       default: return;
     }
   });

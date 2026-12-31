@@ -10,7 +10,7 @@ export type BottomSlot =
 
 export function bottomSlot(summary: SessionSummary | undefined, pane: PaneState | undefined): BottomSlot {
   const foreign = summary ? ownerReason(summary) : undefined;
-  if (summary && !summary.owner && pane) {
+  if (summary && !foreign && pane) {
     const asks = pane.pendingQuestions;
     const question = asks.find((q) => q.blocking) ?? asks[0];
     if (question) { return { kind: 'question', request: question }; }
