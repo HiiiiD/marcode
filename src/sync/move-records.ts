@@ -2,6 +2,9 @@ export const CHUNK_BYTES = 256 * 1024;
 /** Past this nobody is waiting for the answer any more. */
 export const MOVE_REQUEST_TTL_MS = 10 * 60_000;
 
+/** A checkout's unfinished work: `snapshot` is a commit on top of `head` holding `tree`, everything not ignored. */
+export interface CodeInfo { branch?: string; head: string; tree: string; snapshot: string; /** Repositories inside the checkout, which stay behind. */ left?: string[] }
+
 export type MoveRequestPayload = { type: 'move-request'; v: 1; sessionId: string; requestId: string; to: string; cancelTurn: boolean };
 export type MoveReplyPayload =
   | { type: 'move-reply'; v: 1; sessionId: string; requestId: string; ok: true; lastRev: number; thread?: { generation: number; bytes: number } }
