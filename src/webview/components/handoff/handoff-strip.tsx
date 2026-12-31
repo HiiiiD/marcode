@@ -5,6 +5,7 @@ import { canMoveBack, handedOffNotice, handoffStrip } from "../../../client-core
 import { moveBackStrip } from "../../../client-core/sync/move-dialog";
 import type { SessionSummary } from "../../../protocol/messages";
 import { useStore } from "../../store";
+import { moveBackButtonId } from "./move-back-dialog";
 
 /** Above the composer while a session leaves for another machine, and once it is there. `id` when this is why the composer is off. */
 export function HandoffStrip({ session, id }: { session: SessionSummary; id?: string }) {
@@ -13,7 +14,7 @@ export function HandoffStrip({ session, id }: { session: SessionSummary; id?: st
   if (back && state.moveOpen !== session.id) {
     return (
       <Strip text={back.text} failed={back.failed}>
-        <Button variant="outline" size="xs" onClick={() => openMoveBack(session.id)}>{back.failed ? "Try again" : "Show"}</Button>
+        <Button id={moveBackButtonId(session.id)} variant="outline" size="xs" onClick={() => openMoveBack(session.id)}>{back.failed ? "Try again" : "Show"}</Button>
       </Strip>
     );
   }
@@ -25,7 +26,7 @@ export function HandoffStrip({ session, id }: { session: SessionSummary; id?: st
           <LaptopIcon className="mt-px size-3.5 shrink-0" aria-hidden />
           <span className="min-w-0 wrap-break-word">{there}</span>
         </p>
-        <Button variant="outline" size="xs" onClick={() => openMoveBack(session.id)}>Move back</Button>
+        <Button id={moveBackButtonId(session.id)} variant="outline" size="xs" onClick={() => openMoveBack(session.id)}>Move back</Button>
       </div>
     );
   }

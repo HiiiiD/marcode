@@ -11,8 +11,10 @@ import {
 import type { SessionId, SessionSummary, WebviewToHost } from '../../protocol/messages';
 
 /** Rendered by every surface that can fetch a session from another device, over its own store. */
-export function MoveDialog({ id, move, sessions, post, onClose }: {
+export function MoveDialog({ id, move, sessions, post, onClose, finalFocus }: {
   id: SessionId | null; move: MoveSlice | undefined; sessions: SessionSummary[]; post(msg: WebviewToHost): void; onClose(): void;
+  /** Where focus goes on closing, when what opened it may be gone by then. */
+  finalFocus?: () => HTMLElement | null;
 }) {
   const slice = move?.id === id ? move : undefined;
   const session = sessions.find((s) => s.id === id);
@@ -23,6 +25,7 @@ export function MoveDialog({ id, move, sessions, post, onClose }: {
   useEffect(() => { if (id && status?.state === 'done') { onClose(); } }, [status]);
 
   const name = session?.name ?? '';
+  const back = session?.remote?.handedOff === true;
   const running = session?.status === 'running' || session?.status === 'awaiting-approval';
   const view = panel ? moveDialogView({ panel, status, choice, name, running }) : undefined;
 
@@ -61,9 +64,9 @@ export function MoveDialog({ id, move, sessions, post, onClose }: {
 
   return (
     <Dialog open={id !== null} onOpenChange={(open) => { if (!open) { onClose(); } }}>
-      <DialogContent ref={popupRef} initialFocus={focusTarget} className="flex max-h-[calc(100dvh-4rem)] flex-col gap-3 text-sm sm:max-w-md">
+      <DialogContent ref={popupRef} initialFocus={focusTarget} finalFocus={() => finalFocus?.() ?? true} className="flex max-h-[calc(100dvh-4rem)] flex-col gap-3 text-sm sm:max-w-md">
         <DialogHeader>
-          <DialogTitle>{view?.title ?? `Move "${name}" here`}</DialogTitle>
+          <DialogTitle className="pr-7 wrap-break-word">{view?.title ?? `Move "${name}" ${back ? 'back here' : 'here'}`}</DialogTitle>
         </DialogHeader>
         {!view && <p className="text-xs text-muted-foreground">Checking where it can go…</p>}
         {view?.warning && (
@@ -109,10 +112,10 @@ export function MoveDialog({ id, move, sessions, post, onClose }: {
           </p>
         )}
         {view?.error && (
-          <p className="rounded-md border border-destructive/40 bg-destructive/10 px-2.5 py-2 text-xs text-destructive" role="alert">{view.error}</p>
+          <p className="rounded-md border border-destructive/40 bg-destructive/10 px-2.5 py-2 text-xs text-foreground" role="alert">{view.error}</p>
         )}
         {/* A plain column when stacked: the shadcn footer's reversed column draws the primary above the button Tab reaches first. */}
-        <DialogFooter className="flex-col sm:flex-row sm:justify-end">
+        <DialogFooter className="flex-col border-border sm:flex-row sm:justify-end">
           {view && view.action.kind !== 'close' && (
             <Button ref={closeRef} variant="outline" size="sm" onClick={onClose}>{moving ? 'Hide' : 'Close'}</Button>
           )}
@@ -123,7 +126,7 @@ export function MoveDialog({ id, move, sessions, post, onClose }: {
             disabled={view?.action.disabled ?? true}
             onClick={act}
           >
-            {view?.action.label ?? 'Move here'}
+            {view?.action.label ?? (back ? 'Move back' : 'Move here')}
           </Button>
         </DialogFooter>
       </DialogContent>

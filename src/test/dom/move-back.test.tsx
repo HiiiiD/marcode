@@ -1,4 +1,4 @@
-import { screen } from "@testing-library/react";
+import { screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import * as assert from "assert";
 import type { MovePanel, SessionState } from "../../protocol/messages";
@@ -25,6 +25,7 @@ suite("moving a handed-off session back from the sidebar", () => {
     await userEvent.click(screen.getByRole("button", { name: "Move back" }));
     assert.strictEqual(asked(), 1);
     screen.getByText("Checking where it can go…");
+    screen.getByRole("heading", { name: /back here$/ });
     sendFromHost({ t: "move-panel", panel });
     screen.getByText("The code goes back into repo if nothing changed there. Otherwise it gets a new worktree.");
     assert.strictEqual(screen.queryAllByRole("radio").length, 0);
@@ -51,6 +52,7 @@ suite("moving a handed-off session back from the sidebar", () => {
     sendFromHost({ t: "move-status", id: "a", status: { state: "waiting", step: "reply" } });
     await userEvent.click(screen.getByRole("button", { name: "Hide" }));
     screen.getByText("Moving back from PC-desk…");
+    await waitFor(() => { assert.strictEqual(document.activeElement?.textContent, "Show"); });
     await userEvent.click(screen.getByRole("button", { name: "Show" }));
     screen.getByText("Step 1 of 5 · Waiting for PC-desk to hand it over…");
     await userEvent.click(screen.getByRole("button", { name: "Hide" }));
