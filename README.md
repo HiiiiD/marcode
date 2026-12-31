@@ -147,9 +147,10 @@ code --install-extension mar-code-<version>.vsix
 
 Reload the window afterwards.
 
-[`.vscodeignore`](.vscodeignore) excludes `node_modules/**` but re-includes
-`@anthropic-ai/claude-agent-sdk` and whichever platform-specific native package `yarn
-install` fetched for the machine you're packaging on — see the Platform note below. A
+[`.vscodeignore`](.vscodeignore) is an allowlist: it ignores everything, then re-includes the
+bundles, a few assets, the `@anthropic-ai/claude-agent-sdk` runtime files and whichever
+platform-specific native package `yarn install` fetched for the machine you're packaging on
+— see the Platform note below. A new file the extension needs at runtime must be added there. A
 plain local `vsce package` (no `--target`) therefore only ever produces a `.vsix` for your
 own platform; the per-platform CI matrix (`--target win32-x64`, `--target darwin-arm64`,
 etc.) is what produces the others.
