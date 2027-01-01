@@ -30,8 +30,7 @@ export class InSandbox {
     for (let n = 1; ; n++) {
       this.deps.signal?.throwIfAborted();
       try {
-        const r = await this.deps.provider.run(this.deps.id, request);
-        this.deps.signal?.throwIfAborted();
+        const r = await this.orAborted(this.deps.provider.run(this.deps.id, request));
         if (r.exitCode !== 0) { throw new Said(r.stderr.trim().split('\n').at(-1) || `A command in the sandbox failed (${r.exitCode}).`); }
         return r.stdout;
       } catch (err) {
@@ -39,6 +38,15 @@ export class InSandbox {
         await new Promise((r) => setTimeout(r, this.deps.retryMs ?? 2000));
       }
     }
+  }
+
+  /** Nobody waits for a download to end that was called off. */
+  private async orAborted<T>(work: Promise<T>): Promise<T> {
+    const { signal } = this.deps;
+    if (!signal) { return work; }
+    let stop = (): void => {};
+    const aborted = new Promise<never>((_, reject) => { stop = () => { reject(signal.reason as Error); }; signal.addEventListener('abort', stop, { once: true }); });
+    try { return await Promise.race([work, aborted]); } finally { signal.removeEventListener('abort', stop); }
   }
 
   async ask<V extends InsideVerb>(verb: V, ask: InsideAsks[V]['ask'], timeoutSeconds = 120): Promise<InsideAsks[V]['answer']> {

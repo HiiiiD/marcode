@@ -141,6 +141,15 @@ const record = (more: Partial<SandboxRecord>): SandboxRecord => ({
     }
   });
 
+  test('cancelling does not wait for what runs in it', async () => {
+    const r = await rig();
+    const run = r.local.run.bind(r.local);
+    r.local.run = (id, request) => (request.command.includes('bin/installed') ? new Promise(() => {}) : run(id, request));
+    const preparing = r.prepare((s) => { if (s === 'installing Marcode') { setTimeout(() => { r.abort.abort(new Error('Cancelled.')); }, 20); } });
+    await assert.rejects(Promise.race([preparing, new Promise((_, no) => { setTimeout(() => { no(new Error('still waiting')); }, 3000); })]), /Cancelled/);
+    await until('deleted', async () => r.local.boxes.length === 0);
+  });
+
   test('what goes wrong in it is said, and it is deleted', async () => {
     const r = await rig();
     r.world.code = { ok: false, error: 'The sync server cannot be reached.' };
