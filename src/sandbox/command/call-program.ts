@@ -14,13 +14,15 @@ export function callProgram(command: string[], operation: string, request: strin
     let size = 0;
     let err = '';
     let why: string | undefined;
+    let last: NodeJS.Timeout | undefined;
     const kill = (signal: NodeJS.Signals): void => {
       try { if (group) { process.kill(-child.pid!, signal); } else { child.kill(signal); } } catch { /* it ended */ }
     };
     const end = (reason: string): void => {
       why ??= reason;
       kill('SIGTERM');
-      setTimeout(() => { kill('SIGKILL'); child.stdout.destroy(); child.stderr.destroy(); }, KILL_MS).unref();
+      last ??= setTimeout(() => { kill('SIGKILL'); child.stdout.destroy(); child.stderr.destroy(); }, KILL_MS);
+      last.unref();
     };
     const timer = setTimeout(() => { end(`its program took longer than ${Math.round(timeoutMs / 1000)} seconds for \`${operation}\``); }, timeoutMs);
     child.stdout.on('data', (d: Buffer) => { size += d.length; if (size > MOST_OUTPUT) { end('its program wrote too much'); } else { out.push(d); } });
@@ -30,6 +32,7 @@ export function callProgram(command: string[], operation: string, request: strin
     child.on('error', (e: NodeJS.ErrnoException) => { clearTimeout(timer); reject(new Error(e.code === 'ENOENT' ? `there is no program "${file}". Write its whole path in config.json.` : e.message)); });
     child.on('close', (code) => {
       clearTimeout(timer);
+      clearTimeout(last);
       if (why !== undefined) { reject(new Error(why)); } else if (code === 0) { resolve(Buffer.concat(out).toString('utf8')); } else { reject(new Error(err.trim() || `its program ended with ${code ?? 'a signal'} for \`${operation}\` and said nothing.`)); }
     });
     child.stdin.end(request);

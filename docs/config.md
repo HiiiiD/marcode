@@ -118,11 +118,12 @@ Default: `10`
 
 Where Marcode can make sandboxes, by names of your own. Written by `marcode sandbox add`; the keys are kept apart. See [sandboxes.md](sandboxes.md).
 
-- `type`: `"boat"`.
+- `type`: `"boat"`, or `"command"` for [a program of your own](sandboxes.md#your-own-provider).
 - `environment`: the Boat environment whose logins the sandboxes get, `"marcode"` by default.
 - `idleMinutes`: when a sandbox with nothing to do turns itself off, 30 by default.
 - `env`, `marcode`, `reachesServer`: logins to pass along, another program to install, and whether a private sync server can be reached. See [the settings](sandboxes.md#the-settings).
 - `size`: a Boat machine type; Boat's own default otherwise.
+- `command`, `label`: for `"command"`, the program with its arguments, and the name Marcode shows.
 
 Default: `{}`
 
