@@ -30,7 +30,34 @@ export class WakeFinder {
     this.now = deps.now ?? Date.now;
   }
 
+  /** Whether a workspace has its host running. */
+  async anyAwake(): Promise<boolean> {
+    const workspaces = path.join(this.deps.home, 'workspaces');
+    for (const slug of await fs.readdir(workspaces).catch(() => [] as string[])) { if (await this.daemonIn(path.join(workspaces, slug))) { return true; } }
+    return false;
+  }
+
+  /** Whether another device waits for something from here, or something is half done. */
+  async anyWaiting(): Promise<boolean> { return this.deps.state.holds().length > 0 || (await this.waiting()).size > 0; }
+
   async find(): Promise<Wake[]> {
+    const now = this.now();
+    const waiting = await this.waiting();
+    for (const id of this.seen.keys()) { if (!waiting.has(id)) { this.seen.delete(id); } }
+    const wakes: Wake[] = [];
+    for (const [requestId, find] of waiting) {
+      const seen = this.seen.get(requestId) ?? { first: now };
+      this.seen.set(requestId, seen);
+      if (now - seen.first < this.graceMs || (seen.woken !== undefined && now - seen.woken < AGAIN_MS)) { continue; }
+      const wake = await find();
+      if (!wake) { continue; }
+      seen.woken = now;
+      wakes.push(wake);
+    }
+    return wakes;
+  }
+
+  private async waiting(): Promise<Map<string, () => Promise<Wake | undefined>>> {
     const now = this.now();
     const waiting = new Map<string, () => Promise<Wake | undefined>>();
     const forSession = (id: string, sessionId: string) => { waiting.set(id, () => this.sleeping(sessionId)); };
@@ -44,18 +71,7 @@ export class WakeFinder {
     }
     for (const a of this.deps.state.allArrivals()) { waiting.set(`arrival:${a.sessionId}`, () => this.forArrival(a)); }
     for (const h of this.deps.state.holds()) { if (now - h.at > HOLD_MS) { forSession(`hold:${h.sessionId}`, h.sessionId); } }
-    for (const id of this.seen.keys()) { if (!waiting.has(id)) { this.seen.delete(id); } }
-    const wakes: Wake[] = [];
-    for (const [requestId, find] of waiting) {
-      const seen = this.seen.get(requestId) ?? { first: now };
-      this.seen.set(requestId, seen);
-      if (now - seen.first < this.graceMs || (seen.woken !== undefined && now - seen.woken < AGAIN_MS)) { continue; }
-      const wake = await find();
-      if (!wake) { continue; }
-      seen.woken = now;
-      wakes.push(wake);
-    }
-    return wakes;
+    return waiting;
   }
 
   private async forProject(projectId: string, sessionId: string): Promise<Wake | undefined> {

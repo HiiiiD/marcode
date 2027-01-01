@@ -10,7 +10,11 @@ interface Common {
   marcode?: string;
   /** Its machines reach a sync server on a private address, as on a home network. */
   reachesServer?: true;
+  /** How long one may have nothing to do before it stops itself. */
+  idleMinutes?: number;
 }
+export const IDLE_MINUTES = 30;
+const LEAST_IDLE_MINUTES = 5;
 export interface BoatConfig extends Common { type: 'boat'; /** The Boat environment whose logins the sandboxes get. */ environment: string; size?: string }
 export type SandboxConfig = BoatConfig;
 
@@ -27,7 +31,10 @@ function common(entry: Record<string, unknown>, at: string, warnings: string[]):
   const names = entry.env === undefined ? [] : Array.isArray(entry.env) ? entry.env as unknown[] : [entry.env];
   for (const name of names.filter((n) => !isPassedLogin(n))) { warnings.push(`${at}.env: ${String(name)} cannot be passed along, only ${Object.keys(PASSED_LOGINS).join(', ')}.`); }
   const env = names.filter(isPassedLogin);
-  return { ...(env.length > 0 ? { env } : {}), ...(marcode ? { marcode } : {}), ...(entry.reachesServer === true ? { reachesServer: true as const } : {}) };
+  const idle = entry.idleMinutes;
+  const idleMinutes = typeof idle === 'number' && Number.isFinite(idle) && idle >= LEAST_IDLE_MINUTES ? Math.floor(idle) : undefined;
+  if (idle !== undefined && idleMinutes === undefined) { warnings.push(`${at}.idleMinutes must be a number of at least ${LEAST_IDLE_MINUTES}; using ${IDLE_MINUTES}.`); }
+  return { ...(idleMinutes !== undefined ? { idleMinutes } : {}), ...(env.length > 0 ? { env } : {}), ...(marcode ? { marcode } : {}), ...(entry.reachesServer === true ? { reachesServer: true as const } : {}) };
 }
 
 /** `sandboxes` in `config.json`: a name of the user's own for each provider it can make machines with. */

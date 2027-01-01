@@ -24,6 +24,8 @@ export interface SandboxKeeperDeps {
   /** For what belongs to no session. */
   warn: (text: string) => void;
   pollMs?: number;
+  /** What else each look does. Never rejects. */
+  round?: () => Promise<void>;
 }
 
 /** Longer than any set-up and offer: what is still nobody's then was forgotten. */
@@ -92,7 +94,7 @@ export class SandboxKeeper {
 
   /** Deletes what nobody needs any more, and notices who took what. Never rejects. */
   tidy(): Promise<void> {
-    this.tidying ??= this.look().catch((err: unknown) => { console.error('[mar-code] sandboxes: could not look after them', err); }).finally(() => { this.tidying = undefined; });
+    this.tidying ??= this.look().catch((err: unknown) => { console.error('[mar-code] sandboxes: could not look after them', err); }).then(() => this.deps.round?.()).finally(() => { this.tidying = undefined; });
     return this.tidying;
   }
 
@@ -168,6 +170,8 @@ export class SandboxKeeper {
       const provider = await all.provider(record.provider);
       label = provider.label;
       if (!record.id || !record.root) { throw new Error('it was never fully set up'); }
+      // It may have turned itself off since, when this is finished after a restart.
+      await provider.start(record.id);
       const box = new InSandbox({ provider, id: record.id, ...(this.deps.pollMs !== undefined ? { retryMs: this.deps.pollMs } : {}) });
       const { what, branches } = await box.ask('leftovers', { root: record.root, sessionId, ...(code ? { returned: code } : {}) }, 300);
       left = what;

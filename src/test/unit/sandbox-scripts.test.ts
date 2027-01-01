@@ -98,13 +98,13 @@ suite('clone address', () => {
     const b = await box({ sleep: 'exec /bin/sleep 0.01' });
     await fs.mkdir(path.join(b.home, '.marcode/bin'), { recursive: true });
     await fs.writeFile(path.join(b.home, '.marcode/bin/marcode'), '#!/bin/bash\necho "$*" >> "$HOME/calls"; [ "$(wc -l < "$HOME/calls")" -lt 3 ] && exit 75\nexec /bin/sleep 30\n', { mode: 0o755 });
-    await b.run(bootScript({ stopSelf: 'touch ~/stopped', restartCode: 75 }));
+    await b.run(bootScript({ stopSelf: 'touch ~/stopped', restartCode: 75, idleMinutes: 30 }));
     const calls = () => fs.readFile(path.join(b.home, 'calls'), 'utf8').catch(() => '');
     for (let i = 0; i < 200 && (await calls()).split('\n').length < 4; i++) { await new Promise((r) => setTimeout(r, 20)); }
     assert.strictEqual(await calls(), 'machine serve\n'.repeat(3));
 
     const dead = await box({ sleep: 'exec /bin/sleep 0.01', date: 'n=$(cat ~/n 2>/dev/null || echo 0); echo $((n + 200)) | tee ~/n' });
-    await dead.run(bootScript({ stopSelf: 'touch ~/stopped', restartCode: 75 }));
+    await dead.run(bootScript({ stopSelf: 'touch ~/stopped', restartCode: 75, idleMinutes: 30 }));
     for (let i = 0; i < 300 && !(await fs.stat(path.join(dead.home, 'stopped')).catch(() => undefined)); i++) { await new Promise((r) => setTimeout(r, 20)); }
     assert.strictEqual(await fs.stat(path.join(dead.home, 'stopped')).then(() => true, () => false), true);
   });

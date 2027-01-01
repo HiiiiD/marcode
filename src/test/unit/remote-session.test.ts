@@ -22,4 +22,9 @@ suite('remote-session', () => {
     assert.strictEqual(canStop({ owner: { host: 'tui', pid: 1 } }), false);
     assert.strictEqual(canStop({}), true);
   });
+
+  test('a stopped sandbox has nothing to stop; what is sent to it says that it is being started', () => {
+    assert.strictEqual(canStop({ remote: { deviceId: 'd', deviceName: 'Boat', online: false, lastSeenAt: 0, relCwd: '.', reach: 'stopped' } }), false);
+    assert.deepStrictEqual(outgoingLabel({ id: 'c', kind: 'send', text: 'hi', state: 'sending', waking: true }, 'Boat'), { status: 'Starting Boat', detail: 'hi' });
+  });
 });

@@ -42,8 +42,9 @@ export function choiceFromKey(key: string, cancelTurn: boolean): MoveChoice {
 }
 
 type Step = Extract<MoveStatus, { state: 'waiting' }>['step'];
-const STEPS: Record<'move' | 'take-over', Step[]> = { move: ['reply', 'transcript', 'code', 'thread', 'claim'], 'take-over': ['thread', 'claim'] };
+const STEPS: Record<'move' | 'take-over', Step[]> = { move: ['wake', 'reply', 'transcript', 'code', 'thread', 'claim'], 'take-over': ['thread', 'claim'] };
 const STEP: Record<Step, (owner: string) => string> = {
+  wake: () => 'Starting the sandbox…',
   reply: (owner) => `Waiting for ${owner} to hand it over…`,
   transcript: () => 'Copying the transcript…',
   code: () => 'Unpacking the code in a new worktree…',
@@ -77,7 +78,7 @@ export function moveDialogView(input: { panel: MovePanel; status?: MoveStatus; c
   const kind = takeOver ? 'take-over' as const : 'move' as const;
   const moving = status?.state === 'waiting';
   const selected = choiceKey(choice);
-  const steps = STEPS[kind].filter((s) => s !== 'code' || panel.carries || back || (moving && status.step === 'code'));
+  const steps = STEPS[kind].filter((s) => (moving && status.step === s) || (s === 'code' ? panel.carries || back : s === 'wake' ? panel.stopped : true));
   const idle = status?.state === 'failed' ? 'Try again' : takeOver ? 'Take over anyway' : back ? 'Move back' : 'Move here';
   return {
     title: takeOver ? `Take over "${name}"` : `Move "${name}" ${back ? 'back here' : 'here'}`,

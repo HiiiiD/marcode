@@ -76,7 +76,7 @@ export async function setUp(deps: SetUpDeps, plan: SetUpPlan, joined: (device: {
   const { deviceId } = await box.ask('join', { server: plan.server, code: await plan.code(), name: deps.label, provider: plan.agent, projectId: plan.projectId, root });
   await joined({ deviceId, root });
   await box.ask('prepare', { provider: plan.agent, root }, 300);
-  await box.run({ command: boot(deps) });
+  await box.run({ command: boot(deps, deps.config) });
   deps.step('waiting for it to sync');
   const deadline = Date.now() + LONG_S * 1000;
   while (!(await box.ask('ready', { sessionId: plan.sessionId })).ready) {

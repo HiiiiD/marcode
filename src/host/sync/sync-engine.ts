@@ -85,6 +85,23 @@ export class SyncEngine {
     }
   }
 
+  /** True once the server has everything from here and this device everything from there; false when that was not so within `ms`. */
+  async caughtUp(ms: number): Promise<boolean> {
+    const until = Date.now() + ms;
+    while (Date.now() < until) {
+      if (this.holding && this.deps.state.outboxSize() > 0) { await this.push(); }
+      if (this.holding && this.deps.state.outboxSize() === 0) {
+        while (this.pulling) { await this.pulling; }
+        let complete = false;
+        this.pulling = this.pullOnce().then((c) => { complete = c; }, () => { /* not complete */ }).finally(() => { this.pulling = undefined; });
+        await this.pulling;
+        if (complete && this.holding && this.deps.state.outboxSize() === 0) { return true; }
+      }
+      await new Promise((r) => setTimeout(r, 200));
+    }
+    return false;
+  }
+
   private scheduleClaim(): void {
     if (this.disposed) { return; }
     if (this.claimTimer) { clearTimeout(this.claimTimer); }
@@ -354,7 +371,7 @@ export class SyncEngine {
     const machine = raw === undefined ? undefined : parseMachinePayload(raw);
     if (machine && this.deps.mirror) {
       if ('newerFormat' in machine) { this.deps.mirror.markNewerFormat(deviceId); return 'skipped'; }
-      return this.deps.mirror.applyMachine(deviceId, machine).then(() => 'applied' as const, (err: unknown) => {
+      return this.deps.mirror.applyMachine(deviceId, machine, this.restricted.get(deviceId)).then(() => 'applied' as const, (err: unknown) => {
         console.error('[mar-code] sync: could not store a machine record', err);
         this.counts.failed++;
         return 'failed' as const;

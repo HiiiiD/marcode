@@ -7,6 +7,7 @@ const at = (y: number, mo: number, d: number, h: number, mi: number) => new Date
 suite('deviceLabel', () => {
   test('an online device is just its name and state', () => {
     assert.strictEqual(deviceLabel({ deviceName: 'PC-desk', online: true, lastSeenAt: 0 }), 'PC-desk · online');
+    assert.strictEqual(deviceLabel({ deviceName: 'Boat', online: false, lastSeenAt: 5, reach: 'stopped' }), 'Boat · stopped');
   });
 
   test('an offline device seen today gives the time, otherwise the date too', () => {

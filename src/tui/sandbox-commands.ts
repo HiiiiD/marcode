@@ -152,7 +152,7 @@ export async function runSandboxCommand(cmd: AnyCommand, io: SandboxIo = realIo(
     }
     if (cmd.action === 'start') {
       await sandboxes.start(record, boot);
-      io.out(`${record.name} runs again. It goes on until you stop or delete it.`);
+      io.out(`${record.name} runs again. It stops by itself once it has had nothing to do for a while.`);
       return 0;
     }
     if (!cmd.yes) {

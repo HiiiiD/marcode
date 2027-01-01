@@ -9,6 +9,7 @@ suite('ownerReason', () => {
     const remote = { deviceId: 'd', deviceName: 'PC-desk', online: true, lastSeenAt: 1, relCwd: '.' };
     assert.strictEqual(ownerReason({ remote }), 'On PC-desk. Read-only here.');
     assert.strictEqual(ownerReason({ remote: { ...remote, reach: 'ok' } }), undefined);
+    assert.strictEqual(ownerReason({ remote: { ...remote, reach: 'stopped' } }), undefined);
     assert.strictEqual(ownerReason({ remote: { ...remote, reach: 'offline' } }), 'PC-desk is offline. You can read this, not answer it.');
     assert.strictEqual(ownerReason({ remote: { ...remote, reach: 'closed' } }), 'PC-desk does not accept work from other devices. Turn that on there, in Sync.');
     assert.strictEqual(ownerReason({ remote: { ...remote, reach: 'old' } }), 'Update Marcode on PC-desk to answer from here.');

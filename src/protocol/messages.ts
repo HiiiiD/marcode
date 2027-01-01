@@ -207,8 +207,11 @@ export interface QueuedMessage {
   from?: { sessionId: SessionId; name: string };
 }
 
-/** Whether another device's session takes messages from here: `closed` does not accept work, `old` cannot understand them. */
-export type RemoteReach = 'ok' | 'offline' | 'closed' | 'old';
+/**
+ * Whether another device's session takes messages from here: `closed` does not accept work, `old` cannot understand them,
+ * `stopped` is a sandbox this computer can start, which a message does.
+ */
+export type RemoteReach = 'ok' | 'stopped' | 'offline' | 'closed' | 'old';
 
 /** Something sent to another device's session that it has not confirmed. `unsure`: it may have arrived. */
 export interface OutgoingCommand {
@@ -219,6 +222,8 @@ export interface OutgoingCommand {
   /** What `permission` and `question` answer. */
   requestId?: string;
   state: 'sending' | 'failed' | 'unsure';
+  /** While `sending`: the machine is being started first. */
+  waking?: true;
   reason?: string;
 }
 
@@ -1150,7 +1155,7 @@ export interface CheckoutChoice { root: string; branch?: string; main: boolean }
 /** Where a moved session lands: an existing checkout, or a worktree created for that branch. */
 export type MoveTarget = { root: string } | { createWorktree: string };
 export type MoveStatus =
-  | { state: 'waiting'; step: 'reply' | 'transcript' | 'code' | 'thread' | 'claim' }
+  | { state: 'waiting'; step: 'wake' | 'reply' | 'transcript' | 'code' | 'thread' | 'claim' }
   | { state: 'done'; sessionId: SessionId; thread: 'restored' | 'restarted' }
   | { state: 'failed'; reason: string };
 /** What moving another device's session here would do: the dialog's whole state, answered by the host. */
@@ -1164,6 +1169,8 @@ export interface MovePanel {
   back?: { root: string; blocked?: string };
   /** It is in a sandbox this computer made, which is deleted afterwards. */
   sandbox?: true;
+  /** It is in a sandbox that is not running and is started first. */
+  stopped?: true;
 }
 
 /** Where a session could be handed to and what would travel: the dialog's whole state, answered by the host. */

@@ -27,7 +27,7 @@ export class LocalSandboxes implements SandboxProvider {
   /** Runs on a new machine's home before anything else does. */
   furnish?: (home: string) => Promise<void>;
 
-  async describe(): Promise<SandboxFacts> { return { account: 'local', logins: [], stopSelf: 'touch "$HOME/.stop"' }; }
+  async describe(): Promise<SandboxFacts> { return { account: 'local', logins: [], stopSelf: 'touch "$HOME/.stop"; pkill -9 -f "$HOME"' }; }
 
   async create({ key, name }: { key: string; name: string }): Promise<{ id: string }> {
     const known = this.broken.has('key') ? undefined : this.boxes.find((b) => b.key === key);
@@ -68,13 +68,22 @@ export class LocalSandboxes implements SandboxProvider {
   async status(id: string): Promise<SandboxStatus> {
     const box = this.boxes.find((b) => b.id === id);
     if (!box) { return { state: 'gone' }; }
-    const stop = path.join(box.home, '.stop');
-    if (await fs.stat(stop).then(() => true, () => false)) { await fs.rm(stop); box.state = 'stopped'; }
+    await this.stoppedItself(box);
     return { state: box.state };
+  }
+
+  /** What stops a machine from inside it cannot reach this object, so it is found out. */
+  private async stoppedItself(box: Box): Promise<void> {
+    const stop = path.join(box.home, '.stop');
+    if (!await fs.stat(stop).then(() => true, () => false)) { return; }
+    this.kill(box);
+    await fs.rm(stop, { force: true });
+    box.state = 'stopped';
   }
 
   async start(id: string): Promise<void> {
     const box = this.box(id);
+    await this.stoppedItself(box);
     if (this.broken.has('files')) { await fs.rm(path.join(box.home, 'marcode-check.txt'), { force: true }); }
     box.state = 'running';
   }

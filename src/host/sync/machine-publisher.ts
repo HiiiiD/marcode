@@ -4,7 +4,8 @@ import { validateProviderInstances } from '../../shared/provider-instances';
 import { KNOWN_PROVIDER_IDS } from '../../shared/settings';
 import { COMMAND_VERSION } from '../../sync/command-records';
 import { readCredentials } from '../../sync/credentials';
-import type { MachineInfoPayload } from '../../sync/machine-records';
+import { readRecords } from '../../sandbox/records';
+import { type KnownSandbox, type MachineInfoPayload, machineInfo } from '../../sync/machine-records';
 import type { SyncState } from '../../sync/sync-state';
 import { AccountCache } from '../account-cache/account-cache';
 import { configPath, loadConfig } from '../config-file';
@@ -27,6 +28,7 @@ export class MachinePublisher {
   private timer: NodeJS.Timeout | undefined;
   private running: Promise<void> | undefined;
   private disposed = false;
+  private stopped = false;
 
   constructor(private readonly deps: MachinePublisherDeps) {}
 
@@ -42,6 +44,28 @@ export class MachinePublisher {
     this.disposed = true;
     if (this.timer) { clearInterval(this.timer); }
     await this.running;
+  }
+
+  /** Tells the others that this machine is turning itself off, or that it stays after all. */
+  async setStopped(stopped: boolean): Promise<void> {
+    this.stopped = stopped;
+    // One in progress may have looked before.
+    await this.running;
+    await this.publish();
+  }
+
+  /** The list last sent stands while one of its files cannot be read: an empty one would say that they are gone. */
+  private async sandboxes(types: Record<string, { type: string }>): Promise<KnownSandbox[]> {
+    try {
+      return (await readRecords(this.deps.home)).flatMap(({ provider, deviceId, id, account, session, name, createdAt, stage, gone }) => {
+        const { type } = (Object.hasOwn(types, provider) ? types[provider] : undefined) ?? {};
+        return type && deviceId && id && account && session && !gone && (stage === 'offered' || stage === 'given')
+          ? [{ deviceId, type, account, id, name, sessionId: session.id, createdAt }] : [];
+      });
+    } catch {
+      const [, last] = JSON.parse(this.deps.state.machineFingerprint() ?? '[]') as [string?, MachineInfoPayload?];
+      return last?.sandboxes ?? [];
+    }
   }
 
   /** Never rejects. */
@@ -70,7 +94,9 @@ export class MachinePublisher {
       if (await isDirectory(root)) { projects.push(projectId); }
     }
     if (this.disposed) { return; }
-    const payload: MachineInfoPayload = { type: 'machine-info', v: 1, acceptsWork: config.sync.acceptWork, providers, projects, commands: COMMAND_VERSION };
+    const payload: MachineInfoPayload = { type: 'machine-info', v: 1, ...machineInfo({
+      acceptsWork: config.sync.acceptWork, providers, projects, commands: COMMAND_VERSION, ...(this.stopped ? { stopped: true } : {}), sandboxes: await this.sandboxes(config.sandboxes),
+    }) };
     // The day too: a device on an older build skips the record for good, and would never hear it after updating.
     const fingerprint = JSON.stringify([creds.deviceId, payload, Math.floor((this.deps.now ?? Date.now)() / DAY_MS)]);
     if (state.machineFingerprint() === fingerprint) { return; }

@@ -6,6 +6,7 @@ import { suite, teardown, test } from 'mocha';
 import { AccountCache } from '../../host/account-cache/account-cache';
 import { configPath } from '../../host/config-file';
 import { MachinePublisher } from '../../host/sync/machine-publisher';
+import { saveRecord } from '../../sandbox/records';
 import { writeCredentials, type SyncCredentials } from '../../sync/credentials';
 import { SyncState } from '../../sync/sync-state';
 
@@ -83,5 +84,22 @@ suite('MachinePublisher', () => {
     await r.write('{ not json');
     await r.publisher.publish();
     assert.deepStrictEqual(r.sent(), []);
+  });
+
+  test('names the sandboxes made here, and keeps the list while one of their files cannot be read', async () => {
+    const r = await rig();
+    await r.write({ sandboxes: { mine: { type: 'boat' } } });
+    const made = { provider: 'mine', name: 'n', createdAt: 1, account: 'me', id: 'b1', deviceId: 'dS', session: { id: 's1', workspace: '/w', prompt: 'secret plans' }, stage: 'given' as const };
+    await saveRecord(r.home, { key: 'k1', ...made });
+    await saveRecord(r.home, { key: 'k2', ...made, stage: 'setup' });
+    await saveRecord(r.home, { key: 'k3', ...made, gone: true });
+    await r.publisher.publish();
+    const last = () => r.sent().at(-1) as { sandboxes?: object[]; stopped?: true };
+    assert.deepStrictEqual(last().sandboxes, [{ deviceId: 'dS', type: 'boat', account: 'me', id: 'b1', name: 'n', sessionId: 's1', createdAt: 1 }]);
+    await fs.writeFile(path.join(r.home, 'sandboxes', 'machines', 'k2.json'), '{');
+    await r.publisher.setStopped(true);
+    assert.deepStrictEqual([last().sandboxes?.length, last().stopped], [1, true]);
+    await r.publisher.setStopped(false);
+    assert.strictEqual('stopped' in last(), false);
   });
 });

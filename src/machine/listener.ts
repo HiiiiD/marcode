@@ -13,6 +13,7 @@ import { readJson } from '../host/sync/remote-roster';
 import { SyncEngine } from '../host/sync/sync-engine';
 import { withTimeout } from '../shared/with-timeout';
 import { hasCredentials } from '../sync/credentials';
+import { IdleStop } from './idle-stop';
 import { handedHere, readHandedHere } from './handed-here';
 import { RESTART_EXIT_CODE } from './login-item';
 import { type Wake, WakeFinder } from './wake';
@@ -28,6 +29,8 @@ export interface ListenerOptions {
   programChanged(): Promise<boolean>;
   /** Accept work is off and nothing handed here is left: it is not needed at the next sign-in either. */
   finished?(): Promise<void>;
+  /** For tests. */
+  idle?: { minute?: number; awake?: () => Promise<boolean> };
   tickMs?: number;
   graceMs?: number;
   signal?: AbortSignal;
@@ -109,8 +112,15 @@ async function serve(opts: ListenerOptions, stores: SyncStores, withMemory: bool
   });
   const publisher = new MachinePublisher({ home, state: stores.state });
   const finder = new WakeFinder({ home, mirrorRoot: stores.mirrorRoot, state: stores.state, ...(opts.graceMs !== undefined ? { graceMs: opts.graceMs } : {}) });
+  const idle = new IdleStop({
+    home, log: opts.log, sessions: () => stores.state.received().length,
+    busy: async () => await (opts.idle?.awake?.() ?? finder.anyAwake()) || await finder.anyWaiting(),
+    hostIdleMinutes: async () => (await loadConfig(configPath(home))).config.daemon.idleMinutes,
+    announce: (stopped) => publisher.setStopped(stopped), caughtUp: (ms) => engine.caughtUp(ms), ...(opts.idle?.minute !== undefined ? { minute: opts.idle.minute } : {}),
+  });
   engine.start();
   publisher.start();
+  let looking: Promise<void> = Promise.resolve();
   try {
     for (;;) {
       if (signal?.aborted || lost()) { return 0; }
@@ -125,6 +135,8 @@ async function serve(opts: ListenerOptions, stores: SyncStores, withMemory: bool
         () => { opts.log(`woke ${w.workspaceDir} for session ${w.sessionId}`); },
         (err: unknown) => { opts.log(`could not wake ${w.workspaceDir}: ${errorText(err)}`); },
       )));
+      // Not waited for: a request that comes in while it says goodbye is what calls it off.
+      looking = idle.look();
       await pause(opts.tickMs ?? 2_000, signal);
     }
   } finally {
@@ -133,6 +145,7 @@ async function serve(opts: ListenerOptions, stores: SyncStores, withMemory: bool
     if (!unreadable && !config.sync.acceptWork) {
       await withTimeout(publisher.publish().then(() => engine.flush()), FAREWELL_MS, 'offline').catch(() => { /* sent by the next host to open */ });
     }
+    await withTimeout(looking, FAREWELL_MS, 'still looking').catch(() => { /* the process ends with it */ });
     await publisher.dispose();
     await engine.dispose();
     stores.close();

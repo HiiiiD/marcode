@@ -25,7 +25,7 @@ const WHAT: Record<Exclude<OutgoingCommand['kind'], 'send'>, string> = {
 export function outgoingLabel(cmd: OutgoingCommand, deviceName: string): { status: string; detail: string } {
   const detail = cmd.kind === 'send' ? cmd.text ?? '' : WHAT[cmd.kind];
   switch (cmd.state) {
-    case 'sending': return { status: `Sending to ${deviceName}`, detail };
+    case 'sending': return { status: cmd.waking ? `Starting ${deviceName}` : `Sending to ${deviceName}`, detail };
     case 'failed': return { status: 'Not sent', detail };
     case 'unsure': return { status: 'May not have arrived', detail };
   }

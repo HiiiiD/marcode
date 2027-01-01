@@ -22,7 +22,10 @@ async function rig(answers: Array<Result<unknown>> = [], replyMs = 60_000) {
   const pushed: Array<{ recordId: string; payload: CommandPayload }> = [];
   let shown: OutgoingCommand[] = [];
   let skew = 0;
+  const wakes: Array<{ ok(): void; fail(reason: string): void }> = [];
+  let waking: Promise<void> | undefined;
   const sender = new CommandSender({
+    wake: () => (waking ??= new Promise<void>((ok, fail) => { wakes.push({ ok, fail: (reason) => { fail(new Error(reason)); } }); }).finally(() => { waking = undefined; })),
     mirrorRoot, pollMs: 5, replyMs, now: () => Date.now() + skew,
     push: async (r) => { await new Promise((done) => setTimeout(done, 2)); pushed.push(structuredClone(r) as never); return answers.shift() ?? { ok: true, value: [] }; },
     row: (id) => (id === 's1' ? { id, remote } as SessionState : undefined),
@@ -32,7 +35,7 @@ async function rig(answers: Array<Result<unknown>> = [], replyMs = 60_000) {
   const reply = (i: number, body: object, from = 'desk') => fileReply(mirrorRoot, from, {
     type: 'command-reply', v: 1, commandId: pushed[i].payload.commandId, to: 'laptop', sessionId: 's1', ...body,
   } as never);
-  return { sender, remote, pushed, reply, shown: () => shown, later: (ms: number) => { skew += ms; }, state: () => shown.map((o) => o.state) };
+  return { wakes, sender, remote, pushed, reply, shown: () => shown, later: (ms: number) => { skew += ms; }, state: () => shown.map((o) => o.state) };
 }
 const hi = { kind: 'send', text: 'hi' } as const;
 const LOST = { ok: false, error: 'Cannot reach http://x: timeout' } as const;
@@ -169,5 +172,58 @@ suite('CommandSender', () => {
     assert.strictEqual(r.shown().length, 3);
     r.sender.send('gone', hi);
     assert.strictEqual(r.pushed.length, 1);
+  });
+
+  test('what is sent to a stopped sandbox starts it first, and then arrives in the order it was typed', async () => {
+    const r = await rig();
+    r.remote.reach = 'stopped';
+    r.sender.send('s1', { kind: 'send', text: 'one' });
+    r.sender.send('s1', { kind: 'send', text: 'two' });
+    assert.deepStrictEqual(r.shown().map((o) => [o.state, o.waking]), [['sending', true], ['sending', true]]);
+    assert.deepStrictEqual([r.wakes.length, r.pushed.length], [1, 0]);
+    // The list of machines may know before the one who started it does.
+    r.remote.reach = 'ok';
+    r.sender.send('s1', { kind: 'send', text: 'three' });
+    await new Promise((done) => setTimeout(done, 20));
+    assert.strictEqual(r.pushed.length, 0);
+    r.wakes[0].ok();
+    await until(() => r.pushed.length === 3);
+    assert.deepStrictEqual(r.pushed.map((p) => (p.payload.body as { text: string }).text), ['one', 'two', 'three']);
+    assert.strictEqual(r.shown().some((o) => o.waking), false);
+  });
+
+  test('when it cannot be started nothing was sent, and trying again starts it again', async () => {
+    const r = await rig();
+    r.remote.reach = 'stopped';
+    r.sender.send('s1', hi);
+    r.wakes[0].fail('Boat: no credit left.');
+    await until(() => r.state()[0] === 'failed');
+    assert.deepStrictEqual([r.shown()[0].reason, r.pushed.length], ['Boat: no credit left.', 0]);
+    r.sender.retry('s1', r.shown()[0].id);
+    assert.strictEqual(r.wakes.length, 2);
+  });
+
+  test('one sent just as the sandbox stopped is not sent twice: it is started, and its answer waited for anew', async () => {
+    const r = await rig([], 200);
+    r.sender.send('s1', hi);
+    await until(() => r.pushed.length === 1);
+    r.remote.reach = 'stopped';
+    await until(() => r.wakes.length === 1);
+    assert.strictEqual(r.shown()[0].waking, true);
+    await new Promise((done) => setTimeout(done, 300));
+    assert.deepStrictEqual(r.state(), ['sending']);
+    r.remote.reach = 'ok';
+    r.wakes[0].ok();
+    await until(() => r.shown()[0].waking === undefined);
+    await r.reply(0, { ok: true });
+    await until(() => r.shown().length === 0);
+    assert.strictEqual(r.pushed.length, 1);
+  });
+
+  test('Stop never starts a sandbox', async () => {
+    const r = await rig();
+    r.remote.reach = 'stopped';
+    r.sender.send('s1', { kind: 'stop' });
+    assert.deepStrictEqual([r.state(), r.shown()[0].reason, r.wakes.length], [['failed'], 'PC-desk is stopped.', 0]);
   });
 });

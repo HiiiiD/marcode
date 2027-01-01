@@ -43,6 +43,8 @@ export interface MoveServiceDeps {
   excluded?: string[];
   /** Whether it is a sandbox this computer made. */
   madeHere?: (deviceId: string) => Promise<boolean>;
+  /** Starts sandboxes that stopped themselves. */
+  waker?: { wake(deviceId: string): Promise<void>; failed(deviceId: string): boolean };
   cameBack?: (from: CameBack) => Promise<void>;
   /** The checkout a session was handed off from, as it was then. */
   leftFrom?: (id: SessionId) => Original | undefined;
@@ -88,25 +90,30 @@ export class MoveService {
     const checkouts = row.projectId ? await checkoutsFor(row.projectId, this.deps.roots(), this.deps.projects) : [];
     const chosen = defaultCheckout(checkouts, remote.branch, row.projectId ? this.deps.state.lastCheckout(row.projectId) : undefined);
     const back = await this.returns.find(id);
-    const blocked = remote.online ? await back?.whyNot() : undefined;
-    const made = remote.online && await this.deps.madeHere?.(remote.deviceId);
+    const canTakeOver = this.canTakeOver(id);
+    const stopped = remote.reach === 'stopped' && !canTakeOver;
+    const there = remote.online || stopped;
+    const blocked = there ? await back?.whyNot() : undefined;
+    const made = there && await this.deps.madeHere?.(remote.deviceId);
     const base = {
-      id, checkouts, ...(made ? { sandbox: true as const } : {}), ...(back ? { back: { root: back.original.root, ...(blocked ? { blocked } : {}) } } : {}), ...(chosen ? { defaultRoot: chosen.root } : {}), ...(remote.branch ? { branch: remote.branch } : {}),
+      id, checkouts, ...(made ? { sandbox: true as const } : {}), ...(stopped ? { stopped: true as const } : {}), ...(back ? { back: { root: back.original.root, ...(blocked ? { blocked } : {}) } } : {}), ...(chosen ? { defaultRoot: chosen.root } : {}), ...(remote.branch ? { branch: remote.branch } : {}),
       thread: provider?.importThread ? 'restored' as const : 'restarted' as const, ownerName: remote.deviceName, lastSeenAt: remote.lastSeenAt,
     };
     if (!provider) { return { ...base, mode: 'unavailable', reason: `This device has no ${row.providerId} provider, so the session cannot run here.` }; }
-    if (remote.online) {
+    if (there) {
       const commands = (await readMachines(this.deps.mirrorRoot))[remote.deviceId]?.commands ?? 0;
       return { ...base, mode: 'move', ...(commands >= CARRIES_CODE && (back || checkouts.some((c) => c.main)) ? { carries: true as const } : {}) };
     }
-    if (this.canTakeOver(id)) { return { ...base, mode: 'take-over' }; }
+    if (canTakeOver) { return { ...base, mode: 'take-over' }; }
     const minutes = Math.round(this.deps.takeOverAfterMs / 60_000);
     return { ...base, mode: 'unavailable', reason: `${remote.deviceName} is offline. It can be taken over ${minutes} minutes after it was last seen (${clock(remote.lastSeenAt)}).` };
   }
 
   canTakeOver(id: SessionId): boolean {
     const remote = this.deps.manager.remoteRow(id)?.remote;
-    return remote !== undefined && !remote.online && this.now() - remote.lastSeenAt >= this.deps.takeOverAfterMs;
+    // One that can be started has nothing to lose its work for.
+    const asleep = remote?.reach === 'stopped' && !this.deps.waker?.failed(remote.deviceId);
+    return remote !== undefined && !remote.online && !asleep && this.now() - remote.lastSeenAt >= this.deps.takeOverAfterMs;
   }
 
   async moveHere(id: SessionId, target: MoveTarget, opts: { cancelTurn: boolean }, onStatus: (s: MoveStatus) => void): Promise<void> {
@@ -164,6 +171,7 @@ export class MoveService {
       // What can be wrong with the choice is said before the other device is asked for anything.
       if (ask.code === 'if-needed' && !back) { await this.checkTarget(row, ask.target, main); }
       const creds = await this.creds();
+      if (row.remote!.reach === 'stopped') { await this.wake(a, row.remote!.deviceId, onStatus); }
       this.deps.state.enqueue({
         type: 'move-request', v: 1, sessionId: id, requestId, to: creds.deviceId, cancelTurn: ask.cancelTurn,
         ...(main ? { code: back ? 'always' as const : ask.code } : {}), ...(ask.offerId ? { offerId: ask.offerId } : {}),
@@ -182,6 +190,17 @@ export class MoveService {
       }
       return this.complete(a, row, onStatus);
     });
+  }
+
+  private async wake(a: Arrival, deviceId: string, onStatus: (s: MoveStatus) => void): Promise<void> {
+    onStatus({ state: 'waiting', step: 'wake' });
+    try {
+      await this.deps.waker?.wake(deviceId);
+    } catch (err) {
+      // Nobody was asked for anything yet.
+      a.requestId = '';
+      throw new MoveFailed(err instanceof Error ? err.message : String(err));
+    }
   }
 
   /** The journal around one arrival: what fails before the claim is undone, what may have been claimed is not. */

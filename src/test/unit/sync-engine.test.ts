@@ -486,6 +486,30 @@ suite('SyncEngine', function () {
     const ea = w.a.engine(); ea.start();
     await until(async () => (await readInbox(w.a.mirrorRoot)).some((m) => m.payload.requestId === 'q9'));
   });
+
+  test('a list of sandboxes counts only from a device that is none itself', async () => {
+    const w = await world();
+    const box = await w.join('box', 's1');
+    const desk = await w.join('laptop');
+    const payload = { type: 'machine-info', v: 1, acceptsWork: true, providers: [], projects: [], sandboxes: [{ deviceId: 'd', type: 'boat', account: 'me', id: 'b1', name: 'n', sessionId: 's', createdAt: 1 }] };
+    for (const d of [box, desk]) { assert.strictEqual((await new SyncClient((await readCredentials(d.home))!).push([payload])).ok, true); }
+    w.a.engine().start();
+    await until(async () => Object.keys(await readMachines(w.a.mirrorRoot)).length === 2);
+    const machines = await readMachines(w.a.mirrorRoot);
+    assert.deepStrictEqual([machines[box.deviceId].sandboxes, machines[desk.deviceId].sandboxes?.length], [undefined, 1]);
+  });
+
+  test('caught up means that everything went out and came in, and is not said while the server is away', async () => {
+    const w = await world();
+    const b = await w.join('laptop');
+    const e = w.a.engine(); e.start();
+    w.a.state.enqueue(memory('mine'));
+    await new SyncClient((await readCredentials(b.home))!).push([memory('theirs')]);
+    assert.strictEqual(await e.caughtUp(5_000), true);
+    assert.deepStrictEqual([w.a.state.outboxSize(), (await found(w.a)).length], [0, 1]);
+    await w.stop();
+    assert.strictEqual(await e.caughtUp(600), false);
+  });
 });
 
 function sessionRecords(sessionId: string): SessionPayload[] {

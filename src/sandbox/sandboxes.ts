@@ -45,7 +45,7 @@ export class Sandboxes {
     return openProvider(name, config, this.deps.secrets ?? await readSecrets(this.deps.home, name));
   }
 
-  private account(name: string): Promise<string> {
+  account(name: string): Promise<string> {
     let account = this.accounts.get(name);
     if (!account) {
       account = this.provider(name).then(async (p) => (await p.describe()).account);
@@ -120,17 +120,22 @@ export class Sandboxes {
     return { provider, id };
   }
 
+  async status(record: SandboxRecord): Promise<SandboxStatus> {
+    const { provider, id } = await this.there(record);
+    return provider.status(id);
+  }
+
   async stop(record: SandboxRecord): Promise<void> {
     const { provider, id } = await this.there(record);
     await provider.stop(id);
   }
 
   /** `boot`: what has to run in one that was prepared before it can be reached again. */
-  async start(record: SandboxRecord, boot: (facts: SandboxFacts) => string): Promise<void> {
+  async start(record: SandboxRecord, boot: (facts: SandboxFacts, config: SandboxConfig) => string): Promise<void> {
     const { provider, id } = await this.there(record);
     await provider.start(id);
     if (!record.root) { return; }
-    const done = await provider.run(id, { command: boot(await provider.describe()) });
+    const done = await provider.run(id, { command: boot(await provider.describe(), this.deps.config[record.provider]) });
     if (done.exitCode !== 0) { throw new Error(`It runs, but Marcode in it did not start: ${done.stderr.trim()}`); }
   }
 
