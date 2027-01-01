@@ -31,7 +31,7 @@ function parseMachine(args: string[]): CliCommand | undefined {
 /** Like `machine`: `undefined` for a sentence, such as `marcode sandbox the parser`. */
 function parseSandbox(args: string[]): CliCommand | undefined {
   const [action, ...rest] = args;
-  if (action === undefined) { return { kind: 'error', message: 'sandbox needs one of: add boat, test, list, stop <sandbox>, delete <sandbox>' }; }
+  if (action === undefined) { return { kind: 'error', message: 'sandbox needs one of: add boat, test, secret <provider> <variable>, list, stop <sandbox>, delete <sandbox>' }; }
   const options: { name?: string; environment?: string; yes?: true } = {};
   const words: string[] = [];
   for (let i = 0; i < rest.length; i++) {
@@ -112,7 +112,7 @@ export const USAGE = [
   'marcode daemon --status|--stop [--force]   show or stop this workspace\'s background host; --force interrupts running sessions',
   'marcode sync setup|join|pair|devices|revoke|status|leave   pair this machine with your sync server (docs/sync.md)',
   'marcode machine status|enable|disable   let your other devices reach this PC while Marcode is closed',
-  'marcode sandbox add|test|list|stop|delete   machines Marcode makes for one session (docs/sandboxes.md)',
+  'marcode sandbox add|test|secret|list|stop|delete   machines Marcode makes for one session (docs/sandboxes.md)',
   'marcode sync-server [--data dir] [--port 8787] [--host 127.0.0.1]   run your own sync server',
   'marcode update                install the latest release (release builds also do this on their own)',
   'marcode --version             print the version',

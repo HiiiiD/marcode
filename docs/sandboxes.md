@@ -2,7 +2,17 @@
 
 A sandbox is a Linux machine that Marcode makes for one session and deletes afterwards. It comes from a **provider**. [Boat](https://boat.dev) is built in.
 
-> So far this sets a provider up and checks it. Handing a session to a sandbox comes next.
+## Handing a session to one
+
+Choose **New sandbox on Boat** in the hand-off dialog (the pane's ⋯ menu, or `m` in the terminal's session list). Marcode makes the machine, checks its logins, installs itself there, clones the repository, connects it to your sync server and then hands the session over like to any other computer, unpushed work included. That takes a minute or two. You can keep working in the session meanwhile, and **Cancel** deletes the machine. Keep this computer on until the pane says that the session is on the sandbox.
+
+What you need: [sync](sync.md) with a server the sandbox can reach, a repository whose origin is not a folder on this computer, and a session of your main Claude or Codex account. The dialog says what is missing. `claude` or `codex` must be installed in the provider's machines; Boat's have both.
+
+**Move back** brings the session and its code home. The sandbox is then deleted, unless something is left in it that exists nowhere else: uncommitted files, commits that are not on origin, a git stash, another repository or another session. Then it is stopped and kept, and the session says why. If a set-up fails or this computer goes off halfway, Marcode deletes what it made, at its next start at the latest. A sandbox that had the session is never deleted without you, except by that Move back.
+
+A sandbox can read everything you sync while it exists, and is on your sync server as a device that can write to this one session only. Deleting it takes that access away and changes the sync key.
+
+Nothing stops a sandbox that has finished its work yet: stop it with `marcode sandbox stop`, or move the session back.
 
 ## Setting up Boat
 
@@ -40,6 +50,7 @@ Options of `add boat`: `--environment <name>` when yours is not called `marcode`
 |---|---|
 | `marcode sandbox add boat` | asks for the key, asks Boat whose it is and saves it. Whether it may make sandboxes, and whether the environment exists, only `test` shows. Running it again replaces the key |
 | `marcode sandbox test [name]` | checks every rule below on a real machine, then deletes it |
+| `marcode sandbox secret <name> <variable>` | asks for a login that new sandboxes get, see [below](#the-settings) |
 | `marcode sandbox list` | the machines this PC made, with their state |
 | `marcode sandbox stop <sandbox>` | stops one and keeps its files |
 | `marcode sandbox delete <sandbox> --yes` | deletes one with everything in it |
@@ -52,7 +63,11 @@ Options of `add boat`: `--environment <name>` when yours is not called `marcode`
 { "sandboxes": { "boat": { "type": "boat", "environment": "marcode" } } }
 ```
 
-Keys are in `~/.marcode/sandboxes/credentials.json` (mode 0600), never in `config.json`. Changes count at once, without a reload.
+- `env`: logins to pass along when the provider does not have them, from `CLAUDE_CODE_OAUTH_TOKEN` (made by `claude setup-token`), `OPENAI_API_KEY` and `GITHUB_TOKEN`. `marcode sandbox secret boat GITHUB_TOKEN` asks for the value and adds the name here.
+- `marcode`: an address to download the program from, when it should not be the release this computer runs.
+- `reachesServer`: `true` when the machines can reach a sync server on a private address. Without it Marcode takes for granted that they cannot.
+
+Keys and logins are in `~/.marcode/sandboxes/credentials.json` (mode 0600), never in `config.json`. Changes count at once, without a reload.
 
 ## What a provider must do
 

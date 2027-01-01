@@ -97,6 +97,16 @@ test('progress sits above the composer; Ctrl+X calls an offer off', async () => 
   expect(of('dismiss-handoff')).toEqual([{ t: 'dismiss-handoff', id: 's1' }]);
 });
 
+test('a sandbox says what it is given before it is picked, and can be called off while it is made', async () => {
+  await dialog(panel({ machines: [{ id: 'new:boat', name: 'New sandbox on Boat', note: 'It can read everything.' }] }));
+  expect(m!.frame()).toContain('It can read everything.');
+  m!.destroy();
+  await app({ handoff: { deviceName: 'New sandbox on Boat', step: 'setup', detail: 'installing Marcode' } });
+  expect(m!.frame()).toContain('New sandbox on Boat: installing Marcode…');
+  await m!.press('x', { ctrl: true });
+  expect(of('dismiss-handoff')).toEqual([{ t: 'dismiss-handoff', id: 's1' }]);
+});
+
 test('once the code is on its way there is no box and nothing to cancel', async () => {
   await app({ handoff: { deviceName: 'PC-desk', step: 'code' } });
   expect(m!.frame().split('Sending the code to PC-desk').length).toBe(2);
