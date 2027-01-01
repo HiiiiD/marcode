@@ -20,6 +20,7 @@ interface Box { id: string; key: string; name: string; home: string; state: Sand
 export class LocalSandboxes implements SandboxProvider {
   readonly label = 'Local';
   readonly boxes: Box[] = [];
+  private made = 0;
   /** Rules to break, for the tests of the check itself. */
   broken = new Set<'key' | 'sudo' | 'files' | 'delete'>();
 
@@ -31,12 +32,13 @@ export class LocalSandboxes implements SandboxProvider {
   async create({ key, name }: { key: string; name: string }): Promise<{ id: string }> {
     const known = this.broken.has('key') ? undefined : this.boxes.find((b) => b.key === key);
     if (known) { return { id: known.id }; }
+    const id = `box${++this.made}`;
     const home = await tmpDir('mar-box-');
     await fs.mkdir(path.join(home, '.bin'));
     for (const [tool, script] of Object.entries(STUBS)) {
       await fs.writeFile(path.join(home, '.bin', tool), `#!/bin/bash\n${tool === 'sudo' && this.broken.has('sudo') ? 'exit 1' : script}\n`, { mode: 0o755 });
     }
-    const box: Box = { id: `box${this.boxes.length + 1}`, key, name, home, state: 'running' };
+    const box: Box = { id, key, name, home, state: 'running' };
     await this.furnish?.(home);
     this.boxes.push(box);
     return { id: box.id };

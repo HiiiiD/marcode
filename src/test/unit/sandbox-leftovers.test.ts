@@ -88,7 +88,7 @@ suite('what is left in a sandbox', function () {
       git('commit', '-qm', 'lib');
       git('push', '-q', 'origin', 'HEAD:main');
       assert.deepStrictEqual(await m.look(), []);
-      gitIn(path.join(m.root, 'lib'))('commit', '-q', '--allow-empty', '-m', 'only here');
+      gitIn(path.join(m.root, 'lib'))('-c', 'user.name=T', '-c', 'user.email=t@example.invalid', 'commit', '-q', '--allow-empty', '-m', 'only here');
       git('commit', '-qam', 'newer lib');
       const snap = await takeSnapshot(m.root, await tmpDir('mar-snap-'));
       assert.ok(snap.ok);
