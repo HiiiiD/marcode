@@ -18,7 +18,7 @@ A sandbox turns itself off once it has had nothing to do for 30 minutes (`idleMi
 
 The pane then says **Stopped on Boat**. Write a message there and Marcode starts the sandbox first, which takes up to a minute or two, and then sends it; **Move back** starts it too. Another computer of yours can do the same when it has the same Boat account set up; without it, the session there reads as offline. If a sandbox cannot be started, the message stays in the pane as not sent, with the reason. **Move back** then also offers to take the session over, without what only the sandbox has.
 
-Boat keeps the files of a stopped sandbox for 14 days. In the last three the pane says until when, with **Move back** and **Keep longer**, which starts and stops the sandbox once so that the 14 days begin again. Once a sandbox is gone you can still read the conversation, and **Take over…** goes on here without code that was only there.
+Boat keeps the files of a stopped sandbox for 14 days. In the last three the pane says until when, with **Move back** and **Keep longer**, which starts the sandbox; it turns itself off again once it is idle, and the 14 days begin anew. Once a sandbox is gone you can still read the conversation, and **Take over…** goes on here without code that was only there.
 
 ## Seeing and deleting them
 

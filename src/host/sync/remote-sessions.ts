@@ -88,7 +88,7 @@ export class RemoteSessions {
         // An offline owner runs nothing: its last mirrored "running" is a stale word.
         status: online ? row.state.status : 'idle',
         remote: {
-          deviceId: row.deviceId, deviceName: device?.name ?? row.deviceId, online, reach, ...(reach === 'stopped' && !machine?.stopped ? { lost: true as const } : {}), lastSeenAt: device?.lastSeenAt ?? 0, relCwd: row.relCwd,
+          deviceId: row.deviceId, deviceName: device?.name ?? row.deviceId, online, reach, ...(reach === 'stopped' && !machine?.stopped && !sandbox?.off ? { lost: true as const } : {}), lastSeenAt: device?.lastSeenAt ?? 0, relCwd: row.relCwd,
           ...(row.branch ? { branch: row.branch } : {}), ...(row.gap ? { gap: true as const } : {}),
           ...(device?.restricted ? { inSandbox: true as const } : {}), ...(sandbox ? { sandbox } : {}),
           ...(device?.newerFormat ? { newerFormat: true as const } : {}),

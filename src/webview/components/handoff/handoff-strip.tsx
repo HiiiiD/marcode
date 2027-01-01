@@ -14,7 +14,7 @@ export function HandoffStrip({ session, id }: { session: SessionSummary; id?: st
   const back = canMoveBack(session) ? moveBackStrip(state.move, session.id) : undefined;
   if (back && state.moveOpen !== session.id) {
     return (
-      <Strip text={back.text} failed={back.failed}>
+      <Strip id={id} text={back.text} failed={back.failed}>
         <Button id={moveBackButtonId(session.id)} variant="outline" size="xs" onClick={() => openMoveBack(session.id)}>{back.failed ? "Try again" : "Show"}</Button>
         {back.failed && <Button variant="ghost" size="xs" onClick={() => openMoveBack(undefined)}>Dismiss</Button>}
       </Strip>
@@ -27,7 +27,7 @@ export function HandoffStrip({ session, id }: { session: SessionSummary; id?: st
       "move-back": <Button key="move-back" id={moveBackButtonId(session.id)} variant="outline" size="xs" onClick={() => openMoveBack(session.id)}>Move back</Button>,
       keep: <Button key="keep" variant="ghost" size="xs" onClick={() => post({ t: "sync-sandbox", sandbox: session.remote!.deviceId, act: "keep" })}>Keep longer</Button>,
     };
-    return <Strip text={sandbox.text} {...(sandbox.state === "problem" ? { failed: true } : sandbox.state === undefined ? { icon: <CloudIcon className="mt-px size-3.5 shrink-0" aria-hidden /> } : {})}>{sandbox.actions.map((a) => act[a])}</Strip>;
+    return <Strip id={id} text={sandbox.text} {...(sandbox.state === "problem" ? { failed: true } : sandbox.state === undefined ? { icon: <CloudIcon className="mt-px size-3.5 shrink-0" aria-hidden /> } : {})}>{sandbox.actions.map((a) => act[a])}</Strip>;
   }
   const there = handedOffNotice(session);
   if (there) {

@@ -2,7 +2,7 @@ import * as assert from 'node:assert';
 import { suite, test } from 'mocha';
 import { deviceLabel } from '../../client-core/device-label';
 import { ownerReason } from '../../client-core/owner-reason';
-import { canDeleteSandbox, sandboxLine, sandboxNotice } from '../../client-core/sync/sandbox-view';
+import { canDeleteSandbox, sandboxBlocks, sandboxLine, sandboxNotice } from '../../client-core/sync/sandbox-view';
 import type { SandboxView, SessionState, SyncSandboxView } from '../../protocol/messages';
 
 const HOUR = 60 * 60_000;
@@ -29,13 +29,16 @@ suite('what is said about a sandbox', () => {
 
   test('a computer that cannot start it says which one can', () => {
     assert.match(sandboxNotice(remote({ elsewhere: true }, { reach: 'offline' }))!.text, /this computer cannot start it/);
-    assert.match(ownerReason(remote({ elsewhere: true }, { reach: 'offline' }))!, /Start it from a computer that has Boat set up/);
+    assert.match(ownerReason(remote({ elsewhere: true }, { reach: 'offline' }))!, /Write to it from a computer that has Boat set up/);
     assert.strictEqual(canDeleteSandbox(remote({ elsewhere: true })), false);
   });
 
   test('what is being done, and what did not work', () => {
     assert.deepStrictEqual(sandboxNotice(remote({ doing: 'delete' })), { text: 'Deleting the sandbox…', state: 'busy', actions: [] });
+    assert.deepStrictEqual([ownerReason(remote({ doing: 'delete' })), ownerReason(remote({ doing: 'keep' }))], ['Its sandbox is being deleted.', undefined]);
+    assert.deepStrictEqual([sandboxBlocks(remote({ doing: 'delete' })), sandboxBlocks(remote({ gone: true })), sandboxBlocks(remote({ doing: 'keep' }))], [true, true, false]);
     assert.deepStrictEqual(sandboxNotice(remote({ error: 'Boat: no.' })), { text: 'Boat: no.', state: 'problem', actions: ['move-back'] });
+    assert.deepStrictEqual(sandboxNotice(remote({ gone: true, error: 'Boat: no.' }))?.actions, ['take-over']);
   });
 
   test('only a sandbox can be deleted, and a session handed to a computer says nothing here', () => {
@@ -49,6 +52,6 @@ suite('what is said about a sandbox', () => {
     assert.deepStrictEqual(line({ state: 'running', working: true }), { text: 'Boat · working', acts: ['stop', 'delete'] });
     assert.deepStrictEqual(line({ state: 'unknown', problem: 'Boat does not answer.' }), { text: 'Boat', problem: 'Boat does not answer.', acts: ['delete'] });
     assert.deepStrictEqual(line({ state: 'preparing' }).acts, []);
-    assert.deepStrictEqual(line({ doing: 'keep' }), { text: 'Boat · starting and stopping once…', acts: [] });
+    assert.deepStrictEqual(line({ doing: 'keep' }), { text: 'Boat · starting…', acts: [] });
   });
 });

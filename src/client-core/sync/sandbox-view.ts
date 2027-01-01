@@ -10,9 +10,9 @@ export function dayAndTime(at: number): string {
   return `${d.getDate()} ${MONTHS[d.getMonth()]}, ${two(d.getHours())}:${two(d.getMinutes())}`;
 }
 
-const DOING: Record<SandboxAct, string> = { stop: 'Stopping the sandbox…', keep: 'Starting and stopping the sandbox once, so that its files are kept longer…', delete: 'Deleting the sandbox…' };
+const DOING: Record<SandboxAct, string> = { stop: 'Stopping the sandbox…', keep: 'Starting the sandbox, so that its files are kept longer…', delete: 'Deleting the sandbox…' };
 
-const DOING_SHORT: Record<SandboxAct, string> = { stop: 'stopping…', keep: 'starting and stopping once…', delete: 'deleting…' };
+const DOING_SHORT: Record<SandboxAct, string> = { stop: 'stopping…', keep: 'starting…', delete: 'deleting…' };
 
 export interface SandboxNotice { text: string; state?: 'busy' | 'problem'; actions: Array<'take-over' | 'move-back' | 'keep'> }
 
@@ -20,15 +20,19 @@ export interface SandboxNotice { text: string; state?: 'busy' | 'problem'; actio
 export function sandboxNotice({ remote }: Pick<SessionSummary, 'remote'>, now = Date.now()): SandboxNotice | undefined {
   const sandbox = remote?.handedOff ? remote.sandbox : undefined;
   if (!sandbox) { return undefined; }
-  if (sandbox.error) { return { text: sandbox.error, state: 'problem', actions: sandbox.doing || sandbox.gone ? [] : ['move-back'] }; }
+  if (sandbox.error) { return { text: sandbox.error, state: 'problem', actions: sandbox.gone ? ['take-over'] : sandbox.doing ? [] : ['move-back'] }; }
   if (sandbox.doing) { return { text: DOING[sandbox.doing], state: 'busy', actions: [] }; }
   if (sandbox.gone) { return { text: 'Its sandbox is gone. Take the session over to go on here, without code that was only there.', actions: ['take-over'] }; }
-  if (sandbox.elsewhere) { return { text: `${remote!.deviceName} is not running, and this computer cannot start it. Use one that has ${remote!.deviceName} set up.`, actions: [] }; }
+  if (sandbox.elsewhere) { return { text: `${remote!.deviceName} is not running, and this computer cannot start it. Write to it from one that has ${remote!.deviceName} set up.`, actions: [] }; }
   if (sandbox.expiresAt !== undefined && sandbox.expiresAt - now < SOON_MS) {
     return { text: `${remote!.deviceName} may delete this sandbox from ${dayAndTime(sandbox.expiresAt)} on, with any code you have not moved back.`, state: 'problem', actions: ['move-back', 'keep'] };
   }
   return undefined;
 }
+
+/** `sandboxNotice` is then also why nothing can be sent, so that is not said twice. */
+export const sandboxBlocks = ({ remote }: Pick<SessionSummary, 'remote'>): boolean =>
+  remote?.handedOff === true && (remote.sandbox?.gone === true || remote.sandbox?.elsewhere === true || remote.sandbox?.doing === 'delete');
 
 /** Whether its sandbox can be deleted from this computer. */
 export const canDeleteSandbox = ({ remote }: Pick<SessionSummary, 'remote'>): boolean =>

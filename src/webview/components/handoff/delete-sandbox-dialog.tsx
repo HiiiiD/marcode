@@ -15,7 +15,7 @@ export function DeleteSandboxDialog({ session, open, onOpenChange }: { session: 
           <DialogTitle className="pr-7">Delete the sandbox</DialogTitle>
           <DialogDescription className="text-xs wrap-break-word">{deleteSandboxText(session.name, remote.deviceName)}</DialogDescription>
         </DialogHeader>
-        <DialogFooter className="border-border">
+        <DialogFooter className="flex-col border-border sm:flex-row sm:justify-end">
           <DialogClose render={<Button variant="outline" size="sm" />}>Keep it</DialogClose>
           <Button variant="destructive" size="sm" onClick={() => { post({ t: "sync-sandbox", sandbox: remote.deviceId, act: "delete" }); onOpenChange(false); }}>Delete sandbox</Button>
         </DialogFooter>

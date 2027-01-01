@@ -159,7 +159,8 @@ export class SandboxKeeper {
   async cameBack({ deviceId, sessionId, cwd, returned }: CameBack): Promise<void> {
     const { all } = await this.open();
     const found = (await all.records()).find((r) => r.deviceId === deviceId && !r.gone);
-    if (!found) { return; }
+    // Given up already: what is left of it is being deleted.
+    if (!found || found.stage === 'done') { return; }
     const back = { cwd, ...(returned ? { code: returned } : {}) };
     const record: SandboxRecord = { ...found, stage: 'given', by: await this.self(), returned: back };
     await all.save(record);

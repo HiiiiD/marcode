@@ -193,6 +193,7 @@ suite("a session on its way to another machine", () => {
   test("once it is gone the pane offers to take the session over", async () => {
     renderApp();
     hydrate({ remote: remote({ deviceName: "Boat", inSandbox: true, online: false, reach: "offline", sandbox: { gone: true } }) });
+    assert.strictEqual(screen.getAllByText(/sandbox is gone/).length, 1);
     await userEvent.click(screen.getByRole("button", { name: "Take over…" }));
     assert.deepStrictEqual(posted().filter((m) => m.t === "request-move-panel"), [{ t: "request-move-panel", id: "a" }]);
   });

@@ -93,7 +93,8 @@ export function wireMoves(deps: {
         },
       };
     },
-    session: (id) => { const s = manager.summaries().find((x) => x.id === id); return s && { name: s.name || s.title, running: s.status === 'running' || s.status === 'awaiting-approval' }; },
+    session: (id) => { const s = manager.summaries().find((x) => x.id === id); return s && (s.name || s.title); },
+    arriving: (id) => stores.state.allArrivals().some((a) => a.sessionId === id),
     changed: () => { void manager.syncRoster(); },
     ...(deps.openSandbox ? { open: deps.openSandbox } : {}),
     ...(deps.pollMs !== undefined ? { pollMs: deps.pollMs } : {}),

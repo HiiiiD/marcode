@@ -1206,6 +1206,8 @@ export interface StrandedHandoff { stranded: true; deviceName?: string; lastSeen
 
 /** What to know about the sandbox a session runs in. */
 export interface SandboxView {
+  /** Its provider says that it is turned off. */
+  off?: true;
   /** When its provider may delete it, unless it is started before. */
   expiresAt?: number;
   /** The machine does not exist any more, or was taken off sync. */

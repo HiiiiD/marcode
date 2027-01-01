@@ -5,6 +5,7 @@ import type { PaneShell } from "../lib/client-store";
 import { useStore } from "../store";
 import { gapNotice } from "../../client-core/remote-session";
 import { isLeaving } from "../../client-core/sync/handoff-dialog";
+import { sandboxBlocks } from "../../client-core/sync/sandbox-view";
 import { AttachmentChip } from "./attachment-chips";
 import { HandoffStrip } from "./handoff/handoff-strip";
 import { OutgoingCommands } from "./outgoing-commands";
@@ -26,12 +27,13 @@ export function ComposerNotices({
   const backgroundTasks = pane.summary.backgroundTasks;
   const queued = pane.summary.queued;
   const gap = gapNotice(pane.summary);
-  const leaving = isLeaving(pane.summary);
+  /** The strip above says it. */
+  const said = isLeaving(pane.summary) || sandboxBlocks(pane.summary);
   return (
     <>
       {gap && <p className="mb-1.5 text-xs text-muted-foreground">{gap}</p>}
-      <HandoffStrip session={pane.summary} {...(leaving ? { id: blockedReasonId } : {})} />
-      {disabled && !leaving && (
+      <HandoffStrip session={pane.summary} {...(said ? { id: blockedReasonId } : {})} />
+      {disabled && !said && (
         // Visible, not sr-only, unlike the other disabled-reasons in this
         // row: those explain a control the user can re-enable in a second
         // (stop the agent, clear the draft), while this one explains why the

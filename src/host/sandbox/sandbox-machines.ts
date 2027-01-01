@@ -26,7 +26,9 @@ export interface SandboxMachinesDeps extends SandboxKeeperDeps {
   retire: (record: SandboxRecord, all: SandboxRecord[]) => Promise<void>;
   server: () => Promise<{ url: string; canRestrict: Result<boolean>; pair(sessionId: string): Promise<Result<string>> } | undefined>;
   releases?: string;
-  session: (id: string) => { name: string; running: boolean } | undefined;
+  session: (id: string) => string | undefined;
+  /** On its way to this computer, in any workspace. */
+  arriving: (id: string) => boolean;
   /** Something that a session's row says about its sandbox is different now. */
   changed: () => void;
   /** How long the dialog waits for a provider. */
@@ -54,7 +56,7 @@ export class SandboxMachines implements MachineSource {
       ...(deps.pollMs !== undefined ? { pollMs: deps.pollMs } : {}) });
     this.keeper = new SandboxKeeper({ ...deps, round: async () => { await this.waker.refresh(); await this.care.look(); } }, open);
     this.care = new SandboxCare({
-      mirrorRoot: deps.mirrorRoot, waker: this.waker, open, discard: (all, record) => this.keeper.discard(all, record), isBusy: (id) => this.keeper.isBusy(id),
+      mirrorRoot: deps.mirrorRoot, waker: this.waker, open, discard: (all, record) => this.keeper.discard(all, record), isBusy: (id) => this.keeper.isBusy(id) || deps.arriving(id),
       retire: deps.retire, session: deps.session, changed: deps.changed, ...(deps.patienceMs !== undefined ? { patienceMs: deps.patienceMs } : {}),
     });
   }

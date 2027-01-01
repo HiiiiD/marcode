@@ -86,7 +86,7 @@ export class SyncService {
     if (msg.t === 'sync-sandbox' && this.lastPaired?.sandboxes) {
       interim({ ...this.lastPaired, error: undefined, sandboxes: this.lastPaired.sandboxes.map((s) => (s.id === msg.sandbox ? { ...s, doing: msg.act } : s)) });
     }
-    const key = msg.t === 'sync-revoke' ? `${msg.t}:${msg.deviceId}` : msg.t === 'sync-sandbox' ? `${msg.t}:${msg.sandbox}` : msg.t;
+    const key = msg.t === 'sync-revoke' ? `${msg.t}:${msg.deviceId}` : msg.t === 'sync-sandbox' ? `${msg.t}:${msg.sandbox}:${msg.act}` : msg.t;
     const running = this.inflight.get(key);
     if (running) { return running; }
     const work = this.run(msg, interim)

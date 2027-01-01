@@ -4,7 +4,7 @@ import type { Sandboxes } from '../../sandbox/sandboxes';
 import type { SandboxStatus } from '../../sandbox/types';
 import { withTimeout } from '../../shared/with-timeout';
 import type { SandboxAct, SandboxView, SyncSandboxView } from '../../protocol/messages';
-import { readDevices, readMachines } from '../sync/remote-roster';
+import { readDevices, readEntries, readMachines } from '../sync/remote-roster';
 import { boot } from './boot';
 import { reasonOf } from './sandbox-keeper';
 import type { SandboxWaker } from './waker';
@@ -18,7 +18,8 @@ export interface SandboxCareDeps {
   /** Somebody here is at work on this session's sandbox. */
   isBusy: (sessionId: string) => boolean;
   retire: (record: SandboxRecord, all: SandboxRecord[]) => Promise<void>;
-  session: (id: string) => { name: string; running: boolean } | undefined;
+  /** Its name, when it is one of this window's. */
+  session: (id: string) => string | undefined;
   /** What `view` says is different now. */
   changed: () => void;
   patienceMs?: number;
@@ -51,8 +52,8 @@ export class SandboxCare {
     if (waker.isGone(deviceId) || revoked) { return { gone: true, ...error }; }
     if (waker.isLeaving(deviceId)) { return { doing: 'delete', ...error }; }
     if (!waker.has(deviceId)) { return !online && waker.ready ? { elsewhere: true } : undefined; }
-    const expiresAt = online ? undefined : this.statuses.get(deviceId)?.status?.expiresAt;
-    const view = { ...(expiresAt !== undefined ? { expiresAt } : {}), ...error };
+    const { state, expiresAt } = (online ? undefined : this.statuses.get(deviceId)?.status) ?? {};
+    const view = { ...(state === 'stopped' ? { off: true as const } : {}), ...(expiresAt !== undefined ? { expiresAt } : {}), ...error };
     return Object.keys(view).length > 0 ? view : undefined;
   }
 
@@ -75,15 +76,15 @@ export class SandboxCare {
     let status: SandboxStatus;
     try { status = await all.status(record); } catch { this.statuses.set(id, { ...known, nextAt: this.now() + AGAIN_MS }); return; }
     this.statuses.set(id, { status, nextAt: this.now() + HOUR });
-    if (status.state === 'gone' && !this.deps.waker.isGone(id)) { await this.noteGone(all, record); }
-    if (status.state === 'gone' || status.expiresAt !== known?.status?.expiresAt) { this.deps.changed(); }
+    if (status.state === 'gone') { await this.noteGone(all, record); }
+    if (status.state !== known?.status?.state || status.expiresAt !== known?.status?.expiresAt) { this.deps.changed(); }
   }
 
   /** Nothing of it is left to lose: what stays is its access to the sync server. */
   private async noteGone(all: Sandboxes, record: SandboxRecord): Promise<void> {
-    this.deps.waker.nowGone(record.deviceId!);
     const mine = record.key !== '' && (await all.records()).find((r) => r.key === record.key);
     if (mine && mine.stage === 'given' && !mine.returned) { await all.save({ ...mine, stage: 'done' }); }
+    this.deps.waker.nowGone(record.deviceId!);
   }
 
   private async find(all: Sandboxes, id: string): Promise<SandboxRecord> {
@@ -103,8 +104,11 @@ export class SandboxCare {
       const record = await this.find(all, id);
       const label = await all.provider(record.provider).then((p) => p.label, () => record.provider);
       if (record.stage === 'setup' || record.stage === 'offered') { throw new Error('It is still being prepared. Cancel the handoff instead.'); }
-      if (record.session && this.deps.isBusy(record.session.id)) { throw new Error('Marcode is still busy with that sandbox.'); }
-      await this.deps.waker.hold(id, () => this.run(all, record, act)).catch((err: unknown) => {
+      await this.deps.waker.hold(id, () => {
+        // Looked at only now: a Move back may have begun while this waited for its turn.
+        if (record.session && this.deps.isBusy(record.session.id)) { throw new Error('Marcode is still busy with that sandbox.'); }
+        return this.run(all, record, act);
+      }).catch((err: unknown) => {
         const reason = reasonOf(err);
         throw new Error(reason.startsWith(label) ? reason : `${label}: ${reason}`);
       });
@@ -127,11 +131,20 @@ export class SandboxCare {
       this.deps.waker.nowGone(id);
       return;
     }
-    // The time a provider keeps its files starts again with each stop. Marcode runs in it meanwhile: should the stop fail, it does that itself.
-    if (act === 'keep' && (await all.status(record)).state === 'stopped') { await all.start(record, boot); }
+    // The time a provider keeps its files starts again with each stop, and it stops itself once idle. Nobody else may: it can have got work by then.
+    if (act === 'keep') {
+      if ((await all.status(record)).state === 'stopped') { await all.start(record, boot); }
+      this.statuses.delete(id);
+      return;
+    }
     await all.stop(record);
     const status = await all.status(record).catch(() => undefined);
     if (status) { this.statuses.set(id, { status, nextAt: this.now() + HOUR }); } else { this.statuses.delete(id); }
+  }
+
+  /** Read from the mirror, which has every project's sessions. */
+  private async isWorking(deviceId: string): Promise<boolean> {
+    return Object.values(await readEntries(this.deps.mirrorRoot, deviceId) ?? {}).some(({ state }) => state?.status === 'running' || state?.status === 'awaiting-approval');
   }
 
   /** Every one this computer knows of. Never waits long for a provider. */
@@ -141,15 +154,15 @@ export class SandboxCare {
     const theirs = this.deps.waker.all().filter((r) => r.key === '');
     return Promise.all([...own, ...theirs].map(async (r): Promise<SyncSandboxView> => {
       const id = r.deviceId ?? r.key;
-      const session = r.session && this.deps.session(r.session.id);
       const provider = await all.provider(r.provider).then((p) => p.label, () => r.provider);
       const doing = this.doing.get(id);
-      const base = { id, name: session?.name ?? r.name, provider, ...(doing ? { doing } : {}) };
+      const base = { id, name: (r.session && this.deps.session(r.session.id)) ?? r.name, provider, ...(doing ? { doing } : {}) };
       if (r.gone || r.stage === 'done') { return { ...base, state: 'deleting' }; }
       if (r.stage === 'setup' || r.stage === 'offered') { return { ...base, state: 'preparing' }; }
       try {
         const { state, expiresAt } = await withTimeout(all.status(r), this.deps.patienceMs ?? 5_000, `${provider} does not answer.`);
-        return { ...base, state: state === 'starting' ? 'running' : state, ...(session?.running ? { working: true as const } : {}), ...(state === 'stopped' && expiresAt !== undefined ? { expiresAt } : {}) };
+        const on = state === 'starting' || state === 'running';
+        return { ...base, state: on ? 'running' : state, ...(on && r.deviceId && await this.isWorking(r.deviceId) ? { working: true as const } : {}), ...(state === 'stopped' && expiresAt !== undefined ? { expiresAt } : {}) };
       } catch (err) { return { ...base, state: 'unknown', problem: reasonOf(err) }; }
     }));
   }

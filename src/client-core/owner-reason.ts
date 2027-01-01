@@ -10,7 +10,8 @@ interface OwnedBy {
 function remoteReason({ deviceName, newerFormat, reach, sandbox }: NonNullable<OwnedBy['remote']>): string | undefined {
   if (newerFormat) { return `A newer Marcode on ${deviceName} wrote data this one can't read; update.`; }
   if (sandbox?.gone) { return 'Its sandbox is gone. You can read this, or take the session over to go on here.'; }
-  if (sandbox?.elsewhere) { return `${deviceName} is not running. Start it from a computer that has ${deviceName} set up, by writing there.`; }
+  if (sandbox?.doing === 'delete') { return 'Its sandbox is being deleted.'; }
+  if (sandbox?.elsewhere) { return `${deviceName} is not running. Write to it from a computer that has ${deviceName} set up.`; }
   switch (reach) {
     case 'ok':
     case 'stopped': return undefined;

@@ -71,7 +71,7 @@ function PairedBody({ panel }: { panel: Paired }) {
     );
   }
   return (
-    <div className="-mx-1 flex min-h-0 flex-col gap-3 overflow-y-auto px-1">
+    <div className="-mx-1 flex min-h-0 flex-col gap-3 overflow-y-auto px-1 *:shrink-0">
       <StatusLine panel={panel} />
       {panel.error && <p role="alert" className="text-xs text-destructive">{panel.error.message}</p>}
       {panel.machine && (
