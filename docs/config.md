@@ -114,6 +114,16 @@ How long another device must have been offline before one of its sessions can be
 
 Default: `10`
 
+## `sandboxes`
+
+Where Marcode can make sandboxes, by names of your own. Written by `marcode sandbox add`; the keys are kept apart. See [sandboxes.md](sandboxes.md).
+
+- `type`: `"boat"`.
+- `environment`: the Boat environment whose logins the sandboxes get, `"marcode"` by default.
+- `size`: a Boat machine type; Boat's own default otherwise.
+
+Default: `{}`
+
 ## `review.fileCap`
 
 How many changed files the review tab loads per working tree before showing a "Show more" button. A value over 2000 is clamped; an invalid one falls back to 500. Takes effect after a window reload.

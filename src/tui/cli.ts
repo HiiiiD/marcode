@@ -7,6 +7,7 @@ export type CliCommand =
   | { kind: 'sync-server'; args: string[] }
   | { kind: 'sync'; action: SyncAction; args: string[] }
   | { kind: 'machine'; action: MachineAction; detach?: true }
+  | { kind: 'sandbox'; action: 'add' | 'test' | 'list' | 'stop' | 'delete'; name?: string; environment?: string; yes?: true }
   | { kind: 'update'; background: boolean }
   | { kind: 'version' }
   | { kind: 'help' }
@@ -22,6 +23,37 @@ function parseMachine(args: string[]): CliCommand | undefined {
   if (!MACHINE_ACTIONS.includes(action) || rest.length > 0) { return undefined; }
   if (flag === undefined) { return { kind: 'machine', action: action as MachineAction }; }
   return action === 'serve' && flag === '--detach' ? { kind: 'machine', action, detach: true } : undefined;
+}
+
+/** Like `machine`: `undefined` for a sentence, such as `marcode sandbox the parser`. */
+function parseSandbox(args: string[]): CliCommand | undefined {
+  const [action, ...rest] = args;
+  if (action === undefined) { return { kind: 'error', message: 'sandbox needs one of: add boat, test, list, stop <sandbox>, delete <sandbox>' }; }
+  const options: { name?: string; environment?: string; yes?: true } = {};
+  const words: string[] = [];
+  for (let i = 0; i < rest.length; i++) {
+    const arg = rest[i];
+    if (arg === '--yes' && action === 'delete') { options.yes = true; continue; }
+    if ((arg === '--name' || arg === '--environment') && action === 'add') {
+      const value = rest[++i];
+      if (value === undefined) { return { kind: 'error', message: `${arg} needs a value` }; }
+      options[arg === '--name' ? 'name' : 'environment'] = value;
+      continue;
+    }
+    words.push(arg);
+  }
+  const [word, ...more] = words;
+  if (more.length > 0) { return undefined; }
+  switch (action) {
+    case 'add':
+      if (word === undefined) { return { kind: 'error', message: 'sandbox add needs a provider: boat' }; }
+      return word === 'boat' ? { kind: 'sandbox', action, ...options } : undefined;
+    case 'list': return word === undefined ? { kind: 'sandbox', action } : undefined;
+    case 'test': return { kind: 'sandbox', action, ...(word === undefined ? {} : { name: word }) };
+    case 'stop': case 'delete':
+      return word === undefined ? { kind: 'error', message: `sandbox ${action} needs a sandbox; \`marcode sandbox list\` shows them` } : { kind: 'sandbox', action, name: word, ...options };
+    default: return undefined;
+  }
 }
 
 export type SyncAction = 'setup' | 'join' | 'pair' | 'devices' | 'revoke' | 'status' | 'leave';
@@ -72,6 +104,7 @@ export const USAGE = [
   'marcode daemon --status|--stop [--force]   show or stop this workspace\'s background host; --force interrupts running sessions',
   'marcode sync setup|join|pair|devices|revoke|status|leave   pair this machine with your sync server (docs/sync.md)',
   'marcode machine status|enable|disable   let your other devices reach this PC while Marcode is closed',
+  'marcode sandbox add|test|list|stop|delete   machines Marcode makes for one session (docs/sandboxes.md)',
   'marcode sync-server [--data dir] [--port 8787] [--host 127.0.0.1]   run your own sync server',
   'marcode update                install the latest release (release builds also do this on their own)',
   'marcode --version             print the version',
@@ -98,6 +131,10 @@ export function parseArgs(argv: string[]): CliCommand {
   if (first === 'machine') {
     const machine = parseMachine(rest);
     if (machine) { return machine; }
+  }
+  if (first === 'sandbox') {
+    const sandbox = parseSandbox(rest);
+    if (sandbox) { return sandbox; }
   }
   if (first === 'sync-server') { return { kind: 'sync-server', args: rest }; }
   let forceNew = false;

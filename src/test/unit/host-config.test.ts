@@ -54,6 +54,13 @@ suite('host-config', () => {
     assert.strictEqual(parseHostConfig({ claudePath: '' }).config.claudePath, undefined);
     assert.notStrictEqual(reloadSignature(config), reloadSignature(defaultHostConfig()));
   });
+  test('sandboxes keeps what it knows, and says what it does not', () => {
+    const { config, warnings } = parseHostConfig({ sandboxes: { boat: { type: 'boat' }, big: { type: 'boat', environment: 'work', size: 'c-4' }, 'No Good': { type: 'boat' }, other: { type: 'x' }, odd: 3 } });
+    assert.deepStrictEqual(config.sandboxes, { boat: { type: 'boat', environment: 'marcode' }, big: { type: 'boat', environment: 'work', size: 'c-4' } });
+    assert.strictEqual(warnings.length, 3);
+    assert.strictEqual(parseHostConfig({ sandboxes: [] }).warnings.length, 1);
+    assert.strictEqual(reloadSignature(config), reloadSignature(defaultHostConfig()), 'read from disk when needed');
+  });
   test('opencode2Path is read like the other binary paths', () => {
     assert.strictEqual(parseHostConfig({ opencode2Path: '/x' }).config.opencode2Path, '/x');
     assert.strictEqual(parseHostConfig({ opencode2Path: '' }).config.opencode2Path, undefined);

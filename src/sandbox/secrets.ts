@@ -1,0 +1,32 @@
+import * as fs from 'node:fs/promises';
+import * as path from 'node:path';
+
+/** What a configured provider needs and `config.json` must not hold. */
+export interface SandboxSecrets { key?: string }
+
+export const secretsPath = (home: string): string => path.join(home, 'sandboxes', 'credentials.json');
+
+async function readAll(home: string): Promise<Record<string, SandboxSecrets>> {
+  try {
+    const parsed: unknown = JSON.parse(await fs.readFile(secretsPath(home), 'utf8'));
+    return typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed) ? parsed as Record<string, SandboxSecrets> : {};
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') { return {}; }
+    throw new Error(`${secretsPath(home)} cannot be read: ${err instanceof Error ? err.message : String(err)}`);
+  }
+}
+
+export async function readSecrets(home: string, name: string): Promise<SandboxSecrets> {
+  const all = await readAll(home);
+  return Object.hasOwn(all, name) ? all[name] : {};
+}
+
+export async function patchSecrets(home: string, name: string, patch: SandboxSecrets): Promise<void> {
+  const all = await readAll(home);
+  const file = secretsPath(home);
+  await fs.mkdir(path.dirname(file), { recursive: true, mode: 0o700 });
+  const tmp = `${file}.${process.pid}.tmp`;
+  await fs.writeFile(tmp, `${JSON.stringify({ ...all, [name]: { ...(Object.hasOwn(all, name) ? all[name] : {}), ...patch } }, null, 2)}\n`, { mode: 0o600 });
+  await fs.chmod(tmp, 0o600).catch(() => { /* not supported on this filesystem */ });
+  await fs.rename(tmp, file);
+}
