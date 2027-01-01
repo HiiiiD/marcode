@@ -218,6 +218,25 @@ suite('moving a handed-off session back', function () {
     await held;
   });
 
+  test('it waits for another window that is updating the same checkout', async () => {
+    const w = await handedOff();
+    const before = await w.look();
+    const others = new CheckoutLocks(new SessionOwnership(path.join(w.home, 'sync', 'arrivals'), 'daemon'));
+    let release = () => {};
+    let holding = () => {};
+    const held = new Promise<void>((r) => { holding = r; });
+    const other = others.hold(w.here, () => { holding(); return new Promise<void>((r) => { release = r; }); });
+    await held;
+    let landed = false;
+    const end = go(w).then((s) => { landed = true; return s; });
+    await new Promise((r) => setTimeout(r, 2500));
+    assert.deepStrictEqual([landed, await w.look()], [false, before]);
+    release();
+    await other;
+    assert.strictEqual((await end)?.state, 'done');
+    assert.strictEqual(w.row().cwd, path.join(w.here, 'pkg'));
+  });
+
   test('taken back late, the user is told where their edits are', async () => {
     const w = await handedOff();
     w.hooks.claim = async () => ({ ok: false, error: 'timeout' });

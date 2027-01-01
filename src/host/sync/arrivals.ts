@@ -84,10 +84,12 @@ export class Arrivals {
     this.dropBlob(a);
   }
 
-  private tell(id: SessionId, root: string, kept: string | undefined): void {
+  private tell(id: SessionId, root: string, kept: string | undefined, elsewhere = false): void {
     if (!kept) { return; }
     const name = this.deps.manager.remoteRow(id)?.name ?? 'A session';
-    this.deps.warn?.(`"${name}" could not be moved back, so ${path.basename(root)} is as it was before. What you changed there meanwhile is saved: run "git stash apply ${kept}" in it.`);
+    const folder = path.basename(root);
+    const what = elsewhere ? `The code of "${name}" did not fit into ${folder}, so it gets a new worktree and ${folder} is` : `"${name}" could not be moved back, so ${folder} is`;
+    this.deps.warn?.(`${what} as it was before. What you changed there meanwhile is saved: run "git stash apply ${kept}" in it.`);
   }
 
   /** `back`: the checkout the session was handed off from, which it returns to when nothing there has changed. */
@@ -104,7 +106,7 @@ export class Arrivals {
       if (!placed.ok) {
         why = placed.reason;
         this.save(a, { undo: undefined });
-        if ('kept' in placed) { this.tell(a.sessionId, original.root, placed.kept); }
+        if ('kept' in placed) { this.tell(a.sessionId, original.root, placed.kept, true); }
       }
     }
     if (back && !why) {
