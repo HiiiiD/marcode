@@ -144,7 +144,7 @@ const record = (more: Partial<SandboxRecord>): SandboxRecord => ({
   test('cancelling does not wait for what runs in it', async () => {
     const r = await rig();
     const run = r.local.run.bind(r.local);
-    r.local.run = (id, request) => (request.command.includes('bin/installed') ? new Promise(() => {}) : run(id, request));
+    r.local.run = (id, request) => (request.command.includes('BIN/installed') ? new Promise(() => {}) : run(id, request));
     const preparing = r.prepare((s) => { if (s === 'installing Marcode') { setTimeout(() => { r.abort.abort(new Error('Cancelled.')); }, 20); } });
     await assert.rejects(Promise.race([preparing, new Promise((_, no) => { setTimeout(() => { no(new Error('still waiting')); }, 3000); })]), /Cancelled/);
     await until('deleted', async () => r.local.boxes.length === 0);
