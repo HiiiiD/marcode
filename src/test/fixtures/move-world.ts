@@ -69,9 +69,11 @@ export async function world(opts: { root?: string; state?: Partial<SessionState>
   const state = new SyncState(path.join(home, 'sync', 'state.sqlite'));
   const hooks: { claim?: (real: () => ReturnType<SyncClient['claimOwner']>, claim: Claim) => ReturnType<SyncClient['claimOwner']>; allowBypass?: boolean; download?: () => void } = {};
   const warned: string[] = [];
+  const cameBack: unknown[] = [];
   const service = new MoveService({
     manager, state, home, mirrorRoot, roots: () => [root], projects: new ProjectResolver([]),
     hostKind: 'vscode', workspace: ws, allowBypass: async () => hooks.allowBypass === true, retryMs: 20, warn: (m) => { warned.push(m); },
+    cameBack: async ({ sessionId, ...from }) => { cameBack.push({ ...from, journalled: state.arrivals(ws).some((a) => a.sessionId === sessionId) }); },
     takeOverAfterMs: 10 * 60_000, replyTimeoutMs: 1500, mirrorTimeoutMs: 1500, pollMs: 20, now: opts.now, excluded: opts.excluded, ...(opts.left ? { leftFrom: opts.left } : {}),
     client: (creds) => new (class extends SyncClient {
       override async getBlob(...args: Parameters<SyncClient['getBlob']>) { const got = await super.getBlob(...args); hooks.download?.(); return got; }
@@ -110,7 +112,7 @@ export async function world(opts: { root?: string; state?: Partial<SessionState>
     if (!request) { throw new Error('no request'); }
     await mirror.applyMove(a.deviceId, { type: 'move-reply', v: 1, sessionId: 'mv1', requestId: request.requestId, ...body } as never);
   };
-  return { server, a, b, home, root, mirror, manager, service, state, answer, imported, srcRoot, attachments, hooks, ws, warned };
+  return { server, a, b, home, root, mirror, manager, service, state, answer, imported, srcRoot, attachments, hooks, ws, warned, cameBack };
 }
 
 export const run = (work: (on: (s: MoveStatus) => void) => Promise<void>) => {

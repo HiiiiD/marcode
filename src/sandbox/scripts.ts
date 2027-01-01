@@ -28,6 +28,8 @@ if [ -n "\${OPENAI_API_KEY:-}" ] && ! codex login status >/dev/null 2>&1; then p
 codex login status >/dev/null 2>&1 || fail ${q(`Codex is not logged in there. Connect it at ${label}, or pass OPENAI_API_KEY along.`)}`,
     github: '',
   };
+  const host = clone.split('/')[2];
+  const help = host === 'github.com' ? `Connect GitHub at ${label}, or pass GITHUB_TOKEN along.` : `It has no login for ${host}, and Marcode can only pass one along for github.com.`;
   return `${HEAD}curl -sS --max-time 20 -o /dev/null ${q(`${server}/v1/info`)} 2>/dev/null || fail ${q(`The sandbox cannot reach your sync server (${server}).`)}
 ${login ? agents[login] : ''}
 if [ -n "\${GITHUB_TOKEN:-}" ]; then
@@ -36,7 +38,7 @@ fi
 export GIT_TERMINAL_PROMPT=0
 readable() { git ls-remote ${q(clone)} HEAD >/dev/null 2>&1; }
 readable || { command -v gh >/dev/null && gh auth setup-git >/dev/null 2>&1 && readable; } \\
-  || fail ${q(`The sandbox cannot read ${clone}. Connect GitHub at ${label}, or pass GITHUB_TOKEN along.`)}`;
+  || fail ${q(`The sandbox cannot read ${clone}. ${help}`)}`;
 }
 
 /** `url`: a program of the user's choice, in place of the release this computer runs. */

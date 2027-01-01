@@ -80,6 +80,10 @@ const handoffOf = (m: Machine, id: string) => m.row(id)?.handoff;
     const [tree] = gitIn(path.join(r.sandboxes.boxes[0].home, 'projects/b'))('worktree', 'list').split('\n').filter((l) => l.includes('feat'));
     await fs.writeFile(path.join(tree.split(' ')[0], 'loose.txt'), 'whole\n');
 
+    r.laptop.answers.length = 0;
+    await r.laptop.router.handle({ t: 'request-move-panel', id: r.id });
+    const back = r.laptop.answers.find((a) => a.t === 'move-panel');
+    assert.deepStrictEqual(back?.t === 'move-panel' && [back.panel.sandbox, back.panel.back?.root], [true, r.laptop.repo]);
     await r.laptop.router.handle({ t: 'move-session', id: r.id, target: { root: r.laptop.repo }, cancelTurn: false });
     assert.strictEqual(r.laptop.row(r.id)?.remote, undefined);
     assert.strictEqual(await fs.readFile(path.join(r.laptop.repo, 'loose.txt'), 'utf8'), 'whole\n');

@@ -309,6 +309,23 @@ suite('MoveResponder', function () {
     assert.strictEqual(r.replies()[1].ok, true);
   });
 
+  test('an offer called off while the session is got ready hands nothing over', async () => {
+    for (const at of ['before the turn', 'after the turn'] as const) {
+      const steps: string[] = [];
+      let open = true;
+      let asked = 0;
+      const offers: OfferBook = { expects: () => { if (at === 'before the turn' && ++asked === 2) { open = false; } return open; }, step: (_id, s) => { steps.push(s); }, failed: () => undefined };
+      const r = await rig(undefined, undefined, { offers });
+      const turnEnded = r.manager.finishTurn.bind(r.manager);
+      r.manager.finishTurn = async (...args) => { const done = await turnEnded(...args); if (at === 'after the turn') { open = false; } return done; };
+      await r.ask({ offerId: 'o1' });
+      await until(() => r.replies().length === 1);
+      const [reply] = r.replies();
+      assert.match(reply.ok ? '' : reply.reason, /no longer handing this session off/, at);
+      assert.deepStrictEqual([steps, r.manager.isYielded(r.session.state.id)], [at === 'before the turn' ? [] : ['turn'], false]);
+    }
+  });
+
   test("one session's long turn does not hold up another's move", async () => {
     const r = await rig(() => [{ kind: 'text', delta: 'working…' }]);
     r.session.send('long job');

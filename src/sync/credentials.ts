@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto';
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 import type { DeviceKeys } from './crypto';
@@ -40,10 +41,18 @@ export async function hasCredentials(home: string): Promise<boolean> {
 export async function writeCredentials(home: string, creds: SyncCredentials): Promise<void> {
   const file = credentialsPath(home);
   await fs.mkdir(path.dirname(file), { recursive: true, mode: 0o700 });
-  const tmp = `${file}.${process.pid}.tmp`;
+  const tmp = `${file}.${process.pid}.${randomBytes(4).toString('hex')}.tmp`;
   await fs.writeFile(tmp, `${JSON.stringify(creds, null, 2)}\n`, { mode: 0o600 });
   await fs.chmod(tmp, 0o600).catch(() => { /* not supported on this filesystem */ });
   await fs.rename(tmp, file);
+}
+
+/** What an answer of the server changed. The file may have moved on meanwhile: to another account, to none, or to a newer key. */
+export async function updateCredentials(home: string, creds: SyncCredentials): Promise<void> {
+  const now = await readCredentials(home);
+  if (now?.deviceId !== creds.deviceId) { return; }
+  const keys = new Map([...now.syncKeys, ...creds.syncKeys].map((k) => [k.epoch, k]));
+  await writeCredentials(home, { ...creds, syncKeys: [...keys.values()].sort((a, b) => a.epoch - b.epoch) });
 }
 
 export async function removeCredentials(home: string): Promise<void> {

@@ -8,7 +8,7 @@ Choose **New sandbox on Boat** in the hand-off dialog (the pane's ⋯ menu, or `
 
 What you need: [sync](sync.md) with a server the sandbox can reach, a repository whose origin is not a folder on this computer, and a session of your main Claude or Codex account. The dialog says what is missing. `claude` or `codex` must be installed in the provider's machines; Boat's have both.
 
-**Move back** brings the session and its code home. The sandbox is then deleted, unless something is left in it that exists nowhere else: uncommitted files, commits that are not on origin, a git stash, another repository or another session. Then it is stopped and kept, and the session says why. If a set-up fails or this computer goes off halfway, Marcode deletes what it made, at its next start at the latest. A sandbox that had the session is never deleted without you, except by that Move back.
+**Move back** brings the session and its code home. The sandbox is then deleted, unless something is left in it that exists nowhere else: uncommitted files, commits that are not on their remote or a git stash, in this repository, a submodule or any other repository on the machine, or another session. Then it is stopped and kept, and the session says why. `marcode sandbox start` brings it back if you want to have a look; Boat keeps the files of a stopped sandbox for a limited time. **Two things go with the sandbox without a question**: files git ignores (like `.env` or build output), and files outside any repository. If a set-up fails or this computer goes off halfway, Marcode deletes what it made, at its next start at the latest. A sandbox that had the session is never deleted without you, except by that Move back. When one cannot be deleted, Marcode says so and keeps trying; `marcode sandbox list` shows what still exists.
 
 A sandbox can read everything you sync while it exists, and is on your sync server as a device that can write to this one session only. Deleting it takes that access away and changes the sync key.
 
@@ -52,6 +52,7 @@ Options of `add boat`: `--environment <name>` when yours is not called `marcode`
 | `marcode sandbox test [name]` | checks every rule below on a real machine, then deletes it |
 | `marcode sandbox secret <name> <variable>` | asks for a login that new sandboxes get, see [below](#the-settings) |
 | `marcode sandbox list` | the machines this PC made, with their state |
+| `marcode sandbox start <sandbox>` | starts a stopped one, and Marcode in it |
 | `marcode sandbox stop <sandbox>` | stops one and keeps its files |
 | `marcode sandbox delete <sandbox> --yes` | deletes one with everything in it |
 

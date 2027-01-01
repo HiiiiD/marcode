@@ -1,11 +1,13 @@
-import { RESTART_EXIT_CODE } from '../../machine/login-item';
 import type { SandboxConfig } from '../../sandbox/config';
-import { bootScript, checkScript, cloneScript, envFile, inside, installScript, SAVE_ENV } from '../../sandbox/scripts';
+import { checkScript, cloneScript, envFile, inside, installScript, SAVE_ENV } from '../../sandbox/scripts';
 import type { RunRequest, SandboxLogin, SandboxProvider } from '../../sandbox/types';
+import { boot } from './boot';
 import type { InsideAsks, InsideVerb } from './inside';
 
 const TRIES = 3;
 const LONG_S = 600;
+/** One that fails later than this ran into its own end, and would again. */
+const HICCUP_MS = 30_000;
 
 export interface SetUpDeps {
   provider: SandboxProvider; id: string; config: SandboxConfig; label: string; env: Record<string, string>; stopSelf?: string;
@@ -23,18 +25,19 @@ export interface SetUpPlan {
 
 /** Runs things in a sandbox. Whatever is run here can be run again. */
 export class InSandbox {
-  constructor(private readonly deps: Pick<SetUpDeps, 'provider' | 'id' | 'retryMs'> & { signal?: AbortSignal }) {}
+  constructor(private readonly deps: Pick<SetUpDeps, 'provider' | 'id' | 'retryMs'> & { signal?: AbortSignal; hiccupMs?: number }) {}
 
   /** Its output, or an error with what it said last. */
   async run(request: RunRequest): Promise<string> {
     for (let n = 1; ; n++) {
       this.deps.signal?.throwIfAborted();
+      const started = Date.now();
       try {
         const r = await this.orAborted(this.deps.provider.run(this.deps.id, request));
         if (r.exitCode !== 0) { throw new Said(r.stderr.trim().split('\n').at(-1) || `A command in the sandbox failed (${r.exitCode}).`); }
         return r.stdout;
       } catch (err) {
-        if (err instanceof Said || this.deps.signal?.aborted || n === TRIES) { throw err; }
+        if (err instanceof Said || this.deps.signal?.aborted || n === TRIES || Date.now() - started > (this.deps.hiccupMs ?? HICCUP_MS)) { throw err; }
         await new Promise((r) => setTimeout(r, this.deps.retryMs ?? 2000));
       }
     }
@@ -73,7 +76,7 @@ export async function setUp(deps: SetUpDeps, plan: SetUpPlan, joined: (device: {
   const { deviceId } = await box.ask('join', { server: plan.server, code: await plan.code(), name: deps.label, provider: plan.agent, projectId: plan.projectId, root });
   await joined({ deviceId, root });
   await box.ask('prepare', { provider: plan.agent, root }, 300);
-  await box.run({ command: bootScript({ ...(deps.stopSelf ? { stopSelf: deps.stopSelf } : {}), restartCode: RESTART_EXIT_CODE }) });
+  await box.run({ command: boot(deps) });
   deps.step('waiting for it to sync');
   const deadline = Date.now() + LONG_S * 1000;
   while (!(await box.ask('ready', { sessionId: plan.sessionId })).ready) {

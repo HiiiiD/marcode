@@ -20,7 +20,7 @@ const until = async (done: () => boolean, ms = 3000) => {
   while (!done()) { if (Date.now() > deadline) { throw new Error('timed out'); } await new Promise((r) => setTimeout(r, 5)); }
 };
 
-async function rig(opts: { offerMs?: number; projectId?: string | null; excluded?: string[]; prepare?: MachineSource['prepare'] } = {}) {
+async function rig(opts: { offerMs?: number; projectId?: string | null; excluded?: string[]; prepare?: MachineSource['prepare']; list?: (only: string | undefined) => Promise<void> } = {}) {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'marcode-handoff-'));
   const { dirs: [repo] } = await originAndClones(['repo']);
   const state = new SyncState(path.join(dir, 'state.sqlite'));
@@ -35,7 +35,7 @@ async function rig(opts: { offerMs?: number; projectId?: string | null; excluded
       publishableSession: (id) => (flags.local && !flags.yielded && id === 's1' ? session : undefined), isYielded: () => flags.yielded,
       moveBlocker: () => flags.blocker, providerOf: () => ({ displayName: 'Claude' }),
     },
-    state, settled: () => { flags.settled++; }, machines: { list: async () => machines, ...(opts.prepare ? { prepare: opts.prepare } : {}) }, mirrorRoot: dir, excluded: opts.excluded ?? [], hasBlobs: async () => flags.blobs,
+    state, settled: () => { flags.settled++; }, machines: { list: async (_need, only) => { await opts.list?.(only); return machines; }, ...(opts.prepare ? { prepare: opts.prepare } : {}) }, mirrorRoot: dir, excluded: opts.excluded ?? [], hasBlobs: async () => flags.blobs,
     push: async ({ payload }) => { sent.push(payload as CommandPayload); return flags.push; }, changed: () => { flags.changes++; },
     holds: { stranded: () => flags.stranded, takeBackNow: async () => { if (flags.back.ok) { flags.stranded = undefined; flags.yielded = false; } return flags.back; } }, pollMs: 10, offerMs: opts.offerMs ?? 60_000,
   });
@@ -174,6 +174,19 @@ suite('HandoffService', () => {
     r.service.dismiss('s1');
     await offering;
     assert.deepStrictEqual([signal?.aborted, r.service.progress('s1'), r.sent.length, r.flags.settled], [true, undefined, 0, 1]);
+  });
+
+  test('called off while the machines are asked, nothing comes of it, and only the chosen one is waited for', async () => {
+    let go = () => {};
+    const asked: Array<string | undefined> = [];
+    let made = 0;
+    const r = await rig({ list: (only) => { asked.push(only); return new Promise((done) => { go = done; }); }, prepare: async () => { made++; return undefined; } });
+    const offering = r.offer();
+    await until(() => asked.length === 1);
+    r.service.dismiss('s1');
+    go();
+    await offering;
+    assert.deepStrictEqual([asked, r.service.progress('s1'), r.sent.length, made], [['devB'], undefined, 0, 0]);
   });
 
   test('a session that cannot leave any more once the machine is there stays', async () => {

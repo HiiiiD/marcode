@@ -3,7 +3,7 @@ import type { SandboxConfig } from './config';
 import { openProvider } from './providers';
 import { readRecords, removeRecord, saveRecord, type SandboxRecord } from './records';
 import { readSecrets, type SandboxSecrets } from './secrets';
-import { type SandboxProvider, SandboxRefused, type SandboxStatus } from './types';
+import { type SandboxFacts, type SandboxProvider, SandboxRefused, type SandboxStatus } from './types';
 
 export interface SandboxesDeps {
   home: string;
@@ -113,11 +113,25 @@ export class Sandboxes {
     throw new Error(found.length === 0 ? `No sandbox of this PC is called "${text}".` : `"${text}" could be ${found.map((r) => r.id ?? r.key).join(' or ')}.`);
   }
 
-  async stop(record: SandboxRecord): Promise<void> {
+  private async there(record: SandboxRecord): Promise<{ provider: SandboxProvider; id: string }> {
     const provider = await this.of(record);
     const id = await this.idOf(record, provider);
     if (!id) { throw new Error(`${provider.label} never made it. Delete it to take it off the list.`); }
+    return { provider, id };
+  }
+
+  async stop(record: SandboxRecord): Promise<void> {
+    const { provider, id } = await this.there(record);
     await provider.stop(id);
+  }
+
+  /** `boot`: what has to run in one that was prepared before it can be reached again. */
+  async start(record: SandboxRecord, boot: (facts: SandboxFacts) => string): Promise<void> {
+    const { provider, id } = await this.there(record);
+    await provider.start(id);
+    if (!record.root) { return; }
+    const done = await provider.run(id, { command: boot(await provider.describe()) });
+    if (done.exitCode !== 0) { throw new Error(`It runs, but Marcode in it did not start: ${done.stderr.trim()}`); }
   }
 
   save(record: SandboxRecord): Promise<void> { return saveRecord(this.deps.home, record); }

@@ -1,4 +1,5 @@
 import { configPath, loadConfig, patchConfig } from '../host/config-file';
+import { boot } from '../host/sandbox/boot';
 import { answerInside, isInsideVerb } from '../host/sandbox/inside';
 import { retireDevice } from '../host/sandbox/retire-device';
 import { marcodeHome } from '../host/workspace-dir';
@@ -147,6 +148,11 @@ export async function runSandboxCommand(cmd: AnyCommand, io: SandboxIo = realIo(
     if (cmd.action === 'stop') {
       await sandboxes.stop(record);
       io.out(`${record.name} is stopped. Its files are kept.`);
+      return 0;
+    }
+    if (cmd.action === 'start') {
+      await sandboxes.start(record, boot);
+      io.out(`${record.name} runs again. It goes on until you stop or delete it.`);
       return 0;
     }
     if (!cmd.yes) {

@@ -95,8 +95,8 @@ export class HandoffService implements OfferBook {
     return { sessionId: id, cwd, projectId, providerId, providerName: this.deps.manager.providerOf(providerId)?.displayName ?? providerId };
   }
 
-  private blocker(session: SessionState): string | undefined {
-    const now = this.progress(session.id);
+  private blocker(session: SessionState, own?: Offered): string | undefined {
+    const now = own && this.isOpen(session.id, own) ? undefined : this.progress(session.id);
     if (now && 'stranded' in now) { return 'Another machine still has this session. Take it back first.'; }
     if (now && 'step' in now) { return `This session is already being handed to ${now.deviceName}.`; }
     if (session.projectId === undefined) { return 'The session is not in a repository other machines can recognize.'; }
@@ -104,6 +104,8 @@ export class HandoffService implements OfferBook {
     const running = this.deps.manager.moveBlocker(session.id);
     return running && (running === 'subagents' ? 'Its subagents are still running.' : 'Close its side chat first.');
   }
+
+  private isOpen(id: SessionId, offer: Offered): boolean { return this.offered.get(id) === offer && offer.failed === undefined; }
 
   /** Never rejects: what goes wrong shows on the session. */
   async handOff(id: SessionId, ask: { deviceId: string; prompt: string; cancelTurn: boolean }): Promise<void> {
@@ -115,12 +117,14 @@ export class HandoffService implements OfferBook {
     this.offered.set(id, offer);
     try {
       const { providerId, projectId } = session;
-      const machine = (await this.deps.machines.list(this.need(session))).find((m) => m.id === ask.deviceId);
+      const machine = (await this.deps.machines.list(this.need(session), ask.deviceId)).find((m) => m.id === ask.deviceId);
+      if (!this.isOpen(id, offer)) { return; }
       offer.deviceName = machine?.name ?? offer.deviceName;
       this.deps.changed();
       const reason = !machine ? 'That machine is no longer paired.' : machine.refusal ? `${machine.name}: ${machine.refusal}.` : (await this.panelBlock(session, offer));
       if (reason) { this.fail(id, offer, reason); return; }
-      if (!await this.prepare(session, offer)) { return; }
+      // Called off while something was awaited: no machine is made, and nobody is offered anything.
+      if (!this.isOpen(id, offer) || !await this.prepare(session, offer)) { return; }
       const payload: CommandPayload = {
         type: 'command', v: 1, commandId: offer.offerId, to: offer.deviceId, sessionId: id,
         body: { kind: 'offer', projectId: projectId!, providerId, prompt: ask.prompt, cancelTurn: ask.cancelTurn },
@@ -145,7 +149,7 @@ export class HandoffService implements OfferBook {
     delete offer.abort;
     if (!made) { return true; }
     offer.deviceName = made.name;
-    const open = (): boolean => this.offered.get(id) === offer && offer.failed === undefined && !abort.signal.aborted;
+    const open = (): boolean => this.isOpen(id, offer) && !abort.signal.aborted;
     // Minutes have passed, and the session was usable all the time.
     const now = this.deps.manager.publishableSession(id);
     const reason = open() && (now ? await this.panelBlock(now, offer) : 'The session is not running on this machine any more.');
@@ -161,10 +165,7 @@ export class HandoffService implements OfferBook {
   }
 
   private async panelBlock(session: SessionState, offer: Offered): Promise<string | undefined> {
-    this.offered.delete(session.id);
-    const blocked = this.blocker(session);
-    this.offered.set(session.id, offer);
-    return blocked ?? (await codePreview(session.cwd)).refusal;
+    return this.blocker(session, offer) ?? (await codePreview(session.cwd)).refusal;
   }
 
   /** Clears a failure, or calls off an offer nobody has taken up yet. */

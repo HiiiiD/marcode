@@ -155,8 +155,8 @@ router. See `docs/daemon.md`.
 | `src/tui/machine-commands.ts` | `marcode machine` status, enable, disable, serve |
 | `src/sandbox/` | Machines Marcode makes: `types.ts` (`SandboxProvider`, seven operations), `config.ts` (`sandboxes` in `config.json`), `providers.ts` (type → class), `boat/` (Boat over its HTTP API), `records.ts` (one file per machine, written before it is made), `secrets.ts` (keys, 0600), `sandboxes.ts` (create, list, find, stop, delete), `check-provider.ts` (the rules, run against a real machine) |
 | `src/sandbox/scripts.ts` | The shell scripts that prepare a bare machine: check logins, install the program, clone, and the keeper loop around `marcode machine serve`. All of them can run twice |
-| `src/host/sandbox/` | Sandboxes as machines to hand a session to: `sandbox-machines.ts` (`SandboxMachines implements MachineSource`: refusals, making one, deleting what nobody needs), `set-up.ts` (the steps), `inside.ts` (what the Marcode in it answers: `marcode sandbox inside join|prepare|ready|leftovers`, JSON each way), `leftovers.ts` (work that exists only there), `retire-device.ts` (its sync access) |
-| `src/tui/sandbox-commands.ts` | `marcode sandbox` add, test, secret, list, stop, delete, and the hidden `inside` |
+| `src/host/sandbox/` | Sandboxes as machines to hand a session to: `sandbox-machines.ts` (`SandboxMachines implements MachineSource`: refusals, making one), `sandbox-keeper.ts` (who has which, and deleting what nobody needs, also after a crash), `host-beats.ts` (which Marcode processes are alive, so that only a dead one's work is taken over), `set-up.ts` and `boot.ts` (the steps), `inside.ts` (what the Marcode in it answers: `marcode sandbox inside join|prepare|ready|leftovers`, JSON each way), `leftovers.ts` and `other-repos.ts` (work that exists only there, in any repository on the machine), `retire-device.ts` (its sync access) |
+| `src/tui/sandbox-commands.ts` | `marcode sandbox` add, test, secret, list, start, stop, delete, and the hidden `inside` |
 | `src/tui/sync-commands.ts` | `marcode sync` setup, join, pair, devices, revoke, status, leave |
 | `src/tui/self-update/` | The released `marcode` updating itself: `release.ts` (latest version, checksum, download), `swap.ts` (rename over the executable, aside first on Windows), `update-state.ts` (`~/.marcode/update.json` and the updater lock), `self-update.ts` (the whole update, never rejects), `background.ts` (when to check; `marcode update`). `MARCODE_RELEASE_URL` is baked in by `publish.yml` only |
 | `src/host/extension-version.ts` | `~/.marcode/extension.json`: the extension's version, written at activation; the self-updater never moves past it |
@@ -346,7 +346,8 @@ These are not style preferences. Breaking one breaks the design.
 - **A sandbox that may hold a session is never deleted by itself.** Its record says how far it got (`setup`, `offered`, `given`, `done`).
   `setup` and `offered` are cleaned up by whoever finds the session still here; `given` is deleted only by the user, or after a
   Move back that found nothing left in it, and when that cannot be told it is stopped and kept. A record becomes `offered` before
-  its session stops counting as being worked on. Every login goes in over stdin, never on a command line, and the machine's
+  its session stops counting as being worked on. A Move back writes `returned` on the record before its arrival leaves the journal, so a
+  crash in between still ends in that check; a take over never does. Every login goes in over stdin, never on a command line, and the machine's
   sync device is revoked after it is deleted, tried again until it worked.
 - **The listener is not a host.** It opens no workspace store and answers no request: it wakes the workspace's daemon, which
   does. Its locks use the lease host `daemon`, since an older build reads an unknown value as "no lease" and steals it. It

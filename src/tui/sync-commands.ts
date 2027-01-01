@@ -2,7 +2,7 @@ import * as os from 'node:os';
 import { configPath, LEFT_SYNC, patchSyncConfig } from '../host/config-file';
 import { loginItem, type LoginItem } from '../machine/login-item';
 import { marcodeHome } from '../host/workspace-dir';
-import { readCredentials, removeCredentials, writeCredentials } from '../sync/credentials';
+import { readCredentials, removeCredentials, updateCredentials, writeCredentials } from '../sync/credentials';
 import { SyncClient } from '../sync/sync-client';
 import type { CliCommand } from './cli';
 
@@ -62,7 +62,7 @@ export async function runSyncCommand(cmd: SyncCommand, io: SyncIo = realIo): Pro
     case 'pair': {
       const result = await client.createPairing();
       if (!result.ok) { io.err(`marcode sync pair: ${result.error}`); return 1; }
-      await writeCredentials(home, client.credentials);
+      await updateCredentials(home, client.credentials);
       io.out(`On the new device run:\n  marcode sync join ${creds.server} ${result.value.code}`);
       io.out(`The code works once and expires at ${new Date(result.value.expiresAt).toLocaleTimeString()}.`);
       return 0;
@@ -89,7 +89,7 @@ export async function runSyncCommand(cmd: SyncCommand, io: SyncIo = realIo): Pro
       // Already revoked: an earlier revoke whose key rotation did not finish. Rotating again completes it.
       const result = matches[0].revokedAt === undefined ? await client.revoke(matches[0].deviceId) : await client.rotateKey();
       if (!result.ok) { io.err(`marcode sync revoke: ${result.error}`); return 1; }
-      await writeCredentials(home, result.value);
+      await updateCredentials(home, result.value);
       io.out(`Revoked "${matches[0].name}". New records use a key it never had.`);
       return 0;
     }

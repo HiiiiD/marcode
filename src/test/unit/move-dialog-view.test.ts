@@ -61,6 +61,12 @@ suite('move dialog view', () => {
     assert.strictEqual(moveDoneMessage(p, 'fixer'), 'Moved "fixer" back here from PC-desk');
   });
 
+  test('moving out of a sandbox made here says what goes with it', () => {
+    const at = (over: object) => moveDialogView({ panel: panel({ sandbox: true, back: { root: '/w/repo' }, ...over }), choice: { root: '/w/repo', cancelTurn: false }, name: 'n', running: false }).lines.join(' ');
+    assert.match(at({}), /The sandbox is then deleted, with files git ignores and whatever is outside its repositories\./);
+    assert.doesNotMatch(at({ mode: 'take-over' }), /then deleted/);
+  });
+
   test('taking one over that left from here says what stays behind', () => {
     const v = view(panel({ mode: 'take-over', back: { root: '/w/repo' } }));
     assert.deepStrictEqual([v.options, v.lines, v.action.label], [[], ['The agent thread comes along.'], 'Take over anyway']);

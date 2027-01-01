@@ -1,5 +1,6 @@
+import * as path from 'node:path';
 import type { AgentProvider } from '../../providers/types';
-import { readCredentials, type SyncCredentials, writeCredentials } from '../../sync/credentials';
+import { readCredentials, type SyncCredentials, updateCredentials } from '../../sync/credentials';
 import { ownerKey } from '../../sync/owner-key';
 import { SyncClient } from '../../sync/sync-client';
 import type { SyncState } from '../../sync/sync-state';
@@ -11,7 +12,8 @@ import type { SessionManager } from '../session-manager';
 import { AllMachines } from '../machines/machine-source';
 import { PairedDevices } from '../machines/paired-devices';
 import { retireDevice } from '../sandbox/retire-device';
-import { SandboxMachines, type SandboxMachinesDeps, type Whereabouts } from '../sandbox/sandbox-machines';
+import type { Whereabouts } from '../sandbox/sandbox-keeper';
+import { SandboxMachines, type SandboxMachinesDeps } from '../sandbox/sandbox-machines';
 import { checkoutsFor } from './checkouts';
 import { CommandExecutor } from './command-executor';
 import { CommandSender } from './command-sender';
@@ -20,6 +22,7 @@ import { HandoffService } from './handoff-service';
 import { MoveHolds } from './move-holds';
 import { MoveResponder } from './move-responder';
 import { MoveService } from './move-service';
+import { OWNERS_FILE, readJson, readOwners } from './remote-roster';
 import { RemoteSessions } from './remote-sessions';
 import type { SessionPublisher } from './session-publisher';
 import { ThreadPublisher } from './thread-publisher';
@@ -54,18 +57,26 @@ export function wireMoves(deps: {
     const server = await client(10_000);
     return server ? server.pushRecords([record]) : { ok: false as const, error: 'This device left sync.', refused: true as const };
   };
-  const where = (id: string): Whereabouts => {
+  const where = async (id: string): Promise<Whereabouts> => {
     const progress = handoffs.progress(id);
     // The other machine had it, whatever becomes of it now.
     if (progress && 'stranded' in progress) { return { elsewhere: stores.state.holds().find((h) => h.sessionId === id)?.to }; }
-    if ((progress && 'step' in progress) || manager.isYielded(id)) { return 'leaving'; }
-    return publishable(id) ? 'here' : { elsewhere: manager.remoteRow(id)?.remote?.deviceId };
+    if ((progress && 'step' in progress) || manager.isYielded(id) || stores.state.hold(id)) { return 'leaving'; }
+    // On its way in, it is not here until what it came from is written down.
+    if (stores.state.allArrivals().some((a) => a.sessionId === id)) { return 'leaving'; }
+    if (publishable(id)) { return 'here'; }
+    const remote = manager.remoteRow(id)?.remote?.deviceId;
+    if (remote) { return { elsewhere: remote }; }
+    // No list yet is not "nobody has it".
+    if (!await readJson(path.join(stores.mirrorRoot, OWNERS_FILE))) { return {}; }
+    const owner = (await readOwners(stores.mirrorRoot)).get(ownerKey(creds, id))?.deviceId;
+    return owner === undefined || owner === creds.deviceId ? 'nowhere' : { elsewhere: owner };
   };
   const note = (id: string, text: string): void => {
     void manager.open(id).then((s) => s.noteMove(text)).catch((err: unknown) => { console.error('[mar-code] sync: could not write into the session', err); });
   };
   const sandboxes = new SandboxMachines({
-    home: deps.home, workspace: deps.workspace, mirrorRoot: stores.mirrorRoot, where, note,
+    home: deps.home, workspace: deps.workspace, mirrorRoot: stores.mirrorRoot, where, note, warn: deps.warn,
     retire: (record, all) => retireDevice(deps.home, record, all),
     failed: (id, name, reason, prompt) => { handoffs.failedBefore(id, name, reason, prompt); },
     server: async () => {
@@ -75,7 +86,7 @@ export function wireMoves(deps: {
         pair: async (onlySession: string) => {
           const made = await server.createPairing({ onlySession });
           if (!made.ok) { return made; }
-          await writeCredentials(deps.home, server.credentials);
+          await updateCredentials(deps.home, server.credentials);
           return { ok: true as const, value: made.value.code };
         },
       };
@@ -100,7 +111,7 @@ export function wireMoves(deps: {
   };
   const moves = new MoveService({
     manager, state: stores.state, home: deps.home, mirrorRoot: stores.mirrorRoot, roots: deps.roots, projects: deps.projects, excluded: deps.excluded,
-    warn: deps.warn, leftFrom: (id) => handedOff.marks().get(id)?.code, cameBack: (from) => { void sandboxes.cameBack(from); }, hostKind: deps.hostKind, workspace: deps.workspace, allowBypass: async () => (await settings()).allowBypass,
+    warn: deps.warn, leftFrom: (id) => handedOff.marks().get(id)?.code, madeHere: (deviceId) => sandboxes.made(deviceId), cameBack: (from) => sandboxes.cameBack(from), hostKind: deps.hostKind, workspace: deps.workspace, allowBypass: async () => (await settings()).allowBypass,
     takeOverAfterMs: deps.takeOverAfterMinutes * 60_000, ...(deps.pollMs !== undefined ? { pollMs: deps.pollMs } : {}),
   });
   manager.setMoveService(moves);

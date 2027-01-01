@@ -1,5 +1,5 @@
 import type { SandboxRecord } from '../../sandbox/records';
-import { readCredentials, writeCredentials } from '../../sync/credentials';
+import { readCredentials, updateCredentials } from '../../sync/credentials';
 import { ownerKey } from '../../sync/owner-key';
 import { SyncClient } from '../../sync/sync-client';
 
@@ -23,6 +23,6 @@ export async function retireDevice(home: string, record: SandboxRecord, others: 
     if (unfinished && unfinished.ok && !unfinished.value.includes(d.deviceId)) { continue; }
     const done = d.revokedAt === undefined ? await client.revoke(d.deviceId) : await client.rotateKey();
     if (!done.ok) { throw new Error(`The sync server could not be told: ${done.error}`); }
-    await writeCredentials(home, done.value);
+    await updateCredentials(home, done.value);
   }
 }

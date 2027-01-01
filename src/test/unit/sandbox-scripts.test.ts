@@ -27,11 +27,13 @@ suite('clone address', () => {
   test('what another machine can use, without this one’s logins', () => {
     for (const [from, to] of [
       ['git@github.com:a/b.git', URL], ['ssh://git@github.com:22/a/b.git', URL], ['https://marco:secret@GitHub.com/a/b', 'https://github.com/a/b'], ['https://gitlab.example.org/g/s/p.git', 'https://gitlab.example.org/g/s/p.git'],
+      ['https://git.example.org:8443/a/b.git', 'https://git.example.org:8443/a/b.git'], ['https://git.example.org:443/a/b', 'https://git.example.org/a/b'],
     ]) {
       const got = cloneUrl(from);
       assert.deepStrictEqual(got, { ok: true, url: to }, from);
       assert.strictEqual(projectIdFromRemote(to), projectIdFromRemote(from), from);
     }
+    assert.deepStrictEqual(cloneUrl('ssh://git@ssh.github.com:443/a/b.git'), { ok: true, url: URL });
     for (const from of ['/srv/x.git', 'file:///srv/x.git', 'C:\\repos\\x', 'C:/repos/x', 'git@work:a/b.git', 'http://github.com/a/b', 'http://u:p@host/a']) { assert.strictEqual(cloneUrl(from).ok, false, from); }
   });
 });
@@ -49,6 +51,7 @@ suite('clone address', () => {
     assert.match(await said({}), /^Claude is not logged in there\. Connect it at Boat/);
     assert.match(await said({ login: 'codex' }), /^Codex is not logged in there/);
     assert.match(await said({ login: undefined, clone: 'https://github.com/a/it\'s' }), /^The sandbox cannot read https:\/\/github\.com\/a\/it's\. Connect GitHub/);
+    assert.match(await said({ login: undefined, clone: 'https://git.invalid/a/b' }), /^The sandbox cannot read https:\/\/git\.invalid\/a\/b\. It has no login for git\.invalid, and Marcode can only pass one along for github\.com\.$/);
     assert.match(await said({ server: 'http://127.0.0.1:1' }), /^The sandbox cannot reach your sync server \(http:\/\/127/);
   });
 

@@ -2,7 +2,7 @@ import * as os from 'node:os';
 import type {
   HostToWebview, SyncDeviceView, SyncField, SyncPanel, SyncStatus, WebviewToHost,
 } from '../../protocol/messages';
-import { readCredentials, removeCredentials, writeCredentials, type SyncCredentials } from '../../sync/credentials';
+import { readCredentials, removeCredentials, updateCredentials, writeCredentials, type SyncCredentials } from '../../sync/credentials';
 import { REVOKED_ERROR } from '../../sync/http';
 import { SyncClient, type Result, type SyncClientOptions } from '../../sync/sync-client';
 import { LEFT_SYNC, loadConfig, patchConfig, patchSyncConfig } from '../config-file';
@@ -155,7 +155,7 @@ export class SyncService {
       case 'sync-pair': {
         const result = await client.createPairing();
         if (!result.ok) { return this.panel({ message: result.error }); }
-        await writeCredentials(this.deps.home, client.credentials);
+        await updateCredentials(this.deps.home, client.credentials);
         this.pairing = { ...result.value, joinCommand: `marcode sync join ${creds.server} ${result.value.code}` };
         return this.panel();
       }
@@ -163,7 +163,7 @@ export class SyncService {
         const device = unwrap(await client.devices())?.find((d) => d.deviceId === msg.deviceId);
         const result = device?.revokedAt !== undefined ? await client.rotateKey() : await client.revoke(msg.deviceId);
         if (!result.ok) { return this.panel({ message: result.error }); }
-        await writeCredentials(this.deps.home, result.value);
+        await updateCredentials(this.deps.home, result.value);
         return this.panel();
       }
       case 'sync-accept-work':

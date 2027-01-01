@@ -15,7 +15,7 @@ import type { SessionManager } from '../session-manager';
 import { SessionOwnership } from '../session-ownership';
 import type { Original } from '../code/land-in-place';
 import { gitBranch } from '../project/git-branch';
-import { Arrivals, type Arrived, MoveFailed } from './arrivals';
+import { Arrivals, type Arrived, type CameBack, MoveFailed } from './arrivals';
 import { checkoutsFor, defaultCheckout, ensureWorktree } from './checkouts';
 import { type ReturnTarget, ReturnTargets } from './return-target';
 import { readInbox, readMachines, readRemoteRoster, readThread, removeInbox } from './remote-roster';
@@ -41,8 +41,9 @@ export interface MoveServiceDeps {
   client?: (creds: SyncCredentials) => SyncClient;
   clientOptions?: SyncClientOptions;
   excluded?: string[];
-  /** A session came here with its code; `from` may have been made for it alone. */
-  cameBack?: (from: { deviceId: string; sessionId: SessionId; cwd: string; returned?: { head: string; tree: string } }) => void;
+  /** Whether it is a sandbox this computer made. */
+  madeHere?: (deviceId: string) => Promise<boolean>;
+  cameBack?: (from: CameBack) => Promise<void>;
   /** The checkout a session was handed off from, as it was then. */
   leftFrom?: (id: SessionId) => Original | undefined;
   warn?: (message: string) => void;
@@ -70,7 +71,7 @@ export class MoveService {
     this.arrivals = new Arrivals({
       manager: deps.manager, state: deps.state, mirrorRoot: deps.mirrorRoot, workspace: deps.workspace, lock: this.lock,
       client: async () => { const creds = await readCredentials(deps.home); return creds && this.client(creds); },
-      allowBypass: deps.allowBypass, ...(deps.warn ? { warn: deps.warn } : {}), ...(deps.retryMs !== undefined ? { retryMs: deps.retryMs } : {}),
+      allowBypass: deps.allowBypass, ...(deps.warn ? { warn: deps.warn } : {}), ...(deps.cameBack ? { cameBack: deps.cameBack } : {}), ...(deps.retryMs !== undefined ? { retryMs: deps.retryMs } : {}),
     });
   }
 
@@ -88,8 +89,9 @@ export class MoveService {
     const chosen = defaultCheckout(checkouts, remote.branch, row.projectId ? this.deps.state.lastCheckout(row.projectId) : undefined);
     const back = await this.returns.find(id);
     const blocked = remote.online ? await back?.whyNot() : undefined;
+    const made = remote.online && await this.deps.madeHere?.(remote.deviceId);
     const base = {
-      id, checkouts, ...(back ? { back: { root: back.original.root, ...(blocked ? { blocked } : {}) } } : {}), ...(chosen ? { defaultRoot: chosen.root } : {}), ...(remote.branch ? { branch: remote.branch } : {}),
+      id, checkouts, ...(made ? { sandbox: true as const } : {}), ...(back ? { back: { root: back.original.root, ...(blocked ? { blocked } : {}) } } : {}), ...(chosen ? { defaultRoot: chosen.root } : {}), ...(remote.branch ? { branch: remote.branch } : {}),
       thread: provider?.importThread ? 'restored' as const : 'restarted' as const, ownerName: remote.deviceName, lastSeenAt: remote.lastSeenAt,
     };
     if (!provider) { return { ...base, mode: 'unavailable', reason: `This device has no ${row.providerId} provider, so the session cannot run here.` }; }
@@ -171,18 +173,14 @@ export class MoveService {
       if (!reply.ok) { a.requestId = ''; throw new MoveFailed(reply.reason); }
       onStatus({ state: 'waiting', step: 'transcript' });
       await this.awaitMirror(row, reply.lastRev, reply.thread);
-      this.arrivals.save(a, { expect: reply.epoch ?? await this.ownerEpoch(id), baseRev: reply.lastRev });
+      this.arrivals.save(a, { expect: reply.epoch ?? await this.ownerEpoch(id), baseRev: reply.lastRev, released: reply.code ? { code: { head: reply.code.head, tree: reply.code.tree } } : {} });
       if (reply.code && main) {
         onStatus({ state: 'waiting', step: 'code' });
         await this.arrivals.land(a, main, reply.code, row.remote!.deviceName, back);
       } else {
         this.arrivals.save(a, { root: await this.targetRoot(row, ask.target) });
       }
-      const { root } = a;
-      const deviceId = row.remote!.deviceId;
-      const done = await this.complete(a, row, onStatus);
-      this.deps.cameBack?.({ deviceId, sessionId: id, cwd: root, ...(reply.code ? { returned: { head: reply.code.head, tree: reply.code.tree } } : {}) });
-      return done;
+      return this.complete(a, row, onStatus);
     });
   }
 

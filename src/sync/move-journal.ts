@@ -50,6 +50,8 @@ export interface Arrival {
   blobId?: string;
   prompt?: string;
   offer?: true;
+  /** The other device gave it up whole, with its code if there was any: what was made for it there may go. */
+  released?: { code?: { head: string; tree: string } };
   /** The session as the other device last described it, from when the claim is made: afterwards it may be listed nowhere. */
   row?: SessionState;
   notes: string[];

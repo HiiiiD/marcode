@@ -1162,6 +1162,8 @@ export interface MovePanel {
   carries?: true;
   /** It was handed off from this checkout and goes back there. `blocked`: why its code gets a new worktree instead. */
   back?: { root: string; blocked?: string };
+  /** It is in a sandbox this computer made, which is deleted afterwards. */
+  sandbox?: true;
 }
 
 /** Where a session could be handed to and what would travel: the dialog's whole state, answered by the host. */

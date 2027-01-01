@@ -7,8 +7,8 @@ export interface MadeMachine { deviceId: string; name: string }
 
 /** Somewhere a session can be handed to: the account's own computers, or sandboxes made for it. */
 export interface MachineSource {
-  /** Every machine, with why it cannot take the session when it cannot. */
-  list(need: MachineNeed): Promise<MachineChoice[]>;
+  /** Every machine, with why it cannot take the session when it cannot. `only`: nobody waits for what the others say. */
+  list(need: MachineNeed, only?: string): Promise<MachineChoice[]>;
   /** For a choice that does not exist yet: makes it. `undefined` for a machine that is already there. */
   prepare?(id: string, need: MachineNeed & { prompt: string }, ctl: { step(text: string): void; signal: AbortSignal }): Promise<MadeMachine | undefined>;
 }
@@ -16,7 +16,7 @@ export interface MachineSource {
 export class AllMachines implements MachineSource {
   constructor(private readonly sources: MachineSource[]) {}
 
-  async list(need: MachineNeed): Promise<MachineChoice[]> { return (await Promise.all(this.sources.map((s) => s.list(need)))).flat(); }
+  async list(need: MachineNeed, only?: string): Promise<MachineChoice[]> { return (await Promise.all(this.sources.map((s) => s.list(need, only)))).flat(); }
 
   async prepare(...args: Parameters<NonNullable<MachineSource['prepare']>>): Promise<MadeMachine | undefined> {
     for (const source of this.sources) {

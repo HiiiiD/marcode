@@ -182,6 +182,22 @@ suite('marcode sandbox', function () {
     assert.deepStrictEqual([again.code, /Deleted box\d+, left over/.test(again.text), r.local.boxes], [0, true, []], again.text);
   });
 
+  linuxLike('start brings a stopped one back, with Marcode in it', async () => {
+    const r = await rig();
+    const { id } = await r.local.create({ key: 'one', name: 'work' });
+    const { home } = r.local.boxes[0];
+    const program = path.join(home, '.marcode', 'bin', 'marcode');
+    await fs.mkdir(path.dirname(program), { recursive: true });
+    await fs.writeFile(program, '#!/bin/bash\necho "$@" > "$HOME/ran"; sleep 30; : "$HOME"\n', { mode: 0o755 });
+    await saveRecord(r.home, { key: 'one', provider: 'boat', name: 'work', createdAt: Date.now(), id, root: '/somewhere', session: { id: 's1', workspace: 'w' }, stage: 'given' });
+    await r.run('stop', 'work');
+    assert.deepStrictEqual(await r.run('start', 'work'), { code: 0, text: 'work runs again. It goes on until you stop or delete it.' });
+    const ran = () => fs.readFile(path.join(home, 'ran'), 'utf8').catch(() => '');
+    for (let n = 0; n < 200 && !await ran(); n++) { await new Promise((d) => setTimeout(d, 20)); }
+    assert.deepStrictEqual([await ran(), r.local.boxes[0].state], ['machine serve\n', 'running']);
+    r.local.clear();
+  });
+
   test('what is not there gets an answer, not a stack trace', async () => {
     const none = await rig({});
     assert.deepStrictEqual(await none.run('test'), { code: 2, text: '! No sandbox provider is set up. Start with `marcode sandbox add boat`.' });

@@ -51,7 +51,7 @@ export class LocalSandboxes implements SandboxProvider {
     const box = this.box(id);
     if (box.state !== 'running') { throw new Error('The machine is not running.'); }
     return new Promise((resolve, reject) => {
-      const child = spawn('bash', ['-c', command], { cwd: box.home, env: { HOME: box.home, PATH: `${box.home}/.bin:${process.env.PATH}` } });
+      const child = spawn('bash', ['-c', command], { cwd: box.home, env: { HOME: box.home, PATH: `${box.home}/.bin:${process.env.PATH}`, MARCODE_LEFTOVER_ROOTS: box.home } });
       let stdout = '';
       let stderr = '';
       child.stdout.on('data', (d) => { stdout += String(d); });
