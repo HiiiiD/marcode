@@ -50,8 +50,12 @@ suite("commands to another device's session (end to end)", function () {
     const { desk, laptop } = await twoHosts();
     const session = await desk.host.manager.create('fake', desk.repo);
     const id = session.state.id;
+    // Not the row: an offline machine's always reads idle.
+    const heard = async () => (await readRemoteRoster(path.join(laptop.home, 'sync', 'mirror'))).rows.find((r) => r.state.id === id);
     session.send('hello');
     await until('seen', () => laptop.row(id)?.remote?.online === true);
+    // All of it, or the next start sends the session again for having never been sent in full.
+    await until('sent in full', async () => ((await heard())?.rev ?? 0) > 0);
     await desk.dispose();
     // What a machine that lost power mid-turn last said.
     const sync = openSync(desk.home, false)!;
@@ -59,8 +63,9 @@ suite("commands to another device's session (end to end)", function () {
     sync.state.setMetaFingerprint(id, JSON.stringify(payload));
     sync.close();
     assert.strictEqual((await new SyncClient(desk.creds).pushRecords([{ recordId: randomBytes(16).toString('hex'), payload }])).ok, true);
-    await until('the laptop heard it', async () => (await readRemoteRoster(path.join(laptop.home, 'sync', 'mirror'))).rows.some((r) => r.state.id === id && r.state.status === 'running'));
+    await until('the laptop heard it', async () => (await heard())?.state.status === 'running');
     const back = await desk.again();
+    await until('corrected', async () => (await heard())?.state.status === 'idle');
     await until('idle on the laptop', () => laptop.row(id)?.remote?.online === true && laptop.row(id)?.status === 'idle');
     assert.strictEqual(back.host.manager.get(id) === undefined, true);
   });
