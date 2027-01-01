@@ -1,4 +1,4 @@
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 import type { RunRequest, RunResult, SandboxFacts, SandboxProvider, SandboxState, SandboxStatus } from '../../sandbox/types';
@@ -7,9 +7,10 @@ import { tmpDir } from './git-repos';
 /** What a Linux machine has and a developer's Mac does not. */
 const STUBS: Record<string, string> = {
   sudo: 'shift $([ "$1" = -n ] && echo 1 || echo 0); exec "$@"',
-  uname: 'echo "Linux x86_64"',
+  uname: '[ "$1" = -m ] && echo x86_64 || echo "Linux x86_64"',
   getconf: 'echo "glibc 2.39"',
-  curl: 'exit 0',
+  curl: 'case "$*" in *https://*) exit 0;; esac; exec /usr/bin/curl "$@"',
+  flock: 'shift 3; exec "$@"',
   setsid: 'exec "$@"',
 };
 
@@ -72,12 +73,21 @@ export class LocalSandboxes implements SandboxProvider {
     box.state = 'running';
   }
 
-  async stop(id: string): Promise<void> { this.box(id).state = 'stopped'; }
+  async stop(id: string): Promise<void> {
+    const box = this.box(id);
+    this.kill(box);
+    box.state = 'stopped';
+  }
+
+  /** What still runs in it: everything there has its home in its command line. */
+  private kill(box: Box): void { spawnSync('pkill', ['-9', '-f', box.home]); }
+  clear(): void { for (const box of this.boxes.splice(0)) { this.kill(box); } }
 
   async delete(id: string): Promise<void> {
     const at = this.boxes.findIndex((b) => b.id === id);
     if (at < 0) { return; }
     if (this.broken.has('delete')) { throw new Error('Deleting is broken today.'); }
+    this.kill(this.boxes[at]);
     this.boxes.splice(at, 1);
   }
 

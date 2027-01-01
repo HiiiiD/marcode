@@ -29,6 +29,8 @@ jobs:
       - run: yarn run test:unit
       - run: yarn run test:dom
       - run: node esbuild.js --production
+        env:
+          MARCODE_RELEASE_URL: https://github.com/${{ github.repository }}/releases
 
       - uses: actions/upload-artifact@v7
         with:

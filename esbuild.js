@@ -71,6 +71,8 @@ async function main() {
 
 	const common = {
 		bundle: true,
+		// Where a sandbox downloads this very version; only publish.yml sets it.
+		define: { 'process.env.MARCODE_RELEASE_URL': JSON.stringify(process.env.MARCODE_RELEASE_URL || '') },
 		minify: production,
 		sourcemap: !production,
 		sourcesContent: false,

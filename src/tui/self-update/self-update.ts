@@ -4,12 +4,10 @@ import * as fs from 'node:fs/promises';
 import { promisify } from 'node:util';
 import { recentExtensionVersion } from '../../host/extension-version';
 import { APP_VERSION } from '../../shared/app-version';
+import { RELEASE_URL } from '../../shared/release-url';
 import { assetName, expectedHash, isNewerRelease, latestVersion, openDownload, type FetchFn } from './release';
 import { stagedPath, swapExecutable, sweepLeftovers } from './swap';
 import { acquireUpdateLock } from './update-state';
-
-/** Baked in by scripts/build-tui.mjs for release binaries only; empty means this build never updates itself. */
-export const RELEASE_URL: string = process.env.MARCODE_RELEASE_URL ?? '';
 
 export interface UpdateDeps {
   home: string;
