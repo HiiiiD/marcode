@@ -45,6 +45,13 @@ suite('marcode sandbox', function () {
     assert.deepStrictEqual([await readSecrets(r.home, 'boat'), (await r.config()).sandboxes], [{ key: 'second' }, { mine: { type: 'later' }, boat: { type: 'boat', environment: 'work' } }]);
   });
 
+  test('add boat does not take the name of another provider', async () => {
+    const mine = { type: 'command', command: ['/opt/mine'] };
+    const r = await rig({ sandboxes: { boat: mine } });
+    const done = await r.run('add', 'boat');
+    assert.deepStrictEqual([done.code, done.text.includes('it is not Boat'), (await r.config()).sandboxes], [1, true, { boat: mine }]);
+  });
+
   test('a key that does not work changes nothing', async () => {
     const r = await rig();
     await r.run('add', 'boat');

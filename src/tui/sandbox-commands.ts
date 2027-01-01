@@ -53,6 +53,7 @@ async function add({ name = 'boat', environment }: SandboxCommand, io: SandboxIo
   const { raw, config, unreadable } = await loadConfig(file);
   if (unreadable) { io.err(`${file} cannot be read.`); return 1; }
   const known = Object.hasOwn(config.sandboxes, name) ? config.sandboxes[name] : undefined;
+  if (known && known.type !== 'boat') { io.err(`"${name}" is already there, and it is not Boat. Choose another name, or edit ${file}.`); return 1; }
   const key = (await io.secret('Boat API key: ')).trim();
   if (!key) { io.err('No key given.'); return 2; }
   if (!/^[\x21-\x7e]+$/.test(key)) { io.err('That is not a key: it has spaces, line breaks or odd characters in it.'); return 2; }
