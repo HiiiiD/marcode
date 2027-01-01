@@ -12,7 +12,7 @@ import { topLevel } from '../code/run-git';
 import { takeSnapshot } from '../code/snapshot';
 import { pushedState } from '../project/checkout-state';
 import type { HeldSessions, MoveHolds } from './move-holds';
-import { type InboxMessage, readInbox, removeInbox } from './remote-roster';
+import { type InboxMessage, readInbox, removeInbox, senderOf } from './remote-roster';
 import type { SessionPublisher } from './session-publisher';
 import type { ThreadPublisher } from './thread-publisher';
 
@@ -101,14 +101,21 @@ export class MoveResponder {
     // Another host on this machine may own it; that host answers.
     if (!yielded && !manager.publishableSession(id)) { return; }
     const answered = state.hold(id)?.requestId === payload.requestId;
+    const sender = await senderOf(mirrorRoot, from);
+    if (sender === 'unknown') { return; }
     if (payload.type === 'move-abort') {
       if (answered) { return; }
       // Given up before the session was asked for: it names the offer.
-      this.deps.offers?.failed(payload.requestId, payload.reason);
+      if (this.deps.offers?.expects(payload.requestId, id, from)) { this.deps.offers.failed(payload.requestId, payload.reason); }
       await removeInbox(mirrorRoot, payload.requestId);
       return;
     }
     if (answered || inbox.some((m) => m.payload.type === 'move-abort' && m.payload.requestId === payload.requestId && m.from === from)) {
+      await removeInbox(mirrorRoot, payload.requestId, ['request']);
+      return;
+    }
+    if (sender === 'restricted' && !payload.offerId) {
+      this.refuse(payload, 'A sandbox can only take a session it was handed.');
       await removeInbox(mirrorRoot, payload.requestId, ['request']);
       return;
     }

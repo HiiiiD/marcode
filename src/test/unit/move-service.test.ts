@@ -13,6 +13,17 @@ teardown(cleanUp);
 suite('MoveService', function () {
   this.timeout(20_000);
 
+  test('an answer from a device that was not asked does not count', async () => {
+    const w = await world();
+    const moving = run((on) => w.service.moveHere('mv1', { root: w.root }, { cancelTurn: false }, on));
+    const from = w.a.deviceId;
+    w.a.deviceId = 'somebody-else';
+    await w.answer({ ok: true, lastRev: 1 });
+    w.a.deviceId = from;
+    const seen = await moving;
+    assert.deepStrictEqual(seen.at(-1), { state: 'failed', reason: 'PC-desk did not answer. Is it running Marcode and online?' });
+  });
+
   test('a move lands here as a local session under the chosen checkout, restarted from the transcript', async () => {
     const w = await world();
     const seen = run((on) => w.service.moveHere('mv1', { root: w.root }, { cancelTurn: false }, on));

@@ -275,7 +275,7 @@ export class MoveService {
 
   private async awaitReply(requestId: string, row: SessionState): Promise<MoveReplyPayload> {
     const reply = await this.until(this.deps.replyTimeoutMs ?? 15 * 60_000, async () =>
-      (await readInbox(this.deps.mirrorRoot)).find((m) => m.payload.type === 'move-reply' && m.payload.requestId === requestId)?.payload as MoveReplyPayload | undefined);
+      (await readInbox(this.deps.mirrorRoot)).find((m) => m.payload.type === 'move-reply' && m.payload.requestId === requestId && m.from === row.remote!.deviceId)?.payload as MoveReplyPayload | undefined);
     await removeInbox(this.deps.mirrorRoot, requestId);
     if (!reply) { throw new MoveFailed(`${row.remote!.deviceName} did not answer. Is it running Marcode and online?`); }
     return reply;

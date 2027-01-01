@@ -3,7 +3,8 @@ import type { Hold } from '../../sync/move-journal';
 import type { SyncClient } from '../../sync/sync-client';
 import type { SyncState } from '../../sync/sync-state';
 import { claimOrConfirm } from './claim';
-import { type InboxMessage, removeInbox } from './remote-roster';
+import { ownerKey } from '../../sync/owner-key';
+import { type InboxMessage, readDevices, readEntries, readOwners, removeInbox } from './remote-roster';
 
 export interface HeldSessions {
   publishableSession(id: SessionId): SessionState | undefined;
@@ -20,9 +21,18 @@ export interface MoveHoldsDeps {
   /** How long the other device has to claim a session before this one asks for it back. */
   claimTimeoutMs?: number;
   retryMs?: number;
+  /** How long the new owner must be offline before a session it never sent can be taken back. */
+  strandedAfterMs?: number;
+  /** The set of stranded sessions is not what it was. */
+  changed?: () => void;
   /** The session is this device's again. */
   returned?: (hold: Hold, reason: string | undefined) => void;
 }
+
+const UNREACHABLE = 'The sync server cannot be reached.';
+
+/** Claimed by a device that went away before its copy arrived here. No name: it is no longer paired. */
+export interface Stranded { deviceName?: string; lastSeenAt?: number }
 
 /**
  * Sessions handed over and not claimed yet. Once the answer is out the other device may win at any moment,
@@ -33,6 +43,7 @@ export class MoveHolds {
   private readonly retryAt = new Map<SessionId, number>();
   /** Lost: the owner record says so, and the roster sync gives the session up. */
   private readonly lost = new Set<string>();
+  private strandedNow = new Map<SessionId, Stranded>();
 
   constructor(private readonly deps: MoveHoldsDeps) {}
 
@@ -53,6 +64,7 @@ export class MoveHolds {
 
   async tick(inbox: InboxMessage[]): Promise<void> {
     await this.resume();
+    await this.findStranded();
     const now = Date.now();
     for (const hold of this.mine()) {
       const id = hold.sessionId;
@@ -67,10 +79,67 @@ export class MoveHolds {
     }
   }
 
+  stranded(id: SessionId): Stranded | undefined { return this.strandedNow.get(id); }
+
+  private async findStranded(): Promise<void> {
+    const found = new Map<SessionId, Stranded>();
+    const holds = this.mine();
+    const [client, devices] = holds.length > 0 ? await Promise.all([this.deps.client(), readDevices(this.deps.mirrorRoot)]) : [];
+    if (client && devices) {
+      const owners = await readOwners(this.deps.mirrorRoot);
+      for (const hold of holds) {
+        const record = owners.get(ownerKey(client.credentials, hold.sessionId));
+        if (!record || record.epoch <= hold.epoch) { continue; }
+        if (record.deviceId === client.credentials.deviceId) {
+          // Taken back by a claim whose answer never came.
+          if (this.lost.has(hold.requestId) && !this.asking.has(hold.sessionId)) { await this.ours(hold, record.epoch); this.deps.returned?.(hold, undefined); }
+          continue;
+        }
+        const device = devices.find((d) => d.deviceId === record.deviceId);
+        if (device && (device.online || Date.now() - device.lastSeenAt < (this.deps.strandedAfterMs ?? 10 * 60_000))) { continue; }
+        const entries = await readEntries(this.deps.mirrorRoot, record.deviceId);
+        const copy = entries?.[hold.sessionId];
+        // Its copy is here: the roster sync makes this the other device's row, which has its own take over.
+        if (!entries || (copy?.state && copy.rev > 0)) { continue; }
+        found.set(hold.sessionId, device ? { deviceName: device.name, lastSeenAt: device.lastSeenAt } : {});
+      }
+    }
+    for (const id of found.keys()) { if (!this.deps.state.hold(id)) { found.delete(id); } }
+    const changed = found.size !== this.strandedNow.size || [...found.keys()].some((id) => !this.strandedNow.has(id));
+    this.strandedNow = found;
+    if (changed) { this.deps.changed?.(); }
+  }
+
+  /** The user's own word that the other device will not send it: claims the session against the record that device left. */
+  async takeBackNow(id: SessionId): Promise<{ ok: true } | { ok: false; error: string }> {
+    const running = this.asking.get(id);
+    if (running) { await running; }
+    const hold = this.deps.state.hold(id);
+    if (!hold || !this.strandedNow.has(id)) { return { ok: false, error: 'It is not stranded any more.' }; }
+    let error: string | undefined;
+    const work = this.reclaim(hold).then((e) => { error = e; }, (err: unknown) => { error = err instanceof Error ? err.message : String(err); })
+      .finally(() => { this.asking.delete(id); });
+    this.asking.set(id, work);
+    await work;
+    return error === undefined ? { ok: true } : { ok: false, error };
+  }
+
+  private async reclaim(hold: Hold): Promise<string | undefined> {
+    const id = hold.sessionId;
+    const client = await this.deps.client();
+    const record = client && (await readOwners(this.deps.mirrorRoot)).get(ownerKey(client.credentials, id));
+    if (!record) { return UNREACHABLE; }
+    const claim = await claimOrConfirm(client, id, { expect: record.epoch, baseRev: this.deps.state.publishedRev(id) });
+    if (claim === 'unknown') { return UNREACHABLE; }
+    if (claim !== 'won') { return 'Another machine has just taken it.'; }
+    await this.ours(hold, record.epoch + 1);
+    return undefined;
+  }
+
   async settled(): Promise<void> { await Promise.all(this.asking.values()); }
 
   private async takeBack(hold: Hold, reason: string | undefined): Promise<void> {
-    const { manager, state } = this.deps;
+    const { state } = this.deps;
     const id = hold.sessionId;
     this.retryAt.set(id, Date.now() + (this.deps.retryMs ?? 10_000));
     const client = await this.deps.client();
@@ -78,11 +147,18 @@ export class MoveHolds {
     const claim = await claimOrConfirm(client, id, { expect: hold.epoch, baseRev: state.publishedRev(id) });
     if (claim === 'unknown') { return; }
     if (claim !== 'won') { this.lost.add(hold.requestId); return; }
-    state.setHeldEpoch(id, hold.epoch + 1);
+    await this.ours(hold, hold.epoch + 1);
+    this.deps.returned?.(hold, reason);
+  }
+
+  private async ours(hold: Hold, epoch: number): Promise<void> {
+    const { manager, state } = this.deps;
+    const id = hold.sessionId;
+    state.setHeldEpoch(id, epoch);
     state.dropHold(id);
     this.retryAt.delete(id);
+    this.strandedNow.delete(id);
     await manager.unyield(id);
     await removeInbox(this.deps.mirrorRoot, hold.requestId);
-    this.deps.returned?.(hold, reason);
   }
 }

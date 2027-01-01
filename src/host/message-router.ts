@@ -695,6 +695,10 @@ export class MessageRouter {
         this.manager.handoffs?.dismiss(msg.id);
         return;
 
+      case 'take-back-session':
+        await this.manager.handoffs?.takeBack(msg.id);
+        return;
+
       case 'request-move-panel': {
         const service = this.manager.moveService;
         const panel = service ? await service.panel(msg.id) : {
@@ -942,7 +946,7 @@ export class MessageRouter {
 
 const KNOWN_MESSAGE_TAGS = new Set<WebviewToHost['t']>([
   'sync-open', 'sync-refresh', 'sync-setup', 'sync-join', 'sync-pair', 'sync-revoke', 'sync-leave', 'sync-forget', 'sync-project', 'sync-accept-work',
-  'request-move-panel', 'move-session', 'take-over-session', 'request-handoff-panel', 'hand-off', 'dismiss-handoff',
+  'request-move-panel', 'move-session', 'take-over-session', 'request-handoff-panel', 'hand-off', 'dismiss-handoff', 'take-back-session',
   'ready', 'create-session', 'set-visible', 'set-layout', 'close-session',
   'delete-session', 'replace-session', 'save-preset', 'delete-preset', 'send', 'interrupt', 'cancel-queued', 'retry-command', 'discard-command',
   'set-effort', 'set-permission-mode', 'rename-session',

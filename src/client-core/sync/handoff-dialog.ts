@@ -1,4 +1,4 @@
-import type { HandoffPanel, HandoffProgress, SessionSummary, WebviewToHost } from '../../protocol/messages';
+import type { HandoffPanel, HandoffProgress, SessionSummary, StrandedHandoff, WebviewToHost } from '../../protocol/messages';
 
 export interface HandoffChoice { deviceId?: string; prompt: string; cancelTurn: boolean }
 export interface HandoffDialogView {
@@ -61,9 +61,16 @@ export function handoffMessage(panel: HandoffPanel, choice: HandoffChoice): Webv
   return { t: 'hand-off', id: panel.id, deviceId, prompt: choice.prompt.trim(), cancelTurn: choice.cancelTurn };
 }
 
-export interface HandoffStripView { text: string; failed?: true; canCancel?: true }
+export interface HandoffStripView { text: string; failed?: true; canCancel?: true; takeBack?: true }
+
+function strandedText({ deviceName, error }: StrandedHandoff): string {
+  if (error) { return `Not taken back. ${error}`; }
+  return deviceName ? `${deviceName} took this session, then went offline before its work arrived here.`
+    : 'The machine that took this session is no longer paired, and its work never arrived here.';
+}
 
 export function handoffStrip(handoff: HandoffProgress): HandoffStripView {
+  if ('stranded' in handoff) { return { text: strandedText(handoff), failed: true, takeBack: true }; }
   const { deviceName } = handoff;
   if ('failed' in handoff) { return { text: `Not handed off. ${handoff.failed}`, failed: true }; }
   switch (handoff.step) {
@@ -76,7 +83,7 @@ export function handoffStrip(handoff: HandoffProgress): HandoffStripView {
 
 /** From here on nothing said in this pane would travel along. */
 export const isLeaving = (s: Pick<SessionSummary, 'handoff'>): boolean =>
-  s.handoff !== undefined && 'step' in s.handoff && (s.handoff.step === 'code' || s.handoff.step === 'landing');
+  s.handoff !== undefined && ('stranded' in s.handoff || ('step' in s.handoff && (s.handoff.step === 'code' || s.handoff.step === 'landing')));
 
 /** Said only once the other machine owns the session. */
 export function handedOffNotice(s: Pick<SessionSummary, 'remote' | 'status'>): string | undefined {
@@ -85,6 +92,6 @@ export function handedOffNotice(s: Pick<SessionSummary, 'remote' | 'status'>): s
 }
 
 export const canHandOff = (s: Pick<SessionSummary, 'remote' | 'owner' | 'kind' | 'handoff'>): boolean =>
-  s.remote === undefined && s.owner === undefined && s.kind !== 'side' && !(s.handoff && 'step' in s.handoff);
+  s.remote === undefined && s.owner === undefined && s.kind !== 'side' && !(s.handoff && !('failed' in s.handoff));
 
 export const canMoveBack = (s: Pick<SessionSummary, 'remote'>): boolean => s.remote?.handedOff === true;

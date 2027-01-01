@@ -23,4 +23,14 @@ suite('PairedDevices', () => {
       ['Off', 'offline, last seen 00:01'], ['Old', 'Update Marcode on Old'], ['Silent', 'Update Marcode on Silent'],
     ]);
   });
+
+  test('a sandbox made for another session takes no other', async () => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), 'marcode-paired-'));
+    const mirror = new SessionMirror(root);
+    await mirror.setDevices([{ deviceId: 'box', name: 'box', online: true, lastSeenAt: 1, restricted: true }]);
+    await mirror.flush();
+    await fs.writeFile(path.join(root, 'machines.json'), JSON.stringify({ box: { acceptsWork: true, commands: 2, projects: ['github.com/a/b'], providers: ['claude'] } }));
+    const [box] = await new PairedDevices(root).list({ projectId: 'github.com/a/b', providerId: 'claude', providerName: 'Claude' });
+    assert.strictEqual(box.refusal, 'a sandbox made for another session');
+  });
 });

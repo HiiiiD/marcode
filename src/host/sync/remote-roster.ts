@@ -6,7 +6,9 @@ import type { MachineInfo } from '../../sync/machine-records';
 import type { PublishedState } from '../../sync/session-records';
 
 export interface RemoteRow { deviceId: string; state: PublishedState; projectId: string; relCwd: string; branch?: string; rev: number; gap?: true }
-export interface DevicePresence { deviceId: string; name: string; online: boolean; lastSeenAt: number; newerFormat?: true }
+export interface DevicePresence { deviceId: string; name: string; online: boolean; lastSeenAt: number; newerFormat?: true;
+  /** A sandbox: what it asks of this machine is refused. */
+  restricted?: true }
 
 /** One mirrored session as stored: ops may arrive before its meta, so everything but `rev` is optional. */
 export interface MirrorEntry { state?: PublishedState; projectId?: string; relCwd?: string; branch?: string; rev: number; gap?: true }
@@ -98,6 +100,18 @@ export async function removeInbox(root: string, requestId: string, kinds: Array<
   }
 }
 
+/** `undefined` when there is no list to read, which says nothing about any device. */
+export const readDevices = async (root: string): Promise<DevicePresence[] | undefined> => {
+  const list = await readJson<DevicePresence[]>(path.join(root, DEVICES_FILE));
+  return Array.isArray(list) ? list : undefined;
+};
+
+/** What a device that asks for something is. One not listed yet may be a sandbox, so its request waits until it is. */
+export async function senderOf(root: string, deviceId: string): Promise<'trusted' | 'restricted' | 'unknown'> {
+  const device = (await readDevices(root))?.find((d) => d.deviceId === deviceId);
+  return device ? (device.restricted ? 'restricted' : 'trusted') : 'unknown';
+}
+
 export async function readOwners(root: string): Promise<Map<string, OwnerRecord>> {
   const list = await readJson<OwnerRecord[]>(path.join(root, OWNERS_FILE));
   return new Map((Array.isArray(list) ? list : []).map((o) => [o.key, o]));
@@ -137,7 +151,7 @@ export async function readEntries(root: string, deviceId: string): Promise<Recor
  * file could not be read this time (`'*'` for the whole mirror): that says nothing about their sessions.
  */
 export async function readRemoteRoster(root: string): Promise<{ rows: RemoteRow[]; devices: DevicePresence[]; unreadable: string[] }> {
-  const devices = await readJson<DevicePresence[]>(path.join(root, DEVICES_FILE));
+  const devices = await readDevices(root) ?? [];
   const unreadable: string[] = [];
   const dirs = await fs.readdir(root, { withFileTypes: true }).catch((err: NodeJS.ErrnoException) => {
     if (err.code !== 'ENOENT') { unreadable.push('*'); }
@@ -157,5 +171,5 @@ export async function readRemoteRoster(root: string): Promise<{ rows: RemoteRow[
       });
     }
   }
-  return { rows, devices: Array.isArray(devices) ? devices : [], unreadable };
+  return { rows, devices, unreadable };
 }

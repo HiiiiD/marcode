@@ -6,6 +6,7 @@ import { suite, teardown, test } from 'mocha';
 import type { Machine } from '../../host/machines/machine-source';
 import { fileReply } from '../../host/sync/command-inbox';
 import { HandoffService } from '../../host/sync/handoff-service';
+import type { Stranded } from '../../host/sync/move-holds';
 import type { SessionState } from '../../protocol/messages';
 import type { CommandPayload } from '../../sync/command-records';
 import type { Result } from '../../sync/sync-client';
@@ -24,7 +25,7 @@ async function rig(opts: { offerMs?: number; projectId?: string | null; excluded
   const { dirs: [repo] } = await originAndClones(['repo']);
   const state = new SyncState(path.join(dir, 'state.sqlite'));
   const sent: CommandPayload[] = [];
-  const flags = { local: true, yielded: false, blocker: undefined as 'subagents' | 'side' | undefined, push: { ok: true, value: undefined } as Result<unknown>, blobs: { ok: true, value: true } as Result<boolean>, changes: 0 };
+  const flags = { local: true, yielded: false, blocker: undefined as 'subagents' | 'side' | undefined, push: { ok: true, value: undefined } as Result<unknown>, stranded: undefined as Stranded | undefined, back: { ok: true } as { ok: true } | { ok: false; error: string }, blobs: { ok: true, value: true } as Result<boolean>, changes: 0 };
   const session = { id: 's1', providerId: 'claude', cwd: repo, ...(opts.projectId === null ? {} : { projectId: opts.projectId ?? 'github.com/a/b' }) } as SessionState;
   const machines: Array<Machine & { refusal?: string }> = [
     { id: 'devB', name: 'Laptop', online: true, lastSeenAt: 1 }, { id: 'devC', name: 'Tower', online: false, lastSeenAt: 1, refusal: 'offline' },
@@ -35,7 +36,8 @@ async function rig(opts: { offerMs?: number; projectId?: string | null; excluded
       moveBlocker: () => flags.blocker, providerOf: () => ({ displayName: 'Claude' }),
     },
     state, machines: { list: async () => machines }, mirrorRoot: dir, excluded: opts.excluded ?? [], hasBlobs: async () => flags.blobs,
-    push: async ({ payload }) => { sent.push(payload as CommandPayload); return flags.push; }, changed: () => { flags.changes++; }, pollMs: 10, offerMs: opts.offerMs ?? 60_000,
+    push: async ({ payload }) => { sent.push(payload as CommandPayload); return flags.push; }, changed: () => { flags.changes++; },
+    holds: { stranded: () => flags.stranded, takeBackNow: async () => { if (flags.back.ok) { flags.stranded = undefined; flags.yielded = false; } return flags.back; } }, pollMs: 10, offerMs: opts.offerMs ?? 60_000,
   });
   const service = make();
   service.start();
@@ -47,6 +49,19 @@ async function rig(opts: { offerMs?: number; projectId?: string | null; excluded
 }
 
 suite('HandoffService', () => {
+  test('one stranded at a machine that is gone says so, and can be taken back', async () => {
+    const r = await rig();
+    r.flags.yielded = true;
+    r.flags.stranded = { deviceName: 'Laptop', lastSeenAt: 5 };
+    assert.deepStrictEqual(r.service.progress('s1'), { deviceName: 'Laptop', stranded: true, lastSeenAt: 5 });
+    r.flags.back = { ok: false, error: 'The sync server cannot be reached.' };
+    await r.service.takeBack('s1');
+    assert.deepStrictEqual(r.service.progress('s1'), { deviceName: 'Laptop', stranded: true, lastSeenAt: 5, error: 'The sync server cannot be reached.' });
+    r.flags.back = { ok: true };
+    await r.service.takeBack('s1');
+    assert.strictEqual(r.service.progress('s1'), undefined);
+  });
+
   test('an offer names the session and its message, and the steps show until the other machine has it', async () => {
     const r = await rig();
     const id = await r.offer();

@@ -584,6 +584,7 @@ export type WebviewToHost =
   | { t: 'hand-off'; id: SessionId; deviceId: string; prompt: string; cancelTurn: boolean }
   /** Clears a failed handoff, or calls off one the other machine has not taken up. */
   | { t: 'dismiss-handoff'; id: SessionId }
+  | { t: 'take-back-session'; id: SessionId }
   | { t: 'request-move-panel'; id: SessionId }
   | { t: 'move-session'; id: SessionId; target: MoveTarget; cancelTurn: boolean }
   | { t: 'take-over-session'; id: SessionId; target: MoveTarget }
@@ -1178,7 +1179,10 @@ export interface HandoffPanel {
 /** `offer`: nobody has taken it up. `landing`: the other machine has everything and has not claimed it yet. */
 export type HandoffProgress =
   | { deviceName: string; step: 'offer' | 'turn' | 'code' | 'landing' }
-  | { deviceName: string; failed: string };
+  | { deviceName: string; failed: string }
+  | StrandedHandoff;
+/** The other machine owns it and is gone before its copy arrived: nobody has it until it is taken back. No name: no longer paired. */
+export interface StrandedHandoff { stranded: true; deviceName?: string; lastSeenAt?: number; error?: string }
 
 export type SyncConnection = 'checking' | 'connected' | 'unreachable' | 'revoked';
 export interface SyncDeviceView { deviceId: string; name: string; lastSeenAt: number; self: boolean; revoked: boolean; unfinishedRevoke?: true;

@@ -70,7 +70,12 @@ export function useAppKeys(k: AppKeys): void {
     }
     const handoff = k.summary && !k.summary.remote ? k.summary.handoff : undefined;
     if (k.summary && handoff && key.ctrl && (key.name === 'x' || key.name === 'r')) {
-      const { failed, canCancel } = handoffStrip(handoff);
+      const { failed, canCancel, takeBack } = handoffStrip(handoff);
+      if (takeBack) {
+        key.preventDefault();
+        if (key.name === 'r') { post({ t: 'take-back-session', id: k.summary.id }); }
+        return;
+      }
       if (key.name === 'x' ? failed || canCancel : failed) {
         key.preventDefault();
         if (key.name === 'x') { post({ t: 'dismiss-handoff', id: k.summary.id }); } else { k.openHandOff(k.summary.id); }

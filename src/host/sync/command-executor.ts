@@ -6,6 +6,7 @@ import type { AgentSession } from '../agent-session';
 import { openOwned } from '../open-owned';
 import type { SessionManager } from '../session-manager';
 import { type ReceivedCommand, readCommands, removeCommand } from './command-inbox';
+import { senderOf } from './remote-roster';
 import type { Offer } from './move-service';
 import type { SessionPublisher } from './session-publisher';
 
@@ -81,6 +82,9 @@ export class CommandExecutor {
     const reply = (outcome: Outcome): CommandReplyPayload => (
       { type: 'command-reply', v: 1, commandId: payload.commandId, to: from, sessionId: payload.sessionId, ...outcome });
     if (Date.now() > expiresAt) { return this.refuse(payload.commandId, reply(no(EXPIRED_REASON))); }
+    const sender = await senderOf(this.deps.mirrorRoot, from);
+    if (sender === 'unknown') { return false; }
+    if (sender === 'restricted') { return this.refuse(payload.commandId, reply(no('A sandbox cannot give other devices work.'))); }
     if (payload.body.kind === 'offer') { return this.offer(from, payload, payload.body, reply); }
     if (manager.isYielded(payload.sessionId)) { return this.refuse(payload.commandId, reply(no('This session is moving to another device.'))); }
     const row = manager.publishableSession(payload.sessionId);

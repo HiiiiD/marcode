@@ -278,7 +278,9 @@ These are not style preferences. Breaking one breaks the design.
   share one device's credentials); key epochs are create-only. A client seals keys only to device rows carrying a
   valid admission tag (an HMAC by a key holder) and accepts a new epoch only when it is tagged with the previous
   epoch's key, so the server can relay devices and epochs but never invent one. Sealed blobs are bound to their epoch
-  and recipient. Nothing under `src/sync/` or `src/sync-server/` imports
+  and recipient. A **restricted device** (a pairing made with `onlySession`) is held to one session by the server: it cannot pair,
+  revoke others or touch keys, claims only that session and not again once it gave it away, and deletes only its own blobs. Only
+  clients that send `x-marcode-sync: 2` ever see one or its records. Nothing under `src/sync/` or `src/sync-server/` imports
   `vscode`, and the client never imports the server.
 - **The webview loads no remote resources.** No CDN scripts, styles, fonts or images.
 - **CSP:** `default-src 'none'`; scripts and styles restricted to `webview.cspSource` plus
@@ -310,7 +312,8 @@ These are not style preferences. Breaking one breaks the design.
   publishing device owns the session at epoch 0. A move is asked by the target and answered by the source, which yields
   (read-only, flushed) before replying with its `lastRev`; the target claims only once its mirror holds that rev. Each step is journalled in `SyncState` before it is taken, so a
   restart ends with one owner: before the claim every failure undoes the landing and leaves the source usable; after an ok
-  reply the source takes the session back only by winning a claim of its own. The prompt of a handoff runs only after the
+  reply the source takes the session back only by winning a claim of its own. One whose new owner went away before its copy
+  arrived is taken back only when the user asks (`MoveHolds.takeBackNow`), by a claim against that owner's record. The prompt of a handoff runs only after the
   claim, at most once. A host
   that sees another device's record for a session it holds gives it up: anything it never published past the record's
   `baseRev` becomes a fork, its outbox for that session is dropped, and the local row goes.
@@ -321,6 +324,9 @@ These are not style preferences. Breaking one breaks the design.
   files are what was handed off, no other session works there and the returned commit builds on it. What it held is kept under
   `refs/marcode/kept/` for 14 days, a file git does not track is never overwritten, and undoing it never deletes a folder
   (`undoLanding` is for new worktrees only).
+- **A restricted device gets nothing from another device it was not offered.** Its commands are refused, a session is handed to it
+  only for an open offer, an answer counts only from the device that was asked, and its copy of a session never stands in for
+  another device's unless the owner record names it. A sender not in the device list yet waits; it is never taken for trusted.
 - **A command from another device runs at most once.** Its id is claimed on disk before it runs; one found claimed but
   unanswered after a restart is answered "may have run", never run again. One older than ten minutes (by the server's clock) is
   answered, not run. A command goes straight to the server: what cannot be sent now is shown as not sent, never queued for

@@ -110,6 +110,16 @@ suite("a session on its way to another machine", () => {
     assert.strictEqual((screen.getByLabelText("Message") as HTMLTextAreaElement).disabled, true, "nothing said now would travel");
   });
 
+  test("one stranded at a machine that is gone can be taken back", async () => {
+    renderApp();
+    hydrate({ handoff: { deviceName: "PC-desk", stranded: true, lastSeenAt: 1 } });
+    screen.getByText("PC-desk took this session, then went offline before its work arrived here.");
+    assert.strictEqual((screen.getByLabelText("Message") as HTMLTextAreaElement).disabled, true);
+    assert.strictEqual(screen.queryByRole("button", { name: "Try again" }) === null, true);
+    await userEvent.click(screen.getByRole("button", { name: "Take back" }));
+    assert.deepStrictEqual(posted().filter((m) => m.t === "take-back-session"), [{ t: "take-back-session", id: "a" }]);
+  });
+
   test("a failure stays until it is dismissed or tried again", async () => {
     renderApp();
     hydrate({ handoff: { deviceName: "PC-desk", failed: "PC-desk did not answer." } });

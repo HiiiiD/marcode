@@ -102,6 +102,24 @@ suite('losing a session to another device', () => {
     assert.deepStrictEqual(r.manager.summaries().filter((x) => x.id === 'both').map((x) => x.remote?.deviceId), ['devB']);
   });
 
+  test("a sandbox's copy never stands in for another device's, unless it owns the session", async () => {
+    const r = await rig({ deviceId: 'devC', deviceName: 'Tower' });
+    const s: SessionState = {
+      id: 'both', providerId: 'fake', model: 'm', title: 'T', name: 'n', cwd: '/x', status: 'idle', permissionMode: 'default',
+      includeEditorContext: false, resumeTokens: {}, createdAt: 1, updatedAt: 2, projectId: 'github.com/a/b',
+    };
+    await r.mirrorCopy('devA', s, 'PC-desk');
+    await r.mirrorCopy('box', { ...s, title: 'Not yours', updatedAt: 99 }, 'sandbox');
+    await r.mirror.setDevices([
+      { deviceId: 'devA', name: 'PC-desk', online: true, lastSeenAt: 1 }, { deviceId: 'box', name: 'sandbox', online: true, lastSeenAt: 1, restricted: true },
+    ]);
+    await r.mirror.flush();
+    const shown = async () => { await r.manager.syncRoster(); return r.manager.summaries().filter((x) => x.id === 'both').map((x) => x.remote?.deviceId); };
+    assert.deepStrictEqual(await shown(), ['devA']);
+    await r.owner('both', 'box', 1);
+    assert.deepStrictEqual(await shown(), ['box']);
+  });
+
   test('a session handed over stays listed here until the new owner\'s copy has arrived', async () => {
     const r = await rig();
     const s = await r.local();

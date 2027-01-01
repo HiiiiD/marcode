@@ -32,12 +32,13 @@ export function HandoffStrip({ session, id }: { session: SessionSummary; id?: st
     );
   }
   if (!session.handoff || session.remote) { return null; }
-  const { text, failed, canCancel } = handoffStrip(session.handoff);
+  const { text, failed, canCancel, takeBack } = handoffStrip(session.handoff);
   const dismiss = () => post({ t: "dismiss-handoff", id: session.id });
   return (
     <Strip id={id} text={text} failed={failed}>
       {canCancel && <Button variant="ghost" size="xs" aria-label="Cancel handoff" onClick={dismiss}>Cancel</Button>}
-      {failed && (
+      {takeBack && <Button variant="outline" size="xs" onClick={() => post({ t: "take-back-session", id: session.id })}>Take back</Button>}
+      {failed && !takeBack && (
         <>
           <Button variant="outline" size="xs" onClick={() => openHandoff(session.id)}>Try again</Button>
           <Button variant="ghost" size="xs" onClick={dismiss}>Dismiss</Button>

@@ -7,6 +7,7 @@ import { SessionManager } from '../../host/session-manager';
 import { CommandExecutor } from '../../host/sync/command-executor';
 import { fileCommand, readCommands } from '../../host/sync/command-inbox';
 import type { Offer } from '../../host/sync/move-service';
+import { SessionMirror } from '../../host/sync/session-mirror';
 import { SessionPublisher } from '../../host/sync/session-publisher';
 import { TranscriptStore } from '../../host/transcript-store';
 import { FakeProvider } from '../../providers/fake/fake-provider';
@@ -26,6 +27,9 @@ const until = async (done: () => boolean, ms = 3000) => {
 async function rig(opts: { acceptWork?: boolean; allowBypass?: boolean } = {}) {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'marcode-exec-'));
   const mirrorRoot = path.join(dir, 'mirror');
+  const devices = new SessionMirror(mirrorRoot);
+  await devices.setDevices([{ deviceId: 'laptop', name: 'laptop', online: true, lastSeenAt: 1 }]);
+  await devices.flush();
   const provider = new FakeProvider(() => []);
   const store = new TranscriptStore(dir);
   const manager = new SessionManager(store, new Map<string, AgentProvider>([['fake', provider]]), () => {});
@@ -66,6 +70,23 @@ async function rig(opts: { acceptWork?: boolean; allowBypass?: boolean } = {}) {
 }
 
 suite('CommandExecutor', () => {
+  test('nothing a sandbox asks for is done, and a device nobody knows yet has to wait', async () => {
+    const r = await rig();
+    const mirror = new SessionMirror(r.mirrorRoot);
+    const device = (deviceId: string, more = {}) => ({ deviceId, name: deviceId, online: true, lastSeenAt: 1, ...more });
+    await mirror.setDevices([device('other')]);
+    await mirror.flush();
+    assert.deepStrictEqual(await r.run({ kind: 'send', text: 'from nowhere' }), []);
+    await mirror.setDevices([device('laptop', { restricted: true })]);
+    await mirror.flush();
+    await r.exec.tick();
+    assert.deepStrictEqual([r.texts(), r.replies()], [[], ['A sandbox cannot give other devices work.']]);
+    for (const body of [{ kind: 'stop' }, { kind: 'offer', projectId: PROJECT, providerId: 'fake', prompt: 'x', cancelTurn: false }] as CommandBody[]) {
+      assert.deepStrictEqual(await r.run(body), ['A sandbox cannot give other devices work.']);
+    }
+    assert.deepStrictEqual(r.received, []);
+  });
+
   test('a message is sent once, shown, and answered after what it caused is on its way', async () => {
     const r = await rig();
     assert.deepStrictEqual(await r.run({ kind: 'send', text: 'hello from the laptop' }), ['ok']);

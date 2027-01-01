@@ -115,7 +115,7 @@ export class SyncEngine {
       const devices = await session.client.devices();
       if (!devices.ok) { return; }
       await this.deps.mirror.setDevices(devices.value.filter((d) => d.deviceId !== session.creds.deviceId)
-        .map((d) => ({ deviceId: d.deviceId, name: d.name, online: d.online === true, lastSeenAt: d.lastSeenAt })));
+        .map((d) => ({ deviceId: d.deviceId, name: d.name, online: d.online === true, lastSeenAt: d.lastSeenAt, ...(d.restrictedTo !== undefined ? { restricted: true as const } : {}) })));
       const owners = await session.client.owners();
       if (owners.ok) { await this.deps.mirror.setOwners(owners.value); }
       await this.deps.mirror.flush();

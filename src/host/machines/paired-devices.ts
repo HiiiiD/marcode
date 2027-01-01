@@ -5,6 +5,7 @@ import { type DevicePresence, readMachines, readRemoteRoster } from '../sync/rem
 import type { Machine, MachineNeed, MachineSource } from './machine-source';
 
 function refusalOf(device: DevicePresence, info: MachineInfo | undefined, need: MachineNeed): string | undefined {
+  if (device.restricted) { return 'a sandbox made for another session'; }
   if (!device.online) { return device.lastSeenAt > 0 ? `offline, last seen ${seenAt(device.lastSeenAt)}` : 'offline'; }
   if (device.newerFormat || (info?.commands ?? 0) < CARRIES_CODE) { return `Update Marcode on ${device.name}`; }
   if (!info!.acceptsWork) { return 'does not accept work'; }

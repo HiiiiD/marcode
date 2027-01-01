@@ -57,6 +57,15 @@ suite('the handoff dialog', () => {
 });
 
 suite('a handoff on its session', () => {
+  test('a stranded session says who has it and offers to take it back', () => {
+    assert.deepStrictEqual(handoffStrip({ deviceName: 'PC-desk', stranded: true, lastSeenAt: 1 }), {
+      text: 'PC-desk took this session, then went offline before its work arrived here.', failed: true, takeBack: true,
+    });
+    assert.strictEqual(handoffStrip({ stranded: true }).text, 'The machine that took this session is no longer paired, and its work never arrived here.');
+    assert.strictEqual(handoffStrip({ deviceName: 'PC-desk', stranded: true, lastSeenAt: 1, error: 'The sync server cannot be reached.' }).text, 'Not taken back. The sync server cannot be reached.');
+    assert.strictEqual(canHandOff({ handoff: { stranded: true } }), false);
+  });
+
   test('each step has its words; only an offer can be called off', () => {
     const at = (step: 'offer' | 'turn' | 'code' | 'landing') => handoffStrip({ deviceName: 'PC-desk', step });
     assert.deepStrictEqual([at('offer').canCancel, at('turn').canCancel, at('code').canCancel, at('landing').canCancel], [true, undefined, undefined, undefined]);
@@ -67,6 +76,7 @@ suite('a handoff on its session', () => {
   test('nothing more is taken once its code is on the way', () => {
     assert.deepStrictEqual((['offer', 'turn', 'code', 'landing'] as const).map((step) => isLeaving({ handoff: { deviceName: 'x', step } })), [false, false, true, true]);
     assert.strictEqual(isLeaving({ handoff: { deviceName: 'x', failed: 'no' } }), false);
+    assert.strictEqual(isLeaving({ handoff: { deviceName: 'x', stranded: true } }), true);
   });
 
   test('this computer may be closed only once the other one has it', () => {
