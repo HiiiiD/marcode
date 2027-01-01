@@ -406,6 +406,8 @@ export async function createHost(opts: CreateHostOptions): Promise<HostHandle> {
       void publisher?.backfill().catch((err: unknown) => { console.error('[mar-code] sync: backfill failed', err); });
       void sessionPublisher?.backfill(manager.publishableStates())
         .catch((err: unknown) => { console.error('[mar-code] sync: session backfill failed', err); });
+      // After a crash the others still read what was running then, and nothing here need change for a long time.
+      void sessionPublisher?.publishMeta(manager.publishableStates());
       manager.startRosterSync(opts.pollMs);
       machine?.start();
     },
