@@ -32,7 +32,7 @@ const until = async (done: () => boolean | Promise<boolean>, ms = 8000) => {
   while (!(await done())) { if (Date.now() > deadline) { throw new Error('timed out'); } await new Promise((r) => setTimeout(r, 20)); }
 };
 
-interface EngineOpts { remote?: boolean; mirror?: SessionMirror }
+interface EngineOpts { remote?: boolean; mirror?: SessionMirror; fetch?: typeof fetch; pullRetryMs?: number }
 interface Device { home: string; deviceId: string; state: SyncState; remote: RemoteMemory; mirrorRoot: string; engine(opts?: EngineOpts): SyncEngine }
 
 async function world(now: () => number = Date.now) {
@@ -56,7 +56,7 @@ async function world(now: () => number = Date.now) {
     const engine = (opts: EngineOpts = {}) => {
       const e = new SyncEngine({
         home, hostKind: 'tui', state, ...(opts.remote === false ? {} : { remote }), mirror: opts.mirror ?? new SessionMirror(mirrorRoot),
-        pollMs: 60_000, claimRetryMs: 50, clientOptions: { timeoutMs: 2000 },
+        pollMs: 60_000, claimRetryMs: 50, pullRetryMs: opts.pullRetryMs ?? 50, clientOptions: { timeoutMs: 2000, ...(opts.fetch ? { fetch: opts.fetch } : {}) },
       });
       cleanups.push(() => e.dispose());
       return e;
@@ -64,8 +64,8 @@ async function world(now: () => number = Date.now) {
     return { home, deviceId: creds.value.deviceId, state, remote, mirrorRoot, engine };
   };
   const a = await device(await SyncClient.enroll(url, encodeCode('MRB', bytes), 'desk'));
-  const join = async (name: string) => {
-    const code = await new SyncClient((await readCredentials(a.home))!).createPairing();
+  const join = async (name: string, onlySession?: string) => {
+    const code = await new SyncClient((await readCredentials(a.home))!).createPairing(onlySession ? { onlySession } : {});
     if (!code.ok) { throw new Error(code.error); }
     return device(await SyncClient.join(url, code.value.code, name));
   };
@@ -410,6 +410,47 @@ suite('SyncEngine', function () {
     assert.strictEqual(await apply(b.deviceId, { payload, seq: 1 }, w.a.deviceId), 'skipped');
     assert.deepStrictEqual(await readCommands(w.a.mirrorRoot), []);
     assert.strictEqual((w.a.state.peek(1)[0].payload as { reason: string }).reason, 'The sync server needs an update.');
+  });
+
+  test('a pull the network broke is tried again by itself', async () => {
+    const w = await world();
+    const b = await w.join('laptop');
+    let broken = 0;
+    const flaky = (async (url: string, init?: RequestInit) => {
+      if (broken > 0 && /\/v1\/streams/.test(String(url))) { broken--; throw new TypeError('fetch failed'); }
+      return fetch(url, init);
+    }) as typeof fetch;
+    const eb = b.engine({ fetch: flaky }); eb.start();
+    const ea = w.a.engine(); ea.start();
+    w.a.state.enqueue(memory('s1'));
+    await until(async () => (await found(b)).includes('s1'));
+    broken = 2;
+    w.a.state.enqueue(memory('s2'));
+    await until(async () => (await found(b)).includes('s2'));
+    assert.strictEqual(broken, 0);
+  });
+
+  test('of what a sandbox sends, only its session and its part of a move get in', async () => {
+    const w = await world();
+    const box = await w.join('box', 's1');
+    const to = w.a.deviceId;
+    const sender = new SyncClient((await readCredentials(box.home))!);
+    const sent = [
+      memory('s1'), { type: 'memory-withdraw', sessionId: 's1' },
+      { type: 'command', v: 1, commandId: 'c1', to, sessionId: 's1', body: { kind: 'stop' } },
+      { type: 'move-request', v: 1, sessionId: 's1', requestId: 'unasked', to, cancelTurn: false },
+      { type: 'move-request', v: 1, sessionId: 's1', requestId: 'asked', to, cancelTurn: false, offerId: 'o1' },
+      { type: 'session-delete', v: 1, sessionId: '../../../oops' },
+      ...sessionRecords('s1'),
+    ];
+    const pushed = await sender.push(sent);
+    assert.strictEqual(pushed.ok, true);
+    const e = w.a.engine(); e.start();
+    await until(() => w.a.state.cursor(box.deviceId) === sent.length);
+    assert.deepStrictEqual(await found(w.a), []);
+    assert.deepStrictEqual(await readCommands(w.a.mirrorRoot), []);
+    assert.deepStrictEqual((await readInbox(w.a.mirrorRoot)).map((m) => m.payload.requestId), ['asked']);
+    assert.deepStrictEqual((await readRemoteRoster(w.a.mirrorRoot)).rows.map((r) => r.state.id), ['s1']);
   });
 
   test('a move reply from another device reaches the inbox', async () => {

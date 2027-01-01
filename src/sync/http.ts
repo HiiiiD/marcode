@@ -1,6 +1,8 @@
 export type Reply = { ok: true; status: number; json: Record<string, unknown>; bytes?: Buffer } | { ok: false; error: string; /** No connection was ever made, so the server cannot have it. */ notSent?: true;
   /** The server itself turned it down. A 5xx is no such answer: a proxy sends one after the server stored the request. */ refused?: true; status?: number };
 
+/** What this build understands; the server keeps quiet about devices an older one would trust too much. */
+export const CLIENT_LEVEL = { 'x-marcode-sync': '2' };
 export const REQUEST_TIMEOUT_MS = 30_000;
 export const REVOKED_ERROR = 'This device was revoked or is unknown to the sync server.';
 
@@ -23,7 +25,7 @@ export async function request(
   try {
     res = await doFetch(`${server}${route}`, {
       method,
-      headers: { 'content-type': opts.raw ? 'application/octet-stream' : 'application/json', ...(opts.token ? { authorization: `Bearer ${opts.token}` } : {}) },
+      headers: { ...CLIENT_LEVEL, 'content-type': opts.raw ? 'application/octet-stream' : 'application/json', ...(opts.token ? { authorization: `Bearer ${opts.token}` } : {}) },
       body: opts.raw ? new Uint8Array(opts.raw) : opts.body === undefined ? undefined : JSON.stringify(opts.body),
       signal: AbortSignal.timeout(opts.timeoutMs ?? REQUEST_TIMEOUT_MS),
     });

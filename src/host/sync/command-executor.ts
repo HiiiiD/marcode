@@ -6,6 +6,7 @@ import type { AgentSession } from '../agent-session';
 import { openOwned } from '../open-owned';
 import type { SessionManager } from '../session-manager';
 import { type ReceivedCommand, readCommands, removeCommand } from './command-inbox';
+import { senderOf } from './remote-roster';
 import type { Offer } from './move-service';
 import type { SessionPublisher } from './session-publisher';
 
@@ -53,7 +54,12 @@ export class CommandExecutor {
   /** Resolves once the commands found now are dealt with. Never rejects. */
   async tick(): Promise<void> {
     const bySession = new Map<SessionId, ReceivedCommand[]>();
+    const senders = new Map<string, Awaited<ReturnType<typeof senderOf>>>();
     for (const command of await readCommands(this.deps.mirrorRoot).catch(() => [])) {
+      const { from } = command;
+      if (!senders.has(from)) { senders.set(from, await senderOf(this.deps.mirrorRoot, from)); }
+      // It waits for the device list, and holds up nobody else's meanwhile.
+      if (senders.get(from) === 'unknown') { continue; }
       const id = command.payload.sessionId;
       if (!this.working.has(id)) { bySession.set(id, [...(bySession.get(id) ?? []), command]); }
     }
@@ -81,6 +87,10 @@ export class CommandExecutor {
     const reply = (outcome: Outcome): CommandReplyPayload => (
       { type: 'command-reply', v: 1, commandId: payload.commandId, to: from, sessionId: payload.sessionId, ...outcome });
     if (Date.now() > expiresAt) { return this.refuse(payload.commandId, reply(no(EXPIRED_REASON))); }
+    const sender = await senderOf(this.deps.mirrorRoot, from);
+    if (sender === 'unknown') { return false; }
+    // Its id is not claimed: it may be another device's, used to keep that one's command from running.
+    if (sender === 'restricted') { await removeCommand(this.deps.mirrorRoot, from, payload.commandId); return true; }
     if (payload.body.kind === 'offer') { return this.offer(from, payload, payload.body, reply); }
     if (manager.isYielded(payload.sessionId)) { return this.refuse(payload.commandId, reply(no('This session is moving to another device.'))); }
     const row = manager.publishableSession(payload.sessionId);
@@ -123,7 +133,7 @@ export class CommandExecutor {
 
   private async finish(reply: CommandReplyPayload): Promise<true> {
     this.deps.state.enqueue(reply);
-    await removeCommand(this.deps.mirrorRoot, reply.commandId);
+    await removeCommand(this.deps.mirrorRoot, reply.to, reply.commandId);
     return true;
   }
 

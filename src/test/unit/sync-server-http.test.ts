@@ -69,11 +69,11 @@ async function* events(r: Rig, token: string, signal: AbortSignal): AsyncGenerat
 suite('sync server HTTP', () => {
   test('info reports enrollment, and the bootstrap code works exactly once', async () => {
     const r = await rig();
-    assert.deepStrictEqual((await call(r, 'GET', '/v1/info')).json, { apiVersion: 1, enrolled: false, blobs: true });
+    assert.deepStrictEqual((await call(r, 'GET', '/v1/info')).json, { apiVersion: 1, enrolled: false, blobs: true, restricted: true });
     assert.strictEqual((await call(r, 'POST', '/v1/bootstrap', { code: encodeCode('MRB', randomBytes(16)), name: 'x', publicKey: PK })).status, 403);
     await enroll(r);
     assert.strictEqual((await call(r, 'POST', '/v1/bootstrap', { code: r.code, name: 'x', publicKey: PK })).status, 403);
-    assert.deepStrictEqual((await call(r, 'GET', '/v1/info')).json, { apiVersion: 1, enrolled: true, blobs: true });
+    assert.deepStrictEqual((await call(r, 'GET', '/v1/info')).json, { apiVersion: 1, enrolled: true, blobs: true, restricted: true });
   });
 
   test('authenticated routes refuse a missing or unknown token', async () => {

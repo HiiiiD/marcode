@@ -3,6 +3,7 @@ import type { RemoteMemory } from '../../memory/remote-memory';
 import { COMMAND_TTL_MS, type CommandPayload, type CommandReplyPayload, EXPIRED_REASON, parseCommandPayload } from '../../sync/command-records';
 import { readCredentials, type SyncCredentials } from '../../sync/credentials';
 import { REVOKED_ERROR } from '../../sync/http';
+import { isSafeId } from '../../sync/safe-id';
 import { parseMachinePayload } from '../../sync/machine-records';
 import { parseMemoryPayload } from '../../sync/memory-records';
 import { MOVE_REQUEST_TTL_MS, parseMovePayload } from '../../sync/move-records';
@@ -22,6 +23,8 @@ export interface SyncEngineDeps {
   mirror?: SessionMirror;
   clientOptions?: SyncClientOptions;
   pollMs?: number;
+  /** First wait after a pull that got no answer; doubled each time, up to a minute. */
+  pullRetryMs?: number;
   claimRetryMs?: number;
   /** Bytes of plaintext per push request; the server refuses bodies over 8 MiB. */
   pushBytes?: number;
@@ -46,6 +49,10 @@ export class SyncEngine {
   private pushing = false;
   private pulling: Promise<void> | undefined;
   private pullAgain = false;
+  private pullFailures = 0;
+  private pullRetry: NodeJS.Timeout | undefined;
+  /** Every device seen so far, and whether it is a sandbox held to one session. Fixed for a device's life. */
+  private readonly restricted = new Map<string, boolean>();
   private counts = { pushed: 0, applied: 0, skipped: 0, failed: 0 };
 
   constructor(private readonly deps: SyncEngineDeps) {
@@ -94,8 +101,9 @@ export class SyncEngine {
     this.deps.mirror?.reset();
     this.follower = new SyncClient(creds, this.deps.clientOptions).follow((event) => {
       if (event.type === 'appended') { void this.pull(); }
-      if (event.type === 'devices') { void this.presence(); }
-      if (event.type === 'owners') { void this.presence(); }
+      if (event.type === 'devices' || event.type === 'owners') { void this.presence().then((told) => { if (!told) { this.retryPull(); } }); }
+      // Records waiting for a key this device just got.
+      if (event.type === 'keys') { void this.pull(); }
       if (event.type === 'connection' && event.state === 'open') { void this.pull(); }
       if (event.type === 'connection' && event.state === 'revoked') { void this.stop(); }
     });
@@ -106,21 +114,23 @@ export class SyncEngine {
     void this.presence();
   }
 
-  /** Who is online, for the roster's device labels; a failure leaves the last known state. */
-  private async presence(): Promise<void> {
-    if (!this.holding || !this.deps.mirror) { return; }
+  /** Who is online, for the roster's device labels. False when it could not be told: the last known state stays. */
+  private async presence(): Promise<boolean> {
+    if (!this.holding || !this.deps.mirror) { return true; }
     try {
       const session = await this.client();
-      if (!session) { return; }
+      if (!session) { return true; }
       const devices = await session.client.devices();
-      if (!devices.ok) { return; }
+      if (!devices.ok) { return false; }
       await this.deps.mirror.setDevices(devices.value.filter((d) => d.deviceId !== session.creds.deviceId)
-        .map((d) => ({ deviceId: d.deviceId, name: d.name, online: d.online === true, lastSeenAt: d.lastSeenAt })));
+        .map((d) => ({ deviceId: d.deviceId, name: d.name, online: d.online === true, lastSeenAt: d.lastSeenAt, ...(d.restrictedTo !== undefined ? { restricted: true as const } : {}), ...(d.revokedAt !== undefined ? { revoked: true as const } : {}) })));
       const owners = await session.client.owners();
       if (owners.ok) { await this.deps.mirror.setOwners(owners.value); }
       await this.deps.mirror.flush();
+      return owners.ok;
     } catch (err) {
       console.error('[mar-code] sync: presence failed', err);
+      return false;
     }
   }
 
@@ -134,6 +144,7 @@ export class SyncEngine {
     this.holding = false;
     this.follower?.stop();
     this.follower = undefined;
+    clearTimeout(this.pullRetry);
     for (const t of this.timers) { clearInterval(t); }
     this.timers = [];
   }
@@ -199,45 +210,73 @@ export class SyncEngine {
   private pull(): Promise<void> {
     if (!this.holding) { return Promise.resolve(); }
     if (this.pulling) { this.pullAgain = true; return this.pulling; }
+    clearTimeout(this.pullRetry);
     this.pulling = this.pullOnce()
-      .catch((err: unknown) => { console.error('[mar-code] sync: pull failed', err); })
-      .finally(() => {
+      .catch((err: unknown) => { console.error('[mar-code] sync: pull failed', err); return false; })
+      .then((complete) => {
         this.pulling = undefined;
+        // The event that asked for this pull does not come twice, and the next poll is minutes away.
+        if (complete) { this.pullFailures = 0; } else { this.retryPull(); }
         if (this.pullAgain) { this.pullAgain = false; void this.pull(); }
       });
     return this.pulling;
   }
 
-  private async pullOnce(): Promise<void> {
+  private retryPull(): void {
+    if (!this.holding) { return; }
+    const wait = Math.min(60_000, (this.deps.pullRetryMs ?? 1000) * 2 ** this.pullFailures++);
+    clearTimeout(this.pullRetry);
+    this.pullRetry = setTimeout(() => { void this.pull(); }, wait);
+    this.pullRetry.unref();
+  }
+
+  /** False when something that is there could not be fetched or stored. */
+  private async pullOnce(): Promise<boolean> {
     const session = await this.client();
-    if (!session) { return; }
+    if (!session) { return true; }
     const streams = await session.client.streams();
     if (!streams.ok) {
-      if (streams.error === REVOKED_ERROR) { await this.stop(); }
-      return;
+      if (streams.error === REVOKED_ERROR) { await this.stop(); return true; }
+      return false;
     }
+    let complete = true;
     for (const stream of streams.value) {
-      if (stream.deviceId === session.creds.deviceId) { continue; }
+      if (stream.deviceId === session.creds.deviceId || !isSafeId(stream.deviceId)) { continue; }
+      // Whose it is decides what may be acted on, so nothing of a device is read before that is known.
+      if (!this.restricted.has(stream.deviceId) && !await this.learnDevices(session.client)) { return false; }
+      if (!this.restricted.has(stream.deviceId)) { continue; }
       let cursor = this.deps.state.cursor(stream.deviceId);
       let waiting = false;
       while (this.holding && !waiting && cursor < stream.lastSeq) {
         const page = await session.client.pull(stream.deviceId, cursor, this.deps.pageSize ?? 500);
-        if (!page.ok || page.value.length === 0) { break; }
+        if (!page.ok) { complete = false; break; }
+        if (page.value.length === 0) { break; }
         for (const record of page.value) {
           // A key not yet sealed for this device may arrive later; skipping now would lose the record for good.
           if (record.missingKey) { waiting = true; break; }
           const outcome = await this.applyRecord(stream.deviceId, record, session.creds.deviceId);
           // A transcript op that failed to apply is retried next cycle: skipping it would leave a hole for good.
-          if (outcome === 'failed') { waiting = true; break; }
+          if (outcome === 'failed') { waiting = true; complete = false; break; }
           this.counts[outcome]++;
           cursor = record.seq;
         }
         // The mirror only buffers until flushed; the cursor must never pass ops still in memory.
-        await this.deps.mirror?.flush();
+        try { await this.deps.mirror?.flush(stream.deviceId); } catch (err) {
+          console.error('[mar-code] sync: could not write the mirror of', stream.deviceId, err);
+          complete = false;
+          break;
+        }
         this.deps.state.setCursor(stream.deviceId, cursor);
       }
     }
-    void this.presence();
+    return await this.presence() && complete;
+  }
+
+  private async learnDevices(client: SyncClient): Promise<boolean> {
+    const devices = await client.devices();
+    if (!devices.ok) { return false; }
+    for (const d of devices.value) { this.restricted.set(d.deviceId, d.restrictedTo !== undefined); }
+    return true;
   }
 
   /** Files a command for the host that will run it. One too old, or of unknown age, is answered and never runs. */
@@ -248,10 +287,12 @@ export class SyncEngine {
     try {
       if (command.type === 'command-reply') {
         // What the command caused came first in this stream: it shows before the reply does.
-        await mirror.flush();
-        await mirror.applyReply(from, command);
+        await mirror.flush(from);
+        await mirror.applyReply(from, command, this.restricted.get(from));
         return 'applied';
       }
+      // Nobody runs what a sandbox asks for. Not filed at all: an older build on this machine might.
+      if (this.restricted.get(from)) { return 'skipped'; }
       if (ageMs !== undefined && ageMs <= COMMAND_TTL_MS) {
         await mirror.applyCommand({ from, seq, expiresAt: Date.now() + COMMAND_TTL_MS - ageMs, payload: command });
         return 'applied';
@@ -282,16 +323,17 @@ export class SyncEngine {
     }
     const memory = raw === undefined ? undefined : parseMemoryPayload(raw);
     if (memory) {
-      if (!this.deps.remote) { return 'skipped'; }
+      // Memory is put in front of new sessions, of any project: an agent in a sandbox must not write it.
+      if (!this.deps.remote || this.restricted.get(deviceId)) { return 'skipped'; }
       // A memory row is a cache: one that will not apply is dropped, as before.
       return this.deps.remote.apply(deviceId, memory).then(() => 'applied' as const, () => 'skipped' as const);
     }
     const move = raw === undefined ? undefined : parseMovePayload(raw);
     if (move && this.deps.mirror) {
       if ('newerFormat' in move) { this.deps.mirror.markNewerFormat(deviceId); return 'skipped'; }
-      if (move.type === 'move-request' && ageMs > MOVE_REQUEST_TTL_MS) { return 'skipped'; }
+      if (move.type === 'move-request' && (ageMs > MOVE_REQUEST_TTL_MS || (this.restricted.get(deviceId) && !move.offerId))) { return 'skipped'; }
       try {
-        await this.deps.mirror.applyMove(deviceId, move);
+        await this.deps.mirror.applyMove(deviceId, move, this.restricted.get(deviceId));
         return 'applied';
       } catch (err) {
         console.error('[mar-code] sync: could not mirror a move record', err);

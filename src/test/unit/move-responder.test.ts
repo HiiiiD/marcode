@@ -63,9 +63,11 @@ async function rig(
   const threads = new ThreadPublisher({ state, providers: new Map([['fake', provider]]), publishable: (id) => manager.publishableSession(id), excluded: [] });
   const mirrorRoot = path.join(home, 'mirror');
   const mirror = new SessionMirror(mirrorRoot);
+  await mirror.setDevices([{ deviceId: 'devB', name: 'PC-laptop', online: true, lastSeenAt: 1 }]);
+  await mirror.flush();
   const server = new FakeSyncServer();
   const client = async () => server.as('devA');
-  const holds = new MoveHolds({ manager, state, mirrorRoot, client, claimTimeoutMs, retryMs: 50 });
+  const holds = new MoveHolds({ manager, state, mirrorRoot, client, claimTimeoutMs, retryMs: 50, strandedAfterMs: 10 * 60_000 });
   const responder = new MoveResponder({
     manager, state, sessions, threads, holds, mirrorRoot, deviceName: 'PC-desk', pollMs: 20, client: client as never, ...(opts.offers ? { offers: opts.offers } : {}),
   });
@@ -79,7 +81,7 @@ async function rig(
   });
   const abort = (requestId: string) => mirror.applyMove('devB', { type: 'move-abort', v: 1, sessionId: session.state.id, requestId, reason: 'gave up' });
   const replies = () => state.peek(1000).map((r) => r.payload as MoveReplyPayload).filter((p) => p.type === 'move-reply');
-  return { repo, home, manager, provider, store, state, session, ask, abort, replies, server, holds, responder, mirrorRoot };
+  return { repo, home, manager, provider, store, state, session, ask, abort, replies, server, holds, responder, mirror, mirrorRoot };
 }
 
 suite('MoveResponder', function () {
@@ -281,7 +283,30 @@ suite('MoveResponder', function () {
     await r.ask({ code: 'always', offerId: 'open' });
     await until(() => r.replies().length === 2);
     assert.deepStrictEqual([r.replies()[1].ok, r.state.hold(r.session.state.id)?.offer], [true, true]);
-    assert.deepStrictEqual(seen, ['gone PC-desk is no longer handing this session off.', 'open turn', 'open code', 'open landing']);
+    assert.deepStrictEqual(seen, ['open turn', 'open code', 'open landing']);
+  });
+
+  test('a request that names an offer made for another device or session cannot fail that one', async () => {
+    const failed: string[] = [];
+    const offers: OfferBook = { expects: () => false, step: () => undefined, failed: (id) => { failed.push(id); } };
+    const r = await rig(undefined, undefined, { offers });
+    await r.ask({ code: 'always', offerId: 'somebody-elses' });
+    await until(() => r.replies().length === 1);
+    assert.deepStrictEqual([r.replies()[0].ok, failed], [false, []]);
+  });
+
+  test('a sandbox gets only the session it was offered', async () => {
+    const offers: OfferBook = { expects: (offerId) => offerId === 'open', step: () => undefined, failed: () => undefined };
+    const r = await rig(undefined, undefined, { offers });
+    const mirror = new SessionMirror(r.mirrorRoot);
+    await mirror.setDevices([{ deviceId: 'devB', name: 'box', online: true, lastSeenAt: 1, restricted: true }]);
+    await mirror.flush();
+    await r.ask();
+    await until(() => r.replies().length === 1);
+    assert.deepStrictEqual([reasonOf(r.replies()[0]), r.manager.isYielded(r.session.state.id)], ['A sandbox can only take a session it was handed.', false]);
+    await r.ask({ code: 'always', offerId: 'open' });
+    await until(() => r.replies().length === 2);
+    assert.strictEqual(r.replies()[1].ok, true);
   });
 
   test("one session's long turn does not hold up another's move", async () => {
@@ -351,6 +376,103 @@ suite('MoveResponder', function () {
     await holds.tick([]);
     await holds.settled();
     assert.deepStrictEqual([again.isForeign(id), holds.active()], [false, 0]);
+  });
+
+  suite('the new owner claimed and is gone before its copy arrived', () => {
+    const MIN = 60_000;
+    const gone = async (r: Awaited<ReturnType<typeof rig>>, lastSeenAt: number | undefined, online = false) => {
+      r.session.send('first');
+      await until(() => r.session.state.status === 'idle');
+      await r.ask();
+      await until(() => r.replies().length === 1);
+      const id = r.session.state.id;
+      await r.server.as('devB').claimOwner(id, { epoch: 1, expect: 0, baseRev: 0 });
+      await r.mirror.setOwners([...r.server.owners.values()]);
+      await r.mirror.setDevices(lastSeenAt === undefined ? [] : [{ deviceId: 'devB', name: 'PC-laptop', online, lastSeenAt }]);
+      await r.mirror.flush();
+      await r.holds.tick([]);
+      return id;
+    };
+
+    test('can be taken back, and is usable here again', async () => {
+      const r = await rig();
+      const id = await gone(r, Date.now() - 11 * MIN);
+      assert.deepStrictEqual(r.holds.stranded(id), { deviceName: 'PC-laptop', lastSeenAt: r.holds.stranded(id)?.lastSeenAt });
+      assert.strictEqual(r.manager.isForeign(id), true);
+      assert.deepStrictEqual(await r.holds.takeBackNow(id), { ok: true });
+      assert.deepStrictEqual([r.server.ownerOf(id), r.state.heldEpoch(id), r.state.hold(id), r.manager.isForeign(id), r.holds.stranded(id)], [['devA', 2], 2, undefined, false, undefined]);
+    });
+
+    test('a device that is no longer paired leaves it at once', async () => {
+      const r = await rig();
+      assert.deepStrictEqual(r.holds.stranded(await gone(r, undefined)), {});
+      const revoked = await rig();
+      const id = await gone(revoked, Date.now());
+      assert.strictEqual(revoked.holds.stranded(id), undefined);
+      await revoked.mirror.setDevices([{ deviceId: 'devB', name: 'PC-laptop', online: false, lastSeenAt: Date.now(), revoked: true }]);
+      await revoked.mirror.flush();
+      await revoked.holds.tick([]);
+      assert.deepStrictEqual(revoked.holds.stranded(id), {});
+    });
+
+    test('the other device keeps whatever it did meanwhile, however little of it this one saw', async () => {
+      const r = await rig();
+      const id = await gone(r, Date.now() - 11 * MIN);
+      assert.strictEqual(r.state.publishedRev(id) > 0, true);
+      assert.deepStrictEqual(await r.holds.takeBackNow(id), { ok: true });
+      assert.deepStrictEqual([...r.server.owners.values()].map((o) => o.baseRev), [0]);
+    });
+
+    test('not while its copy is just replacing this one', async () => {
+      const r = await rig();
+      const id = await gone(r, Date.now() - 11 * MIN);
+      const release = r.state.decide(id)!;
+      assert.deepStrictEqual(await r.holds.takeBackNow(id), { ok: false, error: 'It has just arrived from the other machine.' });
+      assert.deepStrictEqual(r.server.ownerOf(id), ['devB', 1]);
+      release();
+      r.server.down = true;
+      await r.holds.takeBackNow(id);
+      assert.strictEqual(r.state.decide(id), undefined, 'the claim may have been won, so nothing else may decide yet');
+      r.server.down = false;
+      await r.holds.tick([]);
+      assert.deepStrictEqual([r.server.ownerOf(id), r.manager.isForeign(id), typeof r.state.decide(id)], [['devA', 2], false, 'function']);
+    });
+
+    test('not while that device may still be sending it', async () => {
+      for (const [seen, online] of [[Date.now() - MIN, false], [Date.now() - 20 * MIN, true]] as const) {
+        const r = await rig();
+        const id = await gone(r, seen, online);
+        assert.strictEqual(r.holds.stranded(id), undefined);
+        assert.strictEqual((await r.holds.takeBackNow(id)).ok, false);
+        assert.deepStrictEqual(r.server.ownerOf(id), ['devB', 1]);
+      }
+    });
+
+    test('without the server it stays where it is, and an answer that got lost counts the next time', async () => {
+      const r = await rig();
+      const id = await gone(r, Date.now() - 11 * MIN);
+      r.server.down = true;
+      assert.deepStrictEqual(await r.holds.takeBackNow(id), { ok: false, error: 'The sync server cannot be reached.' });
+      assert.strictEqual(r.manager.isForeign(id), true);
+      r.server.down = false;
+      await r.server.as('devA').claimOwner(id, { epoch: 2, expect: 1, baseRev: 0 });
+      assert.deepStrictEqual(await r.holds.takeBackNow(id), { ok: true });
+      assert.deepStrictEqual([r.state.heldEpoch(id), r.manager.isForeign(id)], [2, false]);
+    });
+
+    test('a claim that won without an answer is noticed by itself', async () => {
+      const r = await rig(undefined, 1500);
+      const id = await gone(r, Date.now() - 11 * MIN);
+      assert.deepStrictEqual(r.server.ownerOf(id), ['devB', 1]);
+      // Long enough for its own try to take it back, which loses.
+      await new Promise((res) => setTimeout(res, 1700));
+      await r.holds.settled();
+      await r.server.as('devA').claimOwner(id, { epoch: 2, expect: 1, baseRev: 0 });
+      await r.mirror.setOwners([...r.server.owners.values()]);
+      await r.mirror.flush();
+      await until(() => !r.manager.isForeign(id));
+      assert.deepStrictEqual([r.state.heldEpoch(id), r.state.hold(id)], [2, undefined]);
+    });
   });
 
   test('the push-first reason names only what is there, in singular or plural', () => {

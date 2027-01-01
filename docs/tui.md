@@ -71,7 +71,7 @@ yarn build:tui:bin    # bin/marcode.exe (bin/marcode elsewhere): standalone, Bun
 | j / k, Enter, x | roster | move, focus, hide the session from the panes |
 | p | roster | pin or unpin the session (pinned sort first, shown with a star) |
 | m | roster | on another device's session: move it here (back into its folder if it was handed off from here), or take it over when its device has been offline long enough. ↑/↓ picks the checkout, Space stops the running turn there, Enter moves, Esc closes. On a session of this machine: hand it off to another one. ↑/↓ picks the machine, typing writes the message it continues with, Tab stops the running turn instead of waiting for it, Enter hands off |
-| Ctrl+X / Ctrl+R | a pane with a handoff strip | call the handoff off or dismiss its failure / try it again |
+| Ctrl+X / Ctrl+R | a pane with a handoff strip | call the handoff off or dismiss its failure / try it again, or take back a session whose new machine is gone |
 | / | roster | filter by title; Enter keeps the filter, Esc clears it |
 | Shift+D, then y / n | roster | delete the session after confirming; refused for a session owned by another host |
 | @ then Up / Down, Tab or Enter, Esc | composer | file mention popup: a pick inserts `@path`, and the file's content travels with the message |

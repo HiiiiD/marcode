@@ -37,7 +37,7 @@ function Slot({ sessionId, focused, onOpenPicker }: SlotProps) {
       return <QuestionPrompt key={slot.request.requestId} sessionId={sessionId} request={slot.request} focused={focused} />;
     case 'permission':
       return <ApprovalPrompt key={slot.request.requestId} sessionId={sessionId} request={slot.request} focused={focused} />;
-    case 'foreign': return <ForeignBanner text={slot.text} />;
+    case 'foreign': return <ForeignBanner text={slot.text} {...(slot.hint ? { hint: slot.hint } : {})} />;
     case 'composer':
       if (workerTarget?.paneId === sessionId) {
         return <WorkerMessageBar key={workerTarget.workerId} target={workerTarget} focused={focused} />;

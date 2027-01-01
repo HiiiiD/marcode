@@ -105,6 +105,16 @@ test('once the code is on its way there is no box and nothing to cancel', async 
   expect(of('dismiss-handoff')).toEqual([]);
 });
 
+test('one stranded at a machine that is gone can be taken back', async () => {
+  await app({ handoff: { deviceName: 'PC-desk', stranded: true, lastSeenAt: 1 } });
+  expect(m!.frame().split('PC-desk took this session').length).toBe(2);
+  expect(m!.frame()).toContain('Ctrl+R take back');
+  await m!.press('x', { ctrl: true });
+  expect(of('dismiss-handoff')).toEqual([]);
+  await m!.press('r', { ctrl: true });
+  expect(of('take-back-session')).toEqual([{ t: 'take-back-session', id: 's1' }]);
+});
+
 test('a failure offers another try', async () => {
   await app({ handoff: { deviceName: 'PC-desk', failed: 'PC-desk did not answer.' } });
   expect(m!.frame()).toContain('Not handed off. PC-desk did not answer.');

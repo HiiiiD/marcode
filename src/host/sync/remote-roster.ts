@@ -6,7 +6,10 @@ import type { MachineInfo } from '../../sync/machine-records';
 import type { PublishedState } from '../../sync/session-records';
 
 export interface RemoteRow { deviceId: string; state: PublishedState; projectId: string; relCwd: string; branch?: string; rev: number; gap?: true }
-export interface DevicePresence { deviceId: string; name: string; online: boolean; lastSeenAt: number; newerFormat?: true }
+export interface DevicePresence { deviceId: string; name: string; online: boolean; lastSeenAt: number; newerFormat?: true;
+  /** A sandbox: what it asks of this machine is refused. */
+  restricted?: true;
+  revoked?: true }
 
 /** One mirrored session as stored: ops may arrive before its meta, so everything but `rev` is optional. */
 export interface MirrorEntry { state?: PublishedState; projectId?: string; relCwd?: string; branch?: string; rev: number; gap?: true }
@@ -16,6 +19,11 @@ export const DEVICES_FILE = 'devices.json';
 export const OWNERS_FILE = 'owners.json';
 export const MACHINES_FILE = 'machines.json';
 export const INBOX_DIR = 'inbox';
+/**
+ * What sandboxes send is kept apart, under its sender's name: it can replace nobody else's message, and an older build
+ * on this machine, which would trust it, does not look here.
+ */
+export const SANDBOX_INBOX_DIR = 'inbox-sandbox';
 
 export interface InboxMessage { from: string; payload: MoveRequestPayload | MoveReplyPayload | MoveAbortPayload }
 
@@ -76,12 +84,24 @@ export async function readAttachments(root: string, deviceId: string, sessionId:
   return out;
 }
 
+/** Where a message is filed: the directory says whether its sender is a sandbox. */
+export function messageFile(root: string, dirs: { trusted: string; sandbox: string }, from: string, id: string, restricted: boolean): string {
+  return restricted ? path.join(root, dirs.sandbox, `${encodeURIComponent(from)}~${encodeURIComponent(id)}.json`) : path.join(root, dirs.trusted, `${encodeURIComponent(id)}.json`);
+}
+
+const INBOXES = { trusted: INBOX_DIR, sandbox: SANDBOX_INBOX_DIR };
+export const inboxFile = (root: string, from: string, requestId: string, kind: string, restricted: boolean): string =>
+  messageFile(root, INBOXES, from, requestId, restricted).replace(/\.json$/, `.${kind}.json`);
+
+async function filesIn(root: string, dirs: string[]): Promise<string[]> {
+  const lists = await Promise.all(dirs.map(async (dir) => (await fs.readdir(path.join(root, dir)).catch(() => [] as string[])).map((name) => path.join(root, dir, name))));
+  return lists.flat();
+}
+
 /** A message past its ten minutes is dropped here: a host opened days later must not act on it. */
 export async function readInbox(root: string): Promise<InboxMessage[]> {
-  const dir = path.join(root, INBOX_DIR);
   const out: InboxMessage[] = [];
-  for (const name of await fs.readdir(dir).catch(() => [] as string[])) {
-    const file = path.join(dir, name);
+  for (const file of await filesIn(root, [INBOX_DIR, SANDBOX_INBOX_DIR])) {
     const written = await fs.stat(file).then((s) => s.mtimeMs, () => undefined);
     if (written === undefined) { continue; }
     if (Date.now() - written > MOVE_REQUEST_TTL_MS) { await fs.rm(file, { force: true }).catch(() => { /* next read */ }); continue; }
@@ -91,11 +111,30 @@ export async function readInbox(root: string): Promise<InboxMessage[]> {
   return out;
 }
 
-export async function removeInbox(root: string, requestId: string, kinds: Array<'request' | 'reply' | 'abort'> = ['request', 'reply', 'abort']): Promise<void> {
-  const dir = path.join(root, INBOX_DIR);
+/** Only what `from` sent: another device naming the same request must not take its messages away. */
+export async function removeInbox(
+  root: string, from: string, requestId: string, kinds: Array<'request' | 'reply' | 'abort'> = ['request', 'reply', 'abort'],
+): Promise<void> {
   for (const kind of kinds) {
-    await fs.rm(path.join(dir, `${encodeURIComponent(requestId)}.${kind}.json`), { force: true });
+    await fs.rm(inboxFile(root, from, requestId, kind, true), { force: true });
+    await removeFrom(inboxFile(root, from, requestId, kind, false), from);
   }
+}
+
+export async function removeFrom(file: string, from: string): Promise<void> {
+  if ((await readJson<{ from?: string }>(file))?.from === from) { await fs.rm(file, { force: true }); }
+}
+
+/** `undefined` when there is no list to read, which says nothing about any device. */
+export const readDevices = async (root: string): Promise<DevicePresence[] | undefined> => {
+  const list = await readJson<DevicePresence[]>(path.join(root, DEVICES_FILE));
+  return Array.isArray(list) ? list : undefined;
+};
+
+/** What a device that asks for something is. One not listed yet may be a sandbox, so its request waits until it is. */
+export async function senderOf(root: string, deviceId: string): Promise<'trusted' | 'restricted' | 'unknown'> {
+  const device = (await readDevices(root))?.find((d) => d.deviceId === deviceId);
+  return device && !device.revoked ? (device.restricted ? 'restricted' : 'trusted') : 'unknown';
 }
 
 export async function readOwners(root: string): Promise<Map<string, OwnerRecord>> {
@@ -137,7 +176,7 @@ export async function readEntries(root: string, deviceId: string): Promise<Recor
  * file could not be read this time (`'*'` for the whole mirror): that says nothing about their sessions.
  */
 export async function readRemoteRoster(root: string): Promise<{ rows: RemoteRow[]; devices: DevicePresence[]; unreadable: string[] }> {
-  const devices = await readJson<DevicePresence[]>(path.join(root, DEVICES_FILE));
+  const devices = await readDevices(root) ?? [];
   const unreadable: string[] = [];
   const dirs = await fs.readdir(root, { withFileTypes: true }).catch((err: NodeJS.ErrnoException) => {
     if (err.code !== 'ENOENT') { unreadable.push('*'); }
@@ -157,5 +196,5 @@ export async function readRemoteRoster(root: string): Promise<{ rows: RemoteRow[
       });
     }
   }
-  return { rows, devices: Array.isArray(devices) ? devices : [], unreadable };
+  return { rows, devices, unreadable };
 }

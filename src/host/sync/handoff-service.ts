@@ -8,6 +8,7 @@ import type { SyncState } from '../../sync/sync-state';
 import { codePreview } from '../code/carry-check';
 import type { MachineSource } from '../machines/machine-source';
 import { readReplies, removeReply } from './command-inbox';
+import type { MoveHolds } from './move-holds';
 import type { OfferBook } from './move-responder';
 
 export interface HandoffDeps {
@@ -18,6 +19,7 @@ export interface HandoffDeps {
     providerOf(id: string): { displayName: string } | undefined;
   };
   state: SyncState;
+  holds: Pick<MoveHolds, 'stranded' | 'takeBackNow'>;
   machines: MachineSource;
   mirrorRoot: string;
   excluded: string[];
@@ -37,6 +39,8 @@ const NEEDS_UPDATE = 'The sync server needs an update before it can carry code.'
 /** Handing this host's sessions to another machine: the offer, how far it got, and what went wrong. */
 export class HandoffService implements OfferBook {
   private readonly offered = new Map<SessionId, Offered>();
+  private readonly notBack = new Map<SessionId, string>();
+  private readonly takingBack = new Set<SessionId>();
   private timer: NodeJS.Timeout | undefined;
   private polling = false;
 
@@ -51,6 +55,9 @@ export class HandoffService implements OfferBook {
   dispose(): void { if (this.timer) { clearInterval(this.timer); } }
 
   progress(id: SessionId): HandoffProgress | undefined {
+    const stranded = this.deps.holds.stranded(id);
+    if (!stranded) { this.notBack.delete(id); }
+    if (stranded) { const error = this.notBack.get(id); return { ...stranded, stranded: true, ...(error ? { error } : {}) }; }
     const o = this.offered.get(id);
     return o && (o.failed !== undefined ? { deviceName: o.deviceName, failed: o.failed } : { deviceName: o.deviceName, step: o.step });
   }
@@ -78,6 +85,7 @@ export class HandoffService implements OfferBook {
 
   private blocker(session: SessionState): string | undefined {
     const now = this.progress(session.id);
+    if (now && 'stranded' in now) { return 'Another machine still has this session. Take it back first.'; }
     if (now && 'step' in now) { return `This session is already being handed to ${now.deviceName}.`; }
     if (session.projectId === undefined) { return 'The session is not in a repository other machines can recognize.'; }
     if (!isShareableProject(session.projectId, this.deps.excluded)) { return 'This project is kept out of sync, so its sessions cannot leave this machine.'; }
@@ -89,7 +97,7 @@ export class HandoffService implements OfferBook {
   async handOff(id: SessionId, ask: { deviceId: string; prompt: string; cancelTurn: boolean }): Promise<void> {
     const session = this.deps.manager.publishableSession(id);
     const now = this.progress(id);
-    if (!session || (now && 'step' in now)) { return; }
+    if (!session || (now && !('failed' in now))) { return; }
     const offer: Offered = { offerId: randomBytes(16).toString('hex'), deviceId: ask.deviceId, deviceName: 'the other machine', prompt: ask.prompt, since: Date.now(), step: 'offer' };
     // Before anything is awaited, so a second click finds it.
     this.offered.set(id, offer);
@@ -129,6 +137,18 @@ export class HandoffService implements OfferBook {
     this.deps.changed();
   }
 
+  async takeBack(id: SessionId): Promise<void> {
+    if (this.takingBack.has(id)) { return; }
+    this.takingBack.add(id);
+    try {
+      const done = await this.deps.holds.takeBackNow(id);
+      if (done.ok) { this.notBack.delete(id); this.offered.delete(id); } else { this.notBack.set(id, done.error); }
+    } finally {
+      this.takingBack.delete(id);
+    }
+    this.deps.changed();
+  }
+
   expects(offerId: string, sessionId: SessionId, from: string): boolean {
     const o = this.offered.get(sessionId);
     return o !== undefined && o.offerId === offerId && o.deviceId === from && o.failed === undefined;
@@ -148,6 +168,7 @@ export class HandoffService implements OfferBook {
 
   /** The other machine did not take what was handed over, and the session is this one's again. */
   returned(hold: Hold, reason: string | undefined): void {
+    this.notBack.delete(hold.sessionId);
     const o = this.offered.get(hold.sessionId);
     if (o && hold.offer) { this.fail(hold.sessionId, o, reason ?? `${o.deviceName} did not take it over in time.`); }
   }
@@ -172,7 +193,7 @@ export class HandoffService implements OfferBook {
         if (!this.deps.manager.publishableSession(id) && !this.deps.manager.isYielded(id)) { this.offered.delete(id); this.deps.changed(); }
         if (o.step !== 'offer' || o.failed !== undefined) { continue; }
         const reply = (await readReplies(this.deps.mirrorRoot)).find((r) => r.payload.commandId === o.offerId && r.from === o.deviceId)?.payload;
-        if (reply) { await removeReply(this.deps.mirrorRoot, reply.commandId).catch(() => { /* expires by itself */ }); }
+        if (reply) { await removeReply(this.deps.mirrorRoot, o.deviceId, reply.commandId).catch(() => { /* expires by itself */ }); }
         if (reply && !reply.ok) { this.fail(id, o, reply.reason); }
         else if (Date.now() - o.since > (this.deps.offerMs ?? 3 * 60_000)) { this.fail(id, o, `${o.deviceName} did not answer.`); }
       }

@@ -42,13 +42,16 @@ export function wireMoves(deps: {
     const current = await readCredentials(deps.home);
     return current && new SyncClient(current, { ...(timeoutMs !== undefined ? { timeoutMs } : {}) });
   };
-  const holds = new MoveHolds({ manager, state: stores.state, mirrorRoot: stores.mirrorRoot, client, returned: (hold, reason) => { handoffs.returned(hold, reason); } });
+  const holds = new MoveHolds({
+    manager, state: stores.state, mirrorRoot: stores.mirrorRoot, client, strandedAfterMs: deps.takeOverAfterMinutes * 60_000,
+    changed: () => { manager.announce(); }, returned: (hold, reason) => { handoffs.returned(hold, reason); },
+  });
   const push = async (record: { recordId: string; payload: unknown }) => {
     const server = await client(10_000);
     return server ? server.pushRecords([record]) : { ok: false as const, error: 'This device left sync.', refused: true as const };
   };
   const handoffs = new HandoffService({
-    manager, state: stores.state, machines: new PairedDevices(stores.mirrorRoot), mirrorRoot: stores.mirrorRoot, excluded: deps.excluded, push,
+    manager, state: stores.state, holds, machines: new PairedDevices(stores.mirrorRoot), mirrorRoot: stores.mirrorRoot, excluded: deps.excluded, push,
     hasBlobs: async () => (await client(5_000))?.hasBlobs() ?? { ok: false, error: 'this device left sync' },
     changed: () => { manager.announce(); }, ...(deps.pollMs !== undefined ? { pollMs: deps.pollMs } : {}),
   });

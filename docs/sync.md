@@ -129,6 +129,8 @@ The other machine has to be on, [accept work](#reach-a-pc-while-marcode-is-close
 
 If the session is in the middle of a turn, the handoff waits for it to end, or stops it if you ask. The pane shows how far it got. Until the other machine starts on it you can call it off, and if anything goes wrong the session stays here, usable, with the reason and your message kept for another try. Once it says **You can close this computer**, you can.
 
+If the other machine takes the session and then disappears before its work arrives here, the pane says so and offers **Take back** once that machine has been offline for `sync.takeOverAfterMinutes`, or at once when it is no longer paired. The session continues here from where it left. Should that machine come back, what it did in the meantime stays there as a separate session.
+
 The pane stays where it was. It follows the session live, you can [message it](#working-with-another-devices-session), and it gets the finished mark when the other machine is done. A session handed to this machine does not open a pane here; you find it in History and in the roster. While this machine has handed-over work running, its background process stays up until that work ends.
 
 ### Moving it back

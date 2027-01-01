@@ -1,3 +1,4 @@
+import { isSafeId } from './safe-id';
 import type { SessionDigest } from '../memory/digest';
 import { FETCH_WINDOW } from '../memory/fts/fts-memory-store';
 import type { SessionRecord } from '../memory/types';
@@ -41,7 +42,7 @@ function isDigest(v: unknown): v is SessionDigest {
 }
 
 export function parseMemoryPayload(value: unknown): MemoryPayload | undefined {
-  if (!isRecord(value) || typeof value.sessionId !== 'string' || value.sessionId === '') { return undefined; }
+  if (!isRecord(value) || !isSafeId(value.sessionId)) { return undefined; }
   if (value.type === 'memory-withdraw') { return { type: 'memory-withdraw', sessionId: value.sessionId }; }
   if (value.type !== 'memory') { return undefined; }
   const ok = typeof value.projectId === 'string' && typeof value.relCwd === 'string' && typeof value.providerId === 'string'

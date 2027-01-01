@@ -2646,7 +2646,11 @@ export class SessionManager implements SessionSink {
         Object.assign(mine, d);
       }
       for (const id of drop) { await this.hide(id); this.meta.delete(id); }
-      for (const c of ceded) { await this.cede(c, this.remote); }
+      for (const c of ceded) {
+        const release = this.remote.decide(c);
+        if (!release) { continue; }
+        try { await this.cede(c, this.remote); } finally { release(); }
+      }
       if (adopt.length + update.length + drop.length + ceded.length > 0) { this.emit({ t: 'sessions-changed', sessions: this.summaries() }); }
     } catch (err) {
       console.error('[mar-code] remote roster sync failed', err);

@@ -6,7 +6,7 @@ import {
   admissionTag, decryptChunk, decryptRecord, encryptChunk, encryptRecord, epochTag, generateDeviceKeys, generateSyncKey, unwrapWithSecret, wrapWithSecret,
 } from './crypto';
 import { readEvents } from './event-stream';
-import { isUnreachable, request, type Reply } from './http';
+import { CLIENT_LEVEL, isUnreachable, request, type Reply } from './http';
 import { acceptEpochs, GENESIS_TAG, isAdmitted, newestKey, trySeal, type SyncKey } from './keyring';
 import { ownerKey } from './owner-key';
 import { decodePairingCode, encodePairingCode } from './pairing-code';
@@ -121,8 +121,15 @@ export class SyncClient {
     return request(this.doFetch, this.creds.server, method, route, { body, token: this.creds.token, timeoutMs: this.timeoutMs });
   }
 
-  createPairing(): Promise<Result<{ code: string; expiresAt: number }>> {
+  /** `onlySession`: for a sandbox, which may claim that one session and let nobody else in. */
+  createPairing(opts: { onlySession?: string } = {}): Promise<Result<{ code: string; expiresAt: number }>> {
     return guarded(async () => {
+      if (opts.onlySession !== undefined) {
+        const can = await this.canRestrict();
+        if (!can.ok) { return can; }
+        // An older server would ignore the limit and pair a device that may do everything.
+        if (!can.value) { return { ok: false, error: 'Update the sync server first: it cannot limit a device to one session yet.' }; }
+      }
       const refreshed = await this.refreshKeys();
       if (!refreshed.ok) { return refreshed; }
       const pairingId = randomBytes(8);
@@ -131,6 +138,7 @@ export class SyncClient {
         pairingId: pairingId.toString('hex'),
         wrapped: wrapWithSecret(Buffer.from(JSON.stringify({ syncKeys: this.creds.syncKeys })), secret),
         ttlSec: PAIRING_TTL_SEC,
+        ...(opts.onlySession !== undefined ? { onlySession: ownerKey(this.creds, opts.onlySession) } : {}),
       });
       return asResult(reply, () => ({ code: encodePairingCode(pairingId, secret), expiresAt: Date.now() + PAIRING_TTL_SEC * 1000 }));
     });
@@ -169,6 +177,7 @@ export class SyncClient {
         const { epoch, key } = newestKey(this.creds.syncKeys);
         await this.call('PUT', '/v1/devices/me/admission', { epoch, tag: admissionTag(key, self.deviceId, self.publicKey) });
       }
+      if (self?.restrictedTo !== undefined) { return { ok: true, value: 0 }; }
       const admitted = devices.value.filter((d) => d.revokedAt === undefined && isAdmitted(d, this.creds.syncKeys, this.creds.deviceId));
       let added = 0;
       for (const { epoch, key } of this.creds.syncKeys) {
@@ -311,6 +320,11 @@ export class SyncClient {
     }
   }
 
+  /** Whether this server can hold a sandbox to its one session. */
+  async canRestrict(): Promise<Result<boolean>> {
+    return asResult(await this.call('GET', '/v1/info'), (json) => json.restricted === true);
+  }
+
   /** Whether this server keeps blobs: one from before them has nowhere to put unpushed work. */
   async hasBlobs(): Promise<Result<boolean>> {
     return asResult(await this.call('GET', '/v1/info'), (json) => json.blobs === true);
@@ -400,7 +414,7 @@ export class SyncClient {
         try {
           alive();
           const res = await this.doFetch(`${this.creds.server}/v1/events`, {
-            headers: { authorization: `Bearer ${this.creds.token}` }, signal: current.signal,
+            headers: { ...CLIENT_LEVEL, authorization: `Bearer ${this.creds.token}` }, signal: current.signal,
           });
           if (res.status === 401) { onEvent({ type: 'connection', state: 'revoked' }); return; }
           if (res.ok && res.body) {

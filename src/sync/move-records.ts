@@ -1,3 +1,4 @@
+import { isSafeId, isSafeName } from './safe-id';
 import { type BlobRef, isBlobRef } from './blobs';
 
 export const CHUNK_BYTES = 256 * 1024;
@@ -66,23 +67,23 @@ const isCode = (v: unknown): boolean => isRecord(v) && isSha(v.head) && isSha(v.
   && (v.branch === undefined || isBranch(v.branch)) && (v.left === undefined || (Array.isArray(v.left) && v.left.every(str)));
 
 export function parseMovePayload(value: unknown): MovePayload | { newerFormat: true } | undefined {
-  if (!isRecord(value) || typeof value.type !== 'string' || !TYPES.has(value.type) || !str(value.sessionId)) { return undefined; }
+  if (!isRecord(value) || typeof value.type !== 'string' || !TYPES.has(value.type) || !isSafeId(value.sessionId)) { return undefined; }
   if (value.v !== 1) { return typeof value.v === 'number' && value.v > 1 ? { newerFormat: true } : undefined; }
   const chunk = int(value.generation) && int(value.offset) && int(value.total) && typeof value.data === 'string';
   switch (value.type) {
     case 'move-request':
-      return str(value.requestId) && str(value.to) && typeof value.cancelTurn === 'boolean'
+      return isSafeId(value.requestId) && str(value.to) && typeof value.cancelTurn === 'boolean'
         && (value.code === undefined || value.code === 'if-needed' || value.code === 'always') && (value.offerId === undefined || str(value.offerId))
         ? value as MoveRequestPayload : undefined;
     case 'move-abort':
-      return str(value.requestId) && typeof value.reason === 'string' ? value as MoveAbortPayload : undefined;
+      return isSafeId(value.requestId) && typeof value.reason === 'string' ? value as MoveAbortPayload : undefined;
     case 'move-reply':
-      if (!str(value.requestId)) { return undefined; }
+      if (!isSafeId(value.requestId)) { return undefined; }
       if (value.ok === true) { return int(value.lastRev) && (value.epoch === undefined || int(value.epoch)) && (value.code === undefined || isCode(value.code)) ? value as MoveReplyPayload : undefined; }
       return value.ok === false && typeof value.reason === 'string' ? value as MoveReplyPayload : undefined;
     case 'thread-chunk':
-      return chunk && str(value.providerId) && str(value.name) ? value as unknown as ThreadChunkPayload : undefined;
+      return chunk && str(value.providerId) && isSafeName(value.name) ? value as unknown as ThreadChunkPayload : undefined;
     default:
-      return chunk && str(value.attachmentId) && str(value.name) && typeof value.mime === 'string' ? value as unknown as AttachmentChunkPayload : undefined;
+      return chunk && isSafeName(value.attachmentId) && str(value.name) && typeof value.mime === 'string' ? value as unknown as AttachmentChunkPayload : undefined;
   }
 }

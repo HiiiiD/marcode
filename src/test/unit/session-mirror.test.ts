@@ -27,6 +27,35 @@ async function rig() {
 }
 
 suite('SessionMirror', () => {
+  test('a device whose files cannot be written holds up no other', async () => {
+    const r = await rig();
+    await r.mirror.apply('devA', meta);
+    await r.mirror.apply('devA', ops(1, ['append', item('a')]));
+    await r.mirror.apply('devB', meta);
+    await r.mirror.apply('devB', ops(1, ['append', item('a')]));
+    await fs.rm(mirrorStoreDir(r.root, 'devB'), { recursive: true, force: true });
+    await fs.mkdir(r.root, { recursive: true });
+    await fs.writeFile(mirrorStoreDir(r.root, 'devB'), 'in the way');
+    await r.mirror.setDevices([{ deviceId: 'devA', name: 'desk', online: true, lastSeenAt: 1 }]);
+    await r.mirror.flush('devA');
+    const roster = await readRemoteRoster(r.root);
+    assert.deepStrictEqual([roster.rows.map((x) => [x.deviceId, x.rev]), roster.devices.map((d) => d.name)], [[['devA', 1]], ['desk']]);
+    await assert.rejects(r.mirror.flush('devB'));
+    await fs.rm(mirrorStoreDir(r.root, 'devB'));
+    await r.mirror.flush('devB');
+  });
+
+  test('what a sandbox sends stands beside another device’s message, not in place of it', async () => {
+    const r = await rig();
+    const reply = { type: 'move-reply', v: 1, sessionId: 's1', requestId: 'q1', ok: true, lastRev: 3 } as const;
+    await r.mirror.applyMove('devA', reply);
+    await r.mirror.applyMove('box', { ...reply, ok: false, reason: 'no' } as never, true);
+    assert.deepStrictEqual((await readInbox(r.root)).map((m) => m.from).sort(), ['box', 'devA']);
+    assert.deepStrictEqual(await fs.readdir(path.join(r.root, 'inbox')), ['q1.reply.json'], 'an older build reads only this folder');
+    await removeInbox(r.root, 'box', 'q1');
+    assert.deepStrictEqual((await readInbox(r.root)).map((m) => m.from), ['devA']);
+  });
+
   test('meta and ops become a roster row and a transcript a plain store can read', async () => {
     const r = await rig();
     await r.mirror.apply('devA', meta);
@@ -187,9 +216,11 @@ suite('SessionMirror', () => {
     await r.mirror.applyMove('devB', { type: 'move-abort', v: 1, sessionId: 's1', requestId: 'q1', reason: 'gave up' });
     const inbox = await readInbox(r.root);
     assert.deepStrictEqual(inbox.map((m) => [m.from, m.payload.type]).sort(), [['devA', 'move-reply'], ['devB', 'move-abort'], ['devB', 'move-request']]);
-    await removeInbox(r.root, 'q1', ['request', 'reply']);
+    await removeInbox(r.root, 'devB', 'q1', ['request', 'reply']);
+    assert.deepStrictEqual((await readInbox(r.root)).map((m) => m.payload.type).sort(), ['move-abort', 'move-reply'], 'only what that device sent');
+    await removeInbox(r.root, 'devA', 'q1');
     assert.deepStrictEqual((await readInbox(r.root)).map((m) => m.payload.type), ['move-abort']);
-    await removeInbox(r.root, 'q1');
+    await removeInbox(r.root, 'devB', 'q1');
     assert.deepStrictEqual(await readInbox(r.root), []);
   });
 

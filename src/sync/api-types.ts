@@ -9,6 +9,8 @@ export interface DeviceRow {
   online?: boolean;
   /** An HMAC by a key holder over this row's id and public key; devices only ever seal keys to admitted rows. */
   admission?: { epoch: number; tag: string };
+  /** The owner key of the one session it may claim: a sandbox, whose commands nobody runs. */
+  restrictedTo?: string;
 }
 
 /** A record as a device pushes it: `recordId` is random per record, so a retried push is stored once. */

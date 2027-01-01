@@ -26,7 +26,7 @@ function reachOf(device: DevicePresence | undefined, machine: MachineInfo | unde
 }
 
 /** A local session another device now owns. `fork`: this device holds content the new owner never got. `becomes`: it was handed off, and stays as this row. */
-export interface Ceded { id: SessionId; fork: boolean; becomes?: SessionState }
+export interface Ceded { id: SessionId; epoch: number; fork: boolean; becomes?: SessionState }
 
 const changed = (mine: SessionState, next: SessionState): boolean =>
   CLEARED_REMOTELY.some((k) => mine[k] !== undefined && next[k] === undefined) || JSON.stringify(mine) !== JSON.stringify({ ...mine, ...next });
@@ -43,7 +43,7 @@ export class RemoteSessions {
       readRemoteRoster(this.deps.root), readMachines(this.deps.root), this.deps.windowProjects(), this.deps.owners ? readOwners(this.deps.root) : Promise.resolve(new Map()),
     ]);
     const ownerOf = (id: string) => { const k = this.deps.owners?.key(id); return k ? owners.get(k) : undefined; };
-    const rows = this.ownersCopies(all, ownerOf);
+    const rows = this.ownersCopies(all, ownerOf, new Set(devices.filter((d) => d.restricted).map((d) => d.deviceId)));
     const ceded: Ceded[] = [];
     const marks = this.deps.handedOff?.marks() ?? new Map<SessionId, never>();
     const self = this.deps.owners?.self.deviceId;
@@ -60,7 +60,7 @@ export class RemoteSessions {
       if (hold && !all.some((r) => r.deviceId === record.deviceId && r.state.id === s.id && r.rev > 0)) { continue; }
       // Before anything here goes: from now on this is what says the session was ours.
       if (hold?.offer && this.deps.handedOff) { marks.set(s.id, this.deps.handedOff.mark(hold, s.turnEndedAt)); }
-      ceded.push({ id: s.id, fork: sync.publishedRev(s.id) > record.baseRev || sync.hasOutboxOps(s.id) });
+      ceded.push({ id: s.id, epoch: record.epoch, fork: sync.publishedRev(s.id) > record.baseRev || sync.hasOutboxOps(s.id) });
     }
     // A file that could not be read this time says nothing about that device's sessions: keep them.
     const unsure = (deviceId: string): boolean => unreadable.includes('*') || unreadable.includes(deviceId);
@@ -100,8 +100,8 @@ export class RemoteSessions {
     return { adopt, update, drop, ceded };
   }
 
-  /** One row per session: when two devices' streams both carry it (a move), the owner's copy. */
-  private ownersCopies(rows: RemoteRow[], ownerOf: (id: string) => { deviceId: string } | undefined): RemoteRow[] {
+  /** One row per session: when two devices' streams both carry it (a move), the owner's copy. A sandbox's never stands in for another device's. */
+  private ownersCopies(rows: RemoteRow[], ownerOf: (id: string) => { deviceId: string } | undefined, restricted: Set<string>): RemoteRow[] {
     const byId = new Map<string, RemoteRow[]>();
     for (const row of rows) {
       if (row.deviceId === this.deps.owners?.self.deviceId) { continue; }
@@ -109,8 +109,15 @@ export class RemoteSessions {
     }
     return [...byId.values()].map((copies) => {
       const owner = ownerOf(copies[0].state.id)?.deviceId;
-      return copies.find((c) => c.deviceId === owner) ?? copies.reduce((a, b) => (b.state.updatedAt > a.state.updatedAt ? b : a));
+      const trusted = copies.filter((c) => !restricted.has(c.deviceId));
+      return copies.find((c) => c.deviceId === owner) ?? (trusted.length > 0 ? trusted : copies).reduce((a, b) => (b.state.updatedAt > a.state.updatedAt ? b : a));
     });
+  }
+
+  /** Asked right before giving one up: the user may have taken it back since, or be doing so. Undefined then. */
+  decide({ id, epoch }: Ceded): (() => void) | undefined {
+    const sync = this.deps.owners?.sync;
+    return sync && epoch > sync.heldEpoch(id) ? sync.decide(id) : undefined;
   }
 
   dropOutbox(id: SessionId): void {

@@ -24,6 +24,7 @@ function describeInbound(m: WebviewToHost): string {
     case 'request-handoff-panel': return 'request-handoff-panel';
     case 'hand-off': return 'hand-off';
     case 'dismiss-handoff': return 'dismiss-handoff';
+    case 'take-back-session': return 'take-back-session';
     case 'retry-command': return 'retry-command';
     case 'discard-command': return 'discard-command';
     case 'set-effort': return 'set-effort';

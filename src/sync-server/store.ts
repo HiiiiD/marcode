@@ -9,13 +9,14 @@ const SCHEMA = 1;
 
 interface DeviceDbRow {
   deviceId: string; name: string; publicKey: string; createdAt: number; lastSeenAt: number; revokedAt: number | null;
-  admissionEpoch: number | null; admissionTag: string | null;
+  admissionEpoch: number | null; admissionTag: string | null; restrictedTo: string | null;
 }
 
 const toDevice = (r: DeviceDbRow): DeviceRow => ({
   deviceId: r.deviceId, name: r.name, publicKey: r.publicKey, createdAt: r.createdAt, lastSeenAt: r.lastSeenAt,
   ...(r.revokedAt !== null ? { revokedAt: r.revokedAt } : {}),
   ...(r.admissionEpoch !== null && r.admissionTag !== null ? { admission: { epoch: r.admissionEpoch, tag: r.admissionTag } } : {}),
+  ...(r.restrictedTo !== null ? { restrictedTo: r.restrictedTo } : {}),
 });
 
 /** Everything the server keeps. It holds only opaque blobs: no plaintext, key or pairing secret ever arrives. */
@@ -54,7 +55,16 @@ export class SyncStore {
       );
       PRAGMA user_version = ${SCHEMA};
     `);
+    this.addColumn('devices', 'restrictedTo', 'TEXT');
+    // Set by its first claim: what it gave away since is no longer its to claim.
+    this.addColumn('devices', 'claimed', 'INTEGER');
+    this.addColumn('pairings', 'restrictedTo', 'TEXT');
     this.sweepBlobs();
+  }
+
+  private addColumn(table: string, name: string, type: string): void {
+    const known = this.db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>;
+    if (!known.some((c) => c.name === name)) { this.db.exec(`ALTER TABLE ${table} ADD COLUMN ${name} ${type}`); }
   }
 
   private tx<T>(work: () => T): T {
@@ -88,12 +98,12 @@ export class SyncStore {
     return this.db.prepare('SELECT 1 AS one FROM devices LIMIT 1').get() !== undefined;
   }
 
-  addDevice(name: string, publicKey: string, tokenHash: string): DeviceRow {
+  addDevice(name: string, publicKey: string, tokenHash: string, restrictedTo?: string): DeviceRow {
     const at = this.now();
     const deviceId = randomUUID();
-    this.db.prepare('INSERT INTO devices (deviceId, name, publicKey, tokenHash, createdAt, lastSeenAt) VALUES (?, ?, ?, ?, ?, ?)')
-      .run(deviceId, name, publicKey, tokenHash, at, at);
-    return { deviceId, name, publicKey, createdAt: at, lastSeenAt: at };
+    this.db.prepare('INSERT INTO devices (deviceId, name, publicKey, tokenHash, createdAt, lastSeenAt, restrictedTo) VALUES (?, ?, ?, ?, ?, ?, ?)')
+      .run(deviceId, name, publicKey, tokenHash, at, at, restrictedTo ?? null);
+    return { deviceId, name, publicKey, createdAt: at, lastSeenAt: at, ...(restrictedTo !== undefined ? { restrictedTo } : {}) };
   }
 
   deviceByTokenHash(tokenHash: string): DeviceRow | undefined {
@@ -113,11 +123,16 @@ export class SyncStore {
   }
 
   /** Compare-and-swap: the stored epoch (0 when absent) must equal `expect`. */
-  claimOwner(key: string, deviceId: string, claim: { epoch: number; expect: number; baseRev: number }): { ok: true; record: OwnerRecord } | { ok: false; record: OwnerRecord } {
+  claimOwner(key: string, deviceId: string, claim: { epoch: number; expect: number; baseRev: number }): { ok: true; record: OwnerRecord } | { ok: false; record: OwnerRecord } | 'not-yours' {
     return this.tx(() => {
       const current = this.db.prepare('SELECT key, deviceId, epoch, baseRev, updatedAt FROM owners WHERE key = ?').get(key) as OwnerRecord | undefined;
       if ((current?.epoch ?? 0) !== claim.expect) {
         return { ok: false as const, record: current ?? { key, deviceId: '', epoch: 0, baseRev: 0, updatedAt: 0 } };
+      }
+      const device = this.db.prepare('SELECT restrictedTo, claimed FROM devices WHERE deviceId = ?').get(deviceId) as { restrictedTo: string | null; claimed: number | null } | undefined;
+      if (device && device.restrictedTo !== null) {
+        if (device.restrictedTo !== key || (device.claimed !== null && current?.deviceId !== deviceId)) { return 'not-yours' as const; }
+        this.db.prepare('UPDATE devices SET claimed = 1 WHERE deviceId = ?').run(deviceId);
       }
       const record: OwnerRecord = { key, deviceId, epoch: claim.epoch, baseRev: claim.baseRev, updatedAt: this.now() };
       this.db.prepare('INSERT INTO owners (key, deviceId, epoch, baseRev, updatedAt) VALUES (?, ?, ?, ?, ?) ON CONFLICT(key) DO UPDATE SET deviceId = excluded.deviceId, epoch = excluded.epoch, baseRev = excluded.baseRev, updatedAt = excluded.updatedAt')
@@ -143,19 +158,19 @@ export class SyncStore {
       .run(epoch, tag, deviceId);
   }
 
-  createPairing(pairingId: string, by: string, wrapped: string, expiresAt: number): void {
-    this.db.prepare('INSERT INTO pairings (pairingId, byDevice, wrapped, expiresAt) VALUES (?, ?, ?, ?)')
-      .run(pairingId, by, wrapped, expiresAt);
+  createPairing(pairingId: string, by: string, wrapped: string, expiresAt: number, restrictedTo?: string): void {
+    this.db.prepare('INSERT INTO pairings (pairingId, byDevice, wrapped, expiresAt, restrictedTo) VALUES (?, ?, ?, ?, ?)')
+      .run(pairingId, by, wrapped, expiresAt, restrictedTo ?? null);
   }
 
-  claimPairing(pairingId: string): { wrapped: string } | 'gone' {
+  claimPairing(pairingId: string): { wrapped: string; restrictedTo?: string } | 'gone' {
     return this.tx(() => {
-      const row = this.db.prepare(`SELECT p.wrapped, p.expiresAt, p.claimedAt, d.revokedAt FROM pairings p
+      const row = this.db.prepare(`SELECT p.wrapped, p.expiresAt, p.claimedAt, p.restrictedTo, d.revokedAt FROM pairings p
         JOIN devices d ON d.deviceId = p.byDevice WHERE p.pairingId = ?`).get(pairingId) as
-        { wrapped: string; expiresAt: number; claimedAt: number | null; revokedAt: number | null } | undefined;
+        { wrapped: string; expiresAt: number; claimedAt: number | null; restrictedTo: string | null; revokedAt: number | null } | undefined;
       if (!row || row.claimedAt !== null || row.revokedAt !== null || row.expiresAt < this.now()) { return 'gone' as const; }
       this.db.prepare('UPDATE pairings SET claimedAt = ? WHERE pairingId = ?').run(this.now(), pairingId);
-      return { wrapped: row.wrapped };
+      return { wrapped: row.wrapped, ...(row.restrictedTo !== null ? { restrictedTo: row.restrictedTo } : {}) };
     });
   }
 
@@ -246,8 +261,12 @@ export class SyncStore {
     return row && Buffer.from(row.bytes);
   }
 
-  deleteBlob(blobId: string): void {
+  /** `by`: only when that device uploaded it. */
+  deleteBlob(blobId: string, by?: string): boolean {
+    const row = this.db.prepare('SELECT deviceId FROM blobs WHERE blobId = ? LIMIT 1').get(blobId) as { deviceId: string } | undefined;
+    if (row && by !== undefined && row.deviceId !== by) { return false; }
     this.db.prepare('DELETE FROM blobs WHERE blobId = ?').run(blobId);
+    return true;
   }
 
   close(): void {

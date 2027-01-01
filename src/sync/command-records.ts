@@ -1,3 +1,4 @@
+import { isSafeId } from './safe-id';
 import type { EffortLevel, PermissionMode, QuestionAnswers, ToolDecision } from '../providers/types';
 
 export const COMMAND_TTL_MS = 10 * 60_000;
@@ -52,7 +53,7 @@ function knownBody(body: unknown): body is CommandBody {
 export function parseCommandPayload(value: unknown): CommandPayload | CommandReplyPayload | { newerFormat: true } | undefined {
   if (!isRecord(value) || (value.type !== 'command' && value.type !== 'command-reply')) { return undefined; }
   if (value.v !== 1) { return typeof value.v === 'number' && value.v > 1 ? { newerFormat: true } : undefined; }
-  if (!str(value.commandId) || !str(value.to) || !str(value.sessionId)) { return undefined; }
+  if (!isSafeId(value.commandId) || !str(value.to) || !isSafeId(value.sessionId)) { return undefined; }
   if (value.type === 'command') {
     // Kept, not dropped: whoever asked gets told to update this device instead of waiting for nothing.
     return { ...value, body: knownBody(value.body) ? value.body : { kind: 'unknown' } } as CommandPayload;

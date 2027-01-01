@@ -168,7 +168,7 @@ export class CommandSender {
         // Only the device it was sent to can answer it.
         const reply = replies.find((r) => r.payload.commandId === entry.commandId && r.from === entry.to)?.payload;
         if (reply) {
-          await removeReply(this.deps.mirrorRoot, reply.commandId).catch(() => { /* expires by itself */ });
+          await removeReply(this.deps.mirrorRoot, entry.to, reply.commandId).catch(() => { /* expires by itself */ });
           entry.answered = true;
           if (reply.ok) { this.drop(entry); } else { this.settle(entry, reply.uncertain ? 'unsure' : 'failed', reply.reason); }
         } else if (entry.state === 'sending' && this.now() - entry.pushedAt! > (this.deps.replyMs ?? 45_000)) {
