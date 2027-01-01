@@ -44,6 +44,8 @@ export class MoveHolds {
   /** Lost: the owner record says so, and the roster sync gives the session up. */
   private readonly lost = new Set<string>();
   private strandedNow = new Map<SessionId, Stranded>();
+  /** Claims for a stranded session that got no answer: won or not, so its copy must not replace this one yet. */
+  private readonly unsure = new Map<SessionId, { expect: number; release: () => void }>();
 
   constructor(private readonly deps: MoveHoldsDeps) {}
 
@@ -65,6 +67,7 @@ export class MoveHolds {
   async tick(inbox: InboxMessage[]): Promise<void> {
     await this.resume();
     await this.findStranded();
+    await this.settleUnsure();
     const now = Date.now();
     for (const hold of this.mine()) {
       const id = hold.sessionId;
@@ -96,12 +99,12 @@ export class MoveHolds {
           continue;
         }
         const device = devices.find((d) => d.deviceId === record.deviceId);
-        if (device && (device.online || Date.now() - device.lastSeenAt < (this.deps.strandedAfterMs ?? 10 * 60_000))) { continue; }
+        if (device && !device.revoked && (device.online || Date.now() - device.lastSeenAt < (this.deps.strandedAfterMs ?? 10 * 60_000))) { continue; }
         const entries = await readEntries(this.deps.mirrorRoot, record.deviceId);
         const copy = entries?.[hold.sessionId];
         // Its copy is here: the roster sync makes this the other device's row, which has its own take over.
         if (!entries || (copy?.state && copy.rev > 0)) { continue; }
-        found.set(hold.sessionId, device ? { deviceName: device.name, lastSeenAt: device.lastSeenAt } : {});
+        found.set(hold.sessionId, device && !device.revoked ? { deviceName: device.name, lastSeenAt: device.lastSeenAt } : {});
       }
     }
     for (const id of found.keys()) { if (!this.deps.state.hold(id)) { found.delete(id); } }
@@ -114,6 +117,11 @@ export class MoveHolds {
   async takeBackNow(id: SessionId): Promise<{ ok: true } | { ok: false; error: string }> {
     const running = this.asking.get(id);
     if (running) { await running; }
+    if (this.unsure.has(id)) {
+      await this.settleUnsure();
+      if (this.unsure.has(id)) { return { ok: false, error: UNREACHABLE }; }
+      if (!this.deps.state.hold(id)) { return { ok: true }; }
+    }
     const hold = this.deps.state.hold(id);
     if (!hold || !this.strandedNow.has(id)) { return { ok: false, error: 'It is not stranded any more.' }; }
     let error: string | undefined;
@@ -129,11 +137,40 @@ export class MoveHolds {
     const client = await this.deps.client();
     const record = client && (await readOwners(this.deps.mirrorRoot)).get(ownerKey(client.credentials, id));
     if (!record) { return UNREACHABLE; }
-    const claim = await claimOrConfirm(client, id, { expect: record.epoch, baseRev: this.deps.state.publishedRev(id) });
-    if (claim === 'unknown') { return UNREACHABLE; }
-    if (claim !== 'won') { return 'Another machine has just taken it.'; }
-    await this.ours(hold, record.epoch + 1);
-    return undefined;
+    const release = this.deps.state.decide(id);
+    if (!release) { return 'It has just arrived from the other machine.'; }
+    try {
+      const claim = await this.claimBack(client, id, record.epoch);
+      if (claim === 'unknown') { this.unsure.set(id, { expect: record.epoch, release }); return UNREACHABLE; }
+      if (claim !== 'won') { return 'Another machine has just taken it.'; }
+      await this.ours(hold, record.epoch + 1);
+      return undefined;
+    } finally {
+      if (!this.unsure.has(id)) { release(); }
+    }
+  }
+
+  /** `baseRev` 0: this device never saw what the other one did with it, so that one keeps all its work as a copy. */
+  private claimBack(client: Pick<SyncClient, 'claimOwner' | 'credentials'>, id: SessionId, expect: number): ReturnType<typeof claimOrConfirm> {
+    return claimOrConfirm(client, id, { expect, baseRev: 0 });
+  }
+
+  private settling: Promise<void> | undefined;
+  private settleUnsure(): Promise<void> {
+    return this.settling ??= this.settleUnsureOnce().finally(() => { this.settling = undefined; });
+  }
+
+  private async settleUnsureOnce(): Promise<void> {
+    for (const [id, { expect, release }] of this.unsure) {
+      if (this.asking.has(id)) { continue; }
+      const client = await this.deps.client();
+      const claim = client ? await this.claimBack(client, id, expect) : 'unknown';
+      if (claim === 'unknown') { continue; }
+      const hold = this.deps.state.hold(id);
+      if (claim === 'won' && hold) { await this.ours(hold, expect + 1); this.deps.returned?.(hold, undefined); }
+      this.unsure.delete(id);
+      release();
+    }
   }
 
   async settled(): Promise<void> { await Promise.all(this.asking.values()); }
@@ -159,6 +196,6 @@ export class MoveHolds {
     this.retryAt.delete(id);
     this.strandedNow.delete(id);
     await manager.unyield(id);
-    await removeInbox(this.deps.mirrorRoot, hold.requestId);
+    await removeInbox(this.deps.mirrorRoot, hold.to, hold.requestId);
   }
 }

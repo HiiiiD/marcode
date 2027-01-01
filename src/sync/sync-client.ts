@@ -124,6 +124,12 @@ export class SyncClient {
   /** `onlySession`: for a sandbox, which may claim that one session and let nobody else in. */
   createPairing(opts: { onlySession?: string } = {}): Promise<Result<{ code: string; expiresAt: number }>> {
     return guarded(async () => {
+      if (opts.onlySession !== undefined) {
+        const can = await this.canRestrict();
+        if (!can.ok) { return can; }
+        // An older server would ignore the limit and pair a device that may do everything.
+        if (!can.value) { return { ok: false, error: 'Update the sync server first: it cannot limit a device to one session yet.' }; }
+      }
       const refreshed = await this.refreshKeys();
       if (!refreshed.ok) { return refreshed; }
       const pairingId = randomBytes(8);

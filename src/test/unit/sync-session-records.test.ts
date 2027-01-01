@@ -16,6 +16,12 @@ const state = (): SessionState => ({
 });
 
 suite('session payloads', () => {
+  test('an id that would lead out of the mirror is not a session', () => {
+    const deletes = (sessionId: unknown) => parseSessionPayload({ type: 'session-delete', v: 1, sessionId }) !== undefined;
+    assert.deepStrictEqual(['../../x', '..', '.', 'a/b', 'a\\b', '', 'a'.repeat(200), 7].filter(deletes), []);
+    assert.deepStrictEqual(['s1', 'b0c2-44_x.1'].filter(deletes).length, 2);
+  });
+
   test('publishedState drops host-derived and per-device keys and keeps the conversation fields', () => {
     const p = publishedState(state()) as unknown as Record<string, unknown>;
     for (const key of ['owner', 'children', 'subagents', 'backgroundTasks', 'backgroundCommands', 'pinned', 'summary', 'open', 'draft', 'finishedAt']) {

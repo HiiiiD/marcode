@@ -19,7 +19,7 @@ export class PairedDevices implements MachineSource {
 
   async list(need: MachineNeed): Promise<Array<Machine & { refusal?: string }>> {
     const [{ devices }, infos] = await Promise.all([readRemoteRoster(this.mirrorRoot), readMachines(this.mirrorRoot)]);
-    return devices.map((d) => {
+    return devices.filter((d) => !d.revoked).map((d) => {
       const refusal = refusalOf(d, infos[d.deviceId], need);
       return { id: d.deviceId, name: d.name, online: d.online, lastSeenAt: d.lastSeenAt, ...(refusal ? { refusal } : {}) };
     }).sort((a, b) => Number(a.refusal !== undefined) - Number(b.refusal !== undefined) || a.name.localeCompare(b.name));

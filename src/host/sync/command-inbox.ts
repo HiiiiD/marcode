@@ -2,26 +2,22 @@ import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 import { writeFileAtomic } from '../../shared/atomic-file';
 import { COMMAND_TTL_MS, type CommandPayload, type CommandReplyPayload } from '../../sync/command-records';
-import { readJson } from './remote-roster';
+import { messageFile, readJson, removeFrom } from './remote-roster';
 
 /** `expiresAt` is on this machine's clock; `seq` is the order the sender sent them in. */
 export interface ReceivedCommand { from: string; seq: number; expiresAt: number; payload: CommandPayload }
 
 const COMMANDS = 'commands';
 const REPLIES = 'command-replies';
-const fileOf = (root: string, kind: string, commandId: string): string => path.join(root, kind, `${encodeURIComponent(commandId)}.json`);
-
-async function file(root: string, kind: string, commandId: string, value: unknown): Promise<void> {
-  await fs.mkdir(path.join(root, kind), { recursive: true });
-  await writeFileAtomic(fileOf(root, kind, commandId), JSON.stringify(value));
-}
+const REPLY_DIRS = { trusted: REPLIES, sandbox: 'command-replies-sandbox' };
+const commandFile = (root: string, commandId: string): string => path.join(root, COMMANDS, `${encodeURIComponent(commandId)}.json`);
 
 export function fileCommand(root: string, command: ReceivedCommand): Promise<void> {
-  return file(root, COMMANDS, command.payload.commandId, command);
+  return writeFileAtomic(commandFile(root, command.payload.commandId), JSON.stringify(command));
 }
 
-export function fileReply(root: string, from: string, payload: CommandReplyPayload): Promise<void> {
-  return file(root, REPLIES, payload.commandId, { from, payload });
+export function fileReply(root: string, from: string, payload: CommandReplyPayload, restricted = false): Promise<void> {
+  return writeFileAtomic(messageFile(root, REPLY_DIRS, from, payload.commandId, restricted), JSON.stringify({ from, payload }));
 }
 
 /** Files older than `keepMs` go: nobody is left to act on them. */
@@ -47,8 +43,11 @@ export async function readCommands(root: string): Promise<ReceivedCommand[]> {
 }
 
 export async function readReplies(root: string): Promise<Array<{ from: string; payload: CommandReplyPayload }>> {
-  return (await readAll<{ from: string; payload: CommandReplyPayload }>(root, REPLIES, 2 * COMMAND_TTL_MS)).filter((r) => r.payload !== undefined);
+  const all = await Promise.all(Object.values(REPLY_DIRS).map((dir) => readAll<{ from: string; payload: CommandReplyPayload }>(root, dir, 2 * COMMAND_TTL_MS)));
+  return all.flat().filter((r) => r.payload !== undefined);
 }
 
-export const removeCommand = (root: string, commandId: string): Promise<void> => fs.rm(fileOf(root, COMMANDS, commandId), { force: true });
-export const removeReply = (root: string, commandId: string): Promise<void> => fs.rm(fileOf(root, REPLIES, commandId), { force: true });
+export const removeCommand = (root: string, from: string, commandId: string): Promise<void> => removeFrom(commandFile(root, commandId), from);
+export async function removeReply(root: string, from: string, commandId: string): Promise<void> {
+  for (const restricted of [true, false]) { await removeFrom(messageFile(root, REPLY_DIRS, from, commandId, restricted), from); }
+}

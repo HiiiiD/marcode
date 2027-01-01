@@ -1,6 +1,7 @@
 import type { SessionState, TranscriptItem } from '../protocol/messages';
 import { MEMORY_PAYLOAD_CAP } from './memory-records';
 import { bytes, trimDeep } from './payload-size';
+import { isSafeId } from './safe-id';
 
 const HOST_ONLY = [
   'owner', 'children', 'subagents', 'backgroundTasks', 'backgroundCommands',
@@ -62,7 +63,7 @@ const isOp = (v: unknown): boolean => isRecord(v) && (v.op === 'append' || v.op 
 
 export function parseSessionPayload(value: unknown): SessionPayload | { newerFormat: true } | undefined {
   if (!isRecord(value) || typeof value.type !== 'string' || !SESSION_TYPES.has(value.type)) { return undefined; }
-  if (typeof value.sessionId !== 'string' || value.sessionId === '') { return undefined; }
+  if (!isSafeId(value.sessionId)) { return undefined; }
   if (value.v !== 1) { return typeof value.v === 'number' && value.v > 1 ? { newerFormat: true } : undefined; }
   switch (value.type) {
     case 'session-delete': return { type: 'session-delete', v: 1, sessionId: value.sessionId };

@@ -64,6 +64,14 @@ export class SyncState {
     return row && JSON.parse(row.hold) as Hold;
   }
 
+  private readonly deciding = new Set<string>();
+  /** Taking a held session back and giving it up delete each other's copy, so one of them at a time. The result ends it. */
+  decide(sessionId: string): (() => void) | undefined {
+    if (this.deciding.has(sessionId)) { return undefined; }
+    this.deciding.add(sessionId);
+    return () => { this.deciding.delete(sessionId); };
+  }
+
   dropHold(sessionId: string): void {
     this.db.prepare('DELETE FROM holds WHERE sessionId = ?').run(sessionId);
   }

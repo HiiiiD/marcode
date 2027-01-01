@@ -107,38 +107,39 @@ export class MoveResponder {
       if (answered) { return; }
       // Given up before the session was asked for: it names the offer.
       if (this.deps.offers?.expects(payload.requestId, id, from)) { this.deps.offers.failed(payload.requestId, payload.reason); }
-      await removeInbox(mirrorRoot, payload.requestId);
+      await removeInbox(mirrorRoot, from, payload.requestId);
       return;
     }
     if (answered || inbox.some((m) => m.payload.type === 'move-abort' && m.payload.requestId === payload.requestId && m.from === from)) {
-      await removeInbox(mirrorRoot, payload.requestId, ['request']);
+      await removeInbox(mirrorRoot, from, payload.requestId, ['request']);
       return;
     }
     if (sender === 'restricted' && !payload.offerId) {
-      this.refuse(payload, 'A sandbox can only take a session it was handed.');
-      await removeInbox(mirrorRoot, payload.requestId, ['request']);
+      this.refuse(from, payload, 'A sandbox can only take a session it was handed.');
+      await removeInbox(mirrorRoot, from, payload.requestId, ['request']);
       return;
     }
     if (yielded) {
-      this.refuse(payload, `${this.deps.deviceName} already handed this session to another device.`);
-      await removeInbox(mirrorRoot, payload.requestId, ['request']);
+      this.refuse(from, payload, `${this.deps.deviceName} already handed this session to another device.`);
+      await removeInbox(mirrorRoot, from, payload.requestId, ['request']);
       return;
     }
     const job = this.answer(from, payload)
       .catch((err: unknown) => {
         if (!(err instanceof Refused)) { console.error('[mar-code] sync: move request failed', err); }
-        this.refuse(payload, err instanceof Refused ? err.message : `${this.deps.deviceName} could not prepare the session: ${err instanceof Error ? err.message : String(err)}`);
+        this.refuse(from, payload, err instanceof Refused ? err.message : `${this.deps.deviceName} could not prepare the session: ${err instanceof Error ? err.message : String(err)}`);
       })
-      .then(() => removeInbox(mirrorRoot, payload.requestId, ['request']))
+      .then(() => removeInbox(mirrorRoot, from, payload.requestId, ['request']))
       .catch((err: unknown) => { console.error('[mar-code] sync: move answer failed', err); })
       .finally(() => { this.jobs.delete(id); });
     this.jobs.set(id, job);
   }
 
-  private refuse(request: MoveRequestPayload, reason: string): void {
+  private refuse(from: string, request: MoveRequestPayload, reason: string): void {
     const reply: MoveReplyPayload = { type: 'move-reply', v: 1, sessionId: request.sessionId, requestId: request.requestId, ok: false, reason };
     this.deps.state.enqueue(reply);
-    if (request.offerId) { this.deps.offers?.failed(request.offerId, reason); }
+    // The id alone proves nothing: every paired device can read the offer it belongs to.
+    if (request.offerId && this.deps.offers?.expects(request.offerId, request.sessionId, from)) { this.deps.offers.failed(request.offerId, reason); }
   }
 
   private async answer(from: string, request: MoveRequestPayload): Promise<void> {

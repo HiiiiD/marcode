@@ -120,6 +120,21 @@ suite('losing a session to another device', () => {
     assert.deepStrictEqual(await shown(), ['box']);
   });
 
+  test('one taken back between being read and being given up stays', async () => {
+    const r = await rig();
+    const s = await r.local();
+    const id = s.state.id;
+    await r.mirrorCopy('devB', s.state, 'PC-laptop');
+    await r.owner(id, 'devB', 0);
+    const release = r.state.decide(id)!;
+    await r.manager.syncRemoteSessions();
+    assert.strictEqual(r.manager.publishableSession(id)?.id, id, 'somebody is deciding');
+    r.state.setHeldEpoch(id, 2);
+    release();
+    await r.manager.syncRemoteSessions();
+    assert.strictEqual(r.manager.publishableSession(id)?.id, id, 'it is ours again');
+  });
+
   test('a session handed over stays listed here until the new owner\'s copy has arrived', async () => {
     const r = await rig();
     const s = await r.local();

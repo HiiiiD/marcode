@@ -15,6 +15,7 @@ import type { SessionOwnership } from '../session-ownership';
 import { CheckoutLocks } from './checkout-locks';
 import { claimOrConfirm } from './claim';
 import { materialize } from './materialize';
+import { senderOf } from './remote-roster';
 import type { ReturnTarget } from './return-target';
 
 export class MoveFailed extends Error {}
@@ -154,9 +155,13 @@ export class Arrivals {
     const { manager, state } = this.deps;
     const [lead, ...notes] = a.notes;
     const next = ready.state;
-    if (a.offer && next.permissionMode === 'bypass' && !await this.deps.allowBypass()) {
-      next.permissionMode = defaultPermissionMode(manager.providerOf(next.providerId)?.listPermissionModes() ?? []);
-      notes.push('It ran in bypass mode, which this device does not allow from others, so it asks for permission here.');
+    if (next.permissionMode === 'bypass') {
+      const why = await senderOf(this.deps.mirrorRoot, a.from) !== 'trusted' ? 'which was fine in a sandbox'
+        : a.offer && !await this.deps.allowBypass() ? 'which this device does not allow from others' : undefined;
+      if (why) {
+        next.permissionMode = defaultPermissionMode(manager.providerOf(next.providerId)?.listPermissionModes() ?? []);
+        notes.push(`It ran in bypass mode, ${why}, so it asks for permission here.`);
+      }
     }
     const thread = ready.thread === 'restored' ? 'Agent thread restored.' : 'The agent restarted from the transcript; earlier tool output is not in its context.';
     // The folder it worked in may hold nothing git tracks, so it is not in a new worktree yet.
@@ -217,6 +222,14 @@ export class Arrivals {
       if (claim === 'unknown') { return; }
       if (claim !== 'won') { await this.giveUp(a, 'Another device claimed the session first.'); return; }
       this.won(a);
+    } else if (a.stage === 'claimed' || a.stage === 'adopted') {
+      // It was this device's when Marcode closed. By now its old owner may have taken it back, and the prompt must not run here too.
+      const claim = await claimOrConfirm(await this.client(), a.sessionId, a);
+      if (claim === 'unknown') { return; }
+      if (claim !== 'won') {
+        if (a.stage === 'claimed') { await this.giveUp(a, 'Another device took the session back.'); } else { this.deps.state.dropArrival(a.sessionId); }
+        return;
+      }
     }
     const local = manager.publishableSession(a.sessionId) !== undefined;
     if (a.stage === 'claimed') {

@@ -9,7 +9,7 @@ import { writeFileAtomic } from '../atomic-file';
 import { TranscriptStore } from '../transcript-store';
 import { fileCommand, fileReply, type ReceivedCommand } from './command-inbox';
 import {
-  attachmentDir, chunkFileName, DEVICES_FILE, type DevicePresence, INBOX_DIR, MACHINES_FILE, type MirrorEntry, mirrorStoreDir, OWNERS_FILE,
+  attachmentDir, chunkFileName, DEVICES_FILE, type DevicePresence, inboxFile, MACHINES_FILE, type MirrorEntry, mirrorStoreDir, OWNERS_FILE,
   readEntries, readJson, readMachines, SESSIONS_FILE, threadDir,
 } from './remote-roster';
 
@@ -60,15 +60,12 @@ export class SessionMirror {
   }
 
   applyCommand(command: ReceivedCommand): Promise<void> { return fileCommand(this.root, command); }
-  applyReply(from: string, reply: CommandReplyPayload): Promise<void> { return fileReply(this.root, from, reply); }
+  applyReply(from: string, reply: CommandReplyPayload, restricted = false): Promise<void> { return fileReply(this.root, from, reply, restricted); }
 
   /** Thread and attachment chunks land as one file each (idempotent, any order); move messages go to the inbox. */
-  async applyMove(deviceId: string, payload: MovePayload): Promise<void> {
+  async applyMove(deviceId: string, payload: MovePayload, restricted = false): Promise<void> {
     if (payload.type === 'move-request' || payload.type === 'move-reply' || payload.type === 'move-abort') {
-      const dir = path.join(this.root, INBOX_DIR);
-      await fs.mkdir(dir, { recursive: true });
-      const kind = payload.type.slice('move-'.length);
-      await writeFileAtomic(path.join(dir, `${encodeURIComponent(payload.requestId)}.${kind}.json`), JSON.stringify({ from: deviceId, payload }));
+      await writeFileAtomic(inboxFile(this.root, deviceId, payload.requestId, payload.type.slice('move-'.length), restricted), JSON.stringify({ from: deviceId, payload }));
       return;
     }
     const base = payload.type === 'thread-chunk'
@@ -123,27 +120,34 @@ export class SessionMirror {
     this.devicesDirty = this.newer.size > 0;
   }
 
-  /** Serialized: a flush that overlapped another could clear a device's dirty mark its own write never covered. */
-  flush(): Promise<void> {
-    const run = this.flushing.then(() => this.flushOnce());
+  /**
+   * Serialized: a flush that overlapped another could clear a device's dirty mark its own write never covered.
+   * Writes whatever can be written, and fails only for `deviceId`'s own files, or for any when none is named.
+   */
+  flush(deviceId?: string): Promise<void> {
+    const run = this.flushing.then(async () => {
+      const failed = await this.flushOnce();
+      const [error] = deviceId === undefined ? failed.values() : [failed.get(deviceId)];
+      if (error !== undefined) { throw error; }
+    });
     this.flushing = run.catch(() => undefined);
     return run;
   }
 
-  private async flushOnce(): Promise<void> {
-    await Promise.all([...this.stores.values()].map((s) => s.flush()));
-    // Taken before the writes: an apply landing during them marks its device dirty again for the next flush.
-    const devices = [...this.dirty];
-    this.dirty.clear();
-    try {
-      for (const deviceId of devices) {
-        const dir = mirrorStoreDir(this.root, deviceId);
-        await fs.mkdir(dir, { recursive: true });
-        await writeFileAtomic(path.join(dir, SESSIONS_FILE), JSON.stringify({ entries: this.entries.get(deviceId) ?? {} }));
+  private async flushOnce(): Promise<Map<string, unknown>> {
+    const failed = new Map<string, unknown>();
+    await Promise.all([...this.stores].map(([deviceId, s]) => s.flush().catch((err: unknown) => { failed.set(deviceId, err ?? new Error('flush failed')); })));
+    for (const deviceId of [...this.dirty]) {
+      // Its index would promise ops its transcripts do not hold.
+      if (failed.has(deviceId)) { continue; }
+      // Taken before the write: an apply landing during it marks the device dirty again for the next flush.
+      this.dirty.delete(deviceId);
+      try {
+        await writeFileAtomic(path.join(mirrorStoreDir(this.root, deviceId), SESSIONS_FILE), JSON.stringify({ entries: this.entries.get(deviceId) ?? {} }));
+      } catch (err) {
+        this.dirty.add(deviceId);
+        failed.set(deviceId, err);
       }
-    } catch (err) {
-      for (const deviceId of devices) { this.dirty.add(deviceId); }
-      throw err;
     }
     if (this.devicesDirty) {
       const list = this.devices ?? await readJson<DevicePresence[]>(path.join(this.root, DEVICES_FILE)) ?? [];
@@ -152,11 +156,11 @@ export class SessionMirror {
         if (known) { known.newerFormat = true; } else { list.push({ deviceId, name: deviceId, online: false, lastSeenAt: 0, newerFormat: true }); }
       }
       this.devices = list;
-      await fs.mkdir(this.root, { recursive: true });
       await writeFileAtomic(path.join(this.root, DEVICES_FILE), JSON.stringify(list));
       if (this.owners) { await writeFileAtomic(path.join(this.root, OWNERS_FILE), JSON.stringify(this.owners)); }
       this.devicesDirty = false;
     }
+    return failed;
   }
 
   private store(deviceId: string): TranscriptStore {

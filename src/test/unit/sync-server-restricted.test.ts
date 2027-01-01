@@ -48,6 +48,15 @@ suite('a device restricted to one session', () => {
     assert.strictEqual(ok(await desk.canRestrict()), true);
   });
 
+  test('no code is made on a server that would ignore the limit', async () => {
+    const { desk } = await world();
+    const old = new SyncClient(desk.credentials, {
+      fetch: (async (url: string, init?: RequestInit) => (String(url).endsWith('/v1/info') ? new Response('{}', { headers: { 'content-type': 'application/json' } }) : fetch(url, init))) as typeof fetch,
+    });
+    assert.deepStrictEqual(await old.createPairing({ onlySession: 's1' }), { ok: false, error: 'Update the sync server first: it cannot limit a device to one session yet.' });
+    assert.strictEqual((await old.createPairing()).ok, true);
+  });
+
   test('it lets nobody in, throws nobody out and changes no key', async () => {
     const { desk, box, raw } = await world();
     assert.strictEqual((await box.createPairing()).ok, false);

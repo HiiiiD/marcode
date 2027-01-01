@@ -56,6 +56,7 @@ export class HandoffService implements OfferBook {
 
   progress(id: SessionId): HandoffProgress | undefined {
     const stranded = this.deps.holds.stranded(id);
+    if (!stranded) { this.notBack.delete(id); }
     if (stranded) { const error = this.notBack.get(id); return { ...stranded, stranded: true, ...(error ? { error } : {}) }; }
     const o = this.offered.get(id);
     return o && (o.failed !== undefined ? { deviceName: o.deviceName, failed: o.failed } : { deviceName: o.deviceName, step: o.step });
@@ -167,6 +168,7 @@ export class HandoffService implements OfferBook {
 
   /** The other machine did not take what was handed over, and the session is this one's again. */
   returned(hold: Hold, reason: string | undefined): void {
+    this.notBack.delete(hold.sessionId);
     const o = this.offered.get(hold.sessionId);
     if (o && hold.offer) { this.fail(hold.sessionId, o, reason ?? `${o.deviceName} did not take it over in time.`); }
   }
@@ -191,7 +193,7 @@ export class HandoffService implements OfferBook {
         if (!this.deps.manager.publishableSession(id) && !this.deps.manager.isYielded(id)) { this.offered.delete(id); this.deps.changed(); }
         if (o.step !== 'offer' || o.failed !== undefined) { continue; }
         const reply = (await readReplies(this.deps.mirrorRoot)).find((r) => r.payload.commandId === o.offerId && r.from === o.deviceId)?.payload;
-        if (reply) { await removeReply(this.deps.mirrorRoot, reply.commandId).catch(() => { /* expires by itself */ }); }
+        if (reply) { await removeReply(this.deps.mirrorRoot, o.deviceId, reply.commandId).catch(() => { /* expires by itself */ }); }
         if (reply && !reply.ok) { this.fail(id, o, reply.reason); }
         else if (Date.now() - o.since > (this.deps.offerMs ?? 3 * 60_000)) { this.fail(id, o, `${o.deviceName} did not answer.`); }
       }

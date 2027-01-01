@@ -283,7 +283,16 @@ suite('MoveResponder', function () {
     await r.ask({ code: 'always', offerId: 'open' });
     await until(() => r.replies().length === 2);
     assert.deepStrictEqual([r.replies()[1].ok, r.state.hold(r.session.state.id)?.offer], [true, true]);
-    assert.deepStrictEqual(seen, ['gone PC-desk is no longer handing this session off.', 'open turn', 'open code', 'open landing']);
+    assert.deepStrictEqual(seen, ['open turn', 'open code', 'open landing']);
+  });
+
+  test('a request that names an offer made for another device or session cannot fail that one', async () => {
+    const failed: string[] = [];
+    const offers: OfferBook = { expects: () => false, step: () => undefined, failed: (id) => { failed.push(id); } };
+    const r = await rig(undefined, undefined, { offers });
+    await r.ask({ code: 'always', offerId: 'somebody-elses' });
+    await until(() => r.replies().length === 1);
+    assert.deepStrictEqual([r.replies()[0].ok, failed], [false, []]);
   });
 
   test('a sandbox gets only the session it was offered', async () => {
@@ -397,6 +406,36 @@ suite('MoveResponder', function () {
     test('a device that is no longer paired leaves it at once', async () => {
       const r = await rig();
       assert.deepStrictEqual(r.holds.stranded(await gone(r, undefined)), {});
+      const revoked = await rig();
+      const id = await gone(revoked, Date.now());
+      assert.strictEqual(revoked.holds.stranded(id), undefined);
+      await revoked.mirror.setDevices([{ deviceId: 'devB', name: 'PC-laptop', online: false, lastSeenAt: Date.now(), revoked: true }]);
+      await revoked.mirror.flush();
+      await revoked.holds.tick([]);
+      assert.deepStrictEqual(revoked.holds.stranded(id), {});
+    });
+
+    test('the other device keeps whatever it did meanwhile, however little of it this one saw', async () => {
+      const r = await rig();
+      const id = await gone(r, Date.now() - 11 * MIN);
+      assert.strictEqual(r.state.publishedRev(id) > 0, true);
+      assert.deepStrictEqual(await r.holds.takeBackNow(id), { ok: true });
+      assert.deepStrictEqual([...r.server.owners.values()].map((o) => o.baseRev), [0]);
+    });
+
+    test('not while its copy is just replacing this one', async () => {
+      const r = await rig();
+      const id = await gone(r, Date.now() - 11 * MIN);
+      const release = r.state.decide(id)!;
+      assert.deepStrictEqual(await r.holds.takeBackNow(id), { ok: false, error: 'It has just arrived from the other machine.' });
+      assert.deepStrictEqual(r.server.ownerOf(id), ['devB', 1]);
+      release();
+      r.server.down = true;
+      await r.holds.takeBackNow(id);
+      assert.strictEqual(r.state.decide(id), undefined, 'the claim may have been won, so nothing else may decide yet');
+      r.server.down = false;
+      await r.holds.tick([]);
+      assert.deepStrictEqual([r.server.ownerOf(id), r.manager.isForeign(id), typeof r.state.decide(id)], [['devA', 2], false, 'function']);
     });
 
     test('not while that device may still be sending it', async () => {

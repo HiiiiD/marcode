@@ -80,9 +80,9 @@ suite('CommandExecutor', () => {
     await mirror.setDevices([device('laptop', { restricted: true })]);
     await mirror.flush();
     await r.exec.tick();
-    assert.deepStrictEqual([r.texts(), r.replies()], [[], ['A sandbox cannot give other devices work.']]);
+    assert.deepStrictEqual([r.texts(), r.replies(), await readCommands(r.mirrorRoot)], [[], [], []]);
     for (const body of [{ kind: 'stop' }, { kind: 'offer', projectId: PROJECT, providerId: 'fake', prompt: 'x', cancelTurn: false }] as CommandBody[]) {
-      assert.deepStrictEqual(await r.run(body), ['A sandbox cannot give other devices work.']);
+      assert.deepStrictEqual(await r.run(body), []);
     }
     assert.deepStrictEqual(r.received, []);
   });

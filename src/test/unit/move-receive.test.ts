@@ -162,6 +162,34 @@ suite('receiving a session with its code', function () {
     assert.deepStrictEqual([await theirs.ownerNow(), theirs.untouched(), theirs.manager.isRemote('mv1')], [[['desk', 1]], CLEAN, true]);
   });
 
+  test('a session its old owner took back meanwhile is not worked on here as well', async () => {
+    const w = await codeWorld();
+    crashed(w, { ...await landed(w), stage: 'claimed', prompt: 'go on' });
+    await new SyncClient(w.b).claimOwner('mv1', { epoch: 1, expect: 0, baseRev: 1 });
+    await new SyncClient(w.a).claimOwner('mv1', { epoch: 2, expect: 1, baseRev: 0 });
+    await settled(w);
+    assert.deepStrictEqual([await w.ownerNow(), w.untouched(), w.manager.isRemote('mv1')], [[['desk', 2]], CLEAN, true]);
+
+    const late = await codeWorld();
+    crashed(late, { ...await landed(late), stage: 'claimed' });
+    await settled(late);
+    crashed(late, { stage: 'adopted', prompt: 'second' });
+    await new SyncClient(late.a).claimOwner('mv1', { epoch: 2, expect: 1, baseRev: 0 });
+    await settled(late);
+    assert.deepStrictEqual(await late.prompts(), []);
+  });
+
+  test('a sandbox hands back neither its free hand nor a folder outside the checkout', async () => {
+    const w = await codeWorld({ state: { permissionMode: 'bypass' } });
+    w.hooks.allowBypass = true;
+    await w.mirror.setDevices([{ deviceId: w.a.deviceId, name: 'PC-desk', online: true, lastSeenAt: Date.now(), restricted: true }]);
+    await w.mirror.flush();
+    const done = w.service.receiveOffer({ sessionId: 'mv1', from: w.a.deviceId, offerId: 'o1', prompt: '', cancelTurn: false });
+    await w.reply();
+    await done;
+    assert.deepStrictEqual([w.manager.summaries().find((s) => s.id === 'mv1')?.permissionMode, /bypass mode/.test(await w.noteOf())], ['default', true]);
+  });
+
   test('a restart after the claim makes the session local, with one copy of everything and one message', async () => {
     const w = await codeWorld();
     crashed(w, { ...await landed(w), stage: 'claimed', prompt: 'go on' });

@@ -326,7 +326,10 @@ These are not style preferences. Breaking one breaks the design.
   (`undoLanding` is for new worktrees only).
 - **A restricted device gets nothing from another device it was not offered.** Its commands are refused, a session is handed to it
   only for an open offer, an answer counts only from the device that was asked, and its copy of a session never stands in for
-  another device's unless the owner record names it. A sender not in the device list yet waits; it is never taken for trusted.
+  another device's unless the owner record names it. A sender not in the device list yet waits; it is never taken for trusted. Its
+  memory records are skipped, its messages are filed apart (`inbox-sandbox/`), and a session coming from one never lands in bypass.
+- **Every id in a synced record is hostile until `isSafeId` passed it** (`src/sync/safe-id.ts`): ids become file names here. One
+  device's broken stream or mirror never holds up another's, and a pull that got no answer is tried again by itself.
 - **A command from another device runs at most once.** Its id is claimed on disk before it runs; one found claimed but
   unanswered after a restart is answered "may have run", never run again. One older than ten minutes (by the server's clock) is
   answered, not run. A command goes straight to the server: what cannot be sent now is shown as not sent, never queued for
