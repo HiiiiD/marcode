@@ -5,9 +5,12 @@ import { suite, test } from 'mocha';
 import { configPath } from '../../host/config-file';
 import { readRecords, saveRecord } from '../../sandbox/records';
 import { patchSecrets, readSecrets, secretsPath } from '../../sandbox/secrets';
+import { readTailscale, saveTailscale } from '../../sandbox/tailscale/settings';
 import { SandboxRefused } from '../../sandbox/types';
+import { type SyncCredentials, writeCredentials } from '../../sync/credentials';
 import { parseArgs } from '../../tui/cli';
 import { runSandboxCommand, type SandboxIo } from '../../tui/sandbox-commands';
+import { closeFakes, fakeApi, fakeTailscaled } from '../fixtures/fake-tailscale';
 import { tmpDir } from '../fixtures/git-repos';
 import { LocalSandboxes } from '../fixtures/local-sandbox';
 
@@ -99,6 +102,30 @@ suite('marcode sandbox', function () {
     r.local.broken.add('late');
     const { code, text } = await r.run('test');
     assert.deepStrictEqual([code, /BROKEN .*delete deletes it/.test(text), /still be there/.test(text), (await readRecords(r.home)).length], [1, true, true, 1], text);
+  });
+
+  linuxLike('test also checks the Tailscale network, when the sync server is there', async () => {
+    const r = await rig();
+    const { w, settings } = await fakeApi();
+    try {
+      const creds: SyncCredentials = { server: 'https://marcode-sync.tail1.ts.net', deviceId: 'd1', deviceName: 'mac', token: 't', publicKey: 'p', privateKey: 'k', keys: {} };
+      await writeCredentials(r.home, creds);
+      assert.match((await r.run('test')).text, /BROKEN .*over Tailscale.*run `marcode sandbox tailscale`/);
+      await saveTailscale(r.home, { ...settings, clientSecret: 'old' });
+      r.io.answer = 'wrong';
+      assert.match((await r.run('tailscale')).text, /does not accept the OAuth client/);
+      assert.strictEqual((await readTailscale(r.home))?.clientSecret, 'old', 'one that does not work changes nothing');
+      r.io.answer = 'good';
+      assert.strictEqual((await r.run('tailscale')).code, 0);
+      r.io.tailnetAddress = '127.0.0.1';
+      const answer = fakeTailscaled();
+      const run = r.local.run.bind(r.local);
+      r.local.run = async (id, request) => { const stdout = answer(request); if (request.stdin?.startsWith('tskey')) { w.devices.push({ nodeId: 'n9', hostname: 'x' }); } return stdout === undefined ? run(id, request) : { exitCode: 0, stdout, stderr: '' }; };
+      const done = await r.run('test');
+      assert.deepStrictEqual([done.code, /ok +over Tailscale/.test(done.text), w.devices, await readRecords(r.home)], [0, true, [], []], done.text);
+      await r.run('tailscale', '--remove');
+      assert.strictEqual(await readTailscale(r.home), undefined);
+    } finally { closeFakes(); }
   });
 
   test('a create that never answered is still found by its key', async () => {

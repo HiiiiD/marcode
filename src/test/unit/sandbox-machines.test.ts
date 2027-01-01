@@ -8,6 +8,8 @@ import type { MachineNeed } from '../../host/machines/machine-source';
 import { HostBeats } from '../../host/sandbox/host-beats';
 import type { Leftovers } from '../../host/sandbox/leftovers';
 import { InSandbox } from '../../host/sandbox/set-up';
+import { saveTailscale } from '../../sandbox/tailscale/settings';
+import { closeFakes, fakeApi, fakeTailscaled } from '../fixtures/fake-tailscale';
 import { SandboxMachines, type SandboxMachinesDeps } from '../../host/sandbox/sandbox-machines';
 import type { Whereabouts } from '../../host/sandbox/sandbox-keeper';
 import { readRecords, type SandboxRecord, saveRecord } from '../../sandbox/records';
@@ -104,6 +106,27 @@ const record = (more: Partial<SandboxRecord>): SandboxRecord => ({
     assert.match(await r.refusal() ?? '', /left sync/);
     gitIn(r.repo)('remote', 'set-url', 'origin', '/somewhere/here');
     assert.match(await r.refusal() ?? '', /folder on this computer/);
+  });
+
+  test('with the sync server on a Tailscale network it is put there before anything else, or nothing is made', async () => {
+    const r = await rig();
+    const { settings } = await fakeApi();
+    cleanups.push(closeFakes);
+    r.world.url = 'https://marcode-sync.tail1.ts.net';
+    await r.configure({ reachesServer: false });
+    assert.match(await r.refusal() ?? '', /run `marcode sandbox tailscale`/);
+    await saveTailscale(r.home, settings);
+    r.deps.tailnetAddress = '127.0.0.1';
+    assert.strictEqual(await r.refusal(), undefined);
+    let answer = fakeTailscaled(true);
+    const run = r.local.run.bind(r.local);
+    r.local.run = async (id, request) => { const stdout = answer(request); return stdout === undefined ? run(id, request) : { exitCode: 0, stdout, stderr: '' }; };
+    await assert.rejects(r.prepare(), /let a sandbox reach this computer/);
+    assert.deepStrictEqual([r.local.boxes.length, await r.records(), r.steps], [0, [], ['creating the sandbox', 'connecting it to your Tailscale network']]);
+    r.steps.length = 0;
+    answer = fakeTailscaled();
+    await r.prepare();
+    assert.deepStrictEqual([r.steps.slice(0, 3), (await r.records())[0].tailnet], [['creating the sandbox', 'connecting it to your Tailscale network', 'checking its logins'], { node: 'n9' }]);
   });
 
   test('what its settings lack is said too', async () => {
