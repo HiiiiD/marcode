@@ -26,8 +26,9 @@ async function rig() {
     cache.writeCatalog({ instance: 'fake', models: [{ id: 'fake-1', displayName: 'Fake 1' }], fetchedAt: 1 });
     cache.close();
   };
-  const program = path.join(await tmpDir('mar-prog-'), 'marcode');
-  await fs.writeFile(program, `#!/bin/bash\nexec ${process.execPath} --require ${ROOT}/node_modules/tsx/dist/cjs/index.cjs ${ROOT}/src/test/fixtures/marcode-program.ts "$HOME" "$@"\n`);
+  // MARCODE_PROGRAM: the compiled program instead (yarn build:tui:bin).
+  const program = process.env.MARCODE_PROGRAM ?? path.join(await tmpDir('mar-prog-'), 'marcode');
+  if (!process.env.MARCODE_PROGRAM) { await fs.writeFile(program, `#!/bin/bash\nexec ${process.execPath} --require ${ROOT}/node_modules/tsx/dist/cjs/index.cjs ${ROOT}/src/test/fixtures/marcode-program.ts "$HOME" "$@"\n`); }
   const world = await twoHosts({
     repos: [dirs[0], dirs[1]], openSandbox: async () => local,
     sandboxes: { boat: { type: 'boat', marcode: pathToFileURL(program).href, reachesServer: true } },
