@@ -1,3 +1,4 @@
+import { openRequests } from './sync/remote-route';
 import { TITLE_MAX } from '../shared/title-max';
 import { resolve } from 'node:path';
 import type {
@@ -653,6 +654,9 @@ export class AgentSession {
     this.sink.changed();
   }
 
+  pendingPermission(requestId: string): PermissionRequest | undefined { return this.pending.get(requestId); }
+  pendingQuestion(requestId: string): QuestionRequest | undefined { return this.pendingQuestions.get(requestId); }
+
   respondToPermission(requestId: string, decision: ToolDecision): void {
     if (!this.pending.delete(requestId)) { return; }
     const delegate = this.delegates.get(requestId);
@@ -1006,8 +1010,9 @@ export class AgentSession {
     const { items, hasMore } = await this.store.tail(this._state.id);
     return {
       ...this._state, items: items.map((i) => this.withBufferedChildren(i)), hasMore,
-      pending: [...this.pending.values()],
-      pendingQuestions: [...this.pendingQuestions.values()],
+      ...(this._state.remote
+        ? openRequests(items, this._state.status)
+        : { pending: [...this.pending.values()], pendingQuestions: [...this.pendingQuestions.values()] }),
       invocables: this.invocableEntries,
       mcpServers: this.mcpServers,
       pendingAttachments: this.pendingAttachments,
@@ -1288,6 +1293,7 @@ export class AgentSession {
           this.permissionChildOf.set(event.id, root);
           this.sink.patch(this._state.id, { op: 'append', item, parentItemId });
           this._state.updatedAt = Date.now();
+          this.storeWithChildren(root);
         } else {
           this.closeAssistant();
           this.appendItem(item);
@@ -1649,6 +1655,12 @@ export class AgentSession {
     return parent?.role === 'tool' && parent.children ? [...parent.children] : [];
   }
 
+  /** Another device answers approvals from what is stored, so one raised inside a card cannot wait for the card to settle. */
+  private storeWithChildren(root: string): void {
+    const parent = this.toolItems.get(root);
+    if (parent?.role === 'tool') { this.store.replace(this._state.id, { ...parent, children: [...this.childBuffer(root)] }); }
+  }
+
   /** The transcript item id of a resolved parent, if we ever saw its tool-start. */
   private parentItemIdFor(parentId: string): string | undefined {
     const root = this.resolveParent(parentId);
@@ -1690,6 +1702,7 @@ export class AgentSession {
       const parentItemId = this.parentItemIdFor(parentRoot);
       this._state.updatedAt = Date.now();
       this.sink.patch(this._state.id, { op: 'replace', item, parentItemId });
+      if (item.role === 'permission') { this.storeWithChildren(parentRoot); }
       return;
     }
 

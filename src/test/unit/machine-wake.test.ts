@@ -6,6 +6,7 @@ import * as path from 'node:path';
 import { suite, test } from 'mocha';
 import { endpointFor } from '../../daemon/endpoint';
 import { defaultLeaseDeps } from '../../host/lease';
+import { fileCommand } from '../../host/sync/command-inbox';
 import { readInbox } from '../../host/sync/remote-roster';
 import { TRANSCRIPT_VERSION } from '../../host/transcript-store';
 import { WakeFinder } from '../../machine/wake';
@@ -102,6 +103,17 @@ suite('WakeFinder', () => {
     assert.deepStrictEqual(await r.settled(), []);
     await r.ask('s1', 'request');
     assert.deepStrictEqual((await r.settled()).map((w) => w.sessionId), ['s1']);
+  });
+
+  test('a command nobody took wakes the workspace too, a stop included', async () => {
+    const r = await rig();
+    await r.workspace('repo', [{ id: 's1', cwd: '/repo' }, { id: 's2', cwd: '/repo' }]);
+    const command = (commandId: string, sessionId: string, body: { kind: 'stop' } | { kind: 'send'; text: string }, expiresAt = Date.now() + 60_000) => fileCommand(r.mirrorRoot, {
+      from: 'laptop', seq: 1, expiresAt, payload: { type: 'command', v: 1, commandId, to: 'd1', sessionId, body },
+    });
+    await command('c1', 's1', { kind: 'send', text: 'hi' });
+    await command('c2', 's2', { kind: 'stop' });
+    assert.deepStrictEqual((await r.settled()).map((w) => w.sessionId).sort(), ['s1', 's2']);
   });
 
   test('a request left in the inbox past its ten minutes is not read any more', async () => {

@@ -3,6 +3,7 @@ import { cn } from "@/lib/utils";
 import { MessageScrollerProvider } from "@/components/ui/message-scroller";
 import { findModel } from "../../shared/model-catalog";
 import type { SessionId } from "../../protocol/messages";
+import { canStop } from "../../client-core/remote-session";
 import { ownerReason } from "../lib/owner-reason";
 import { pendingPrompts } from "../lib/pending-prompts";
 import { useMarkSeen } from "../lib/use-mark-seen";
@@ -73,6 +74,7 @@ export function PaneContent({ sessionId, accessibleTitle }: PaneContentProps) {
   // A short pane that needs an answer shows the prompt and nothing else (hidden, not unmounted, so a draft survives).
   const answering = useClientSelector((s) => short && s.byId[sessionId] !== undefined && pendingPrompts(s.byId[sessionId]).length > 0);
   const running = paneState.summary.status === "running" || paneState.summary.status === "awaiting-approval";
+  const stoppable = running && canStop(paneState.summary);
 
   return (
     // The scroller's context wraps the whole pane, not just the transcript:
@@ -96,7 +98,7 @@ export function PaneContent({ sessionId, accessibleTitle }: PaneContentProps) {
         // cancelling a rename) calls `stopPropagation` before this ever
         // sees it; see composer.tsx and session-header.tsx.
         onKeyDown={(e) => {
-          if (e.key === "Escape" && running) {
+          if (e.key === "Escape" && stoppable) {
             e.preventDefault();
             post({ t: "interrupt", id: sessionId });
           }
@@ -135,7 +137,8 @@ export function PaneContent({ sessionId, accessibleTitle }: PaneContentProps) {
           pane={paneState}
           model={model}
           models={provider?.models ?? []}
-          unavailableReason={ownerReason(paneState.summary) ?? unavailabilityFor(state, paneState.summary.providerId)}
+          unavailableReason={ownerReason(paneState.summary)
+            ?? (paneState.summary.remote ? undefined : unavailabilityFor(state, paneState.summary.providerId))}
         />
         </div>
         </>)}

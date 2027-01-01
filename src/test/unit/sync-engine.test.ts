@@ -4,6 +4,8 @@ import * as fs from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { suite, teardown, test } from 'mocha';
+import { readCommands, readReplies } from '../../host/sync/command-inbox';
+import { COMMAND_TTL_MS } from '../../sync/command-records';
 import { readInbox, readMachines, readOwners, readRemoteRoster } from '../../host/sync/remote-roster';
 import { mirrorStoreDir, SessionMirror } from '../../host/sync/session-mirror';
 import { SyncEngine } from '../../host/sync/sync-engine';
@@ -363,6 +365,51 @@ suite('SyncEngine', function () {
     assert.deepStrictEqual((await readRemoteRoster(w.a.mirrorRoot)).rows.map((r) => r.state.id), ['s1']);
     assert.strictEqual(e.stats().skipped, 1);
     await until(() => w.a.state.cursor(b.deviceId) === sessionRecords('s1').length + 2);
+  });
+
+  test('a command for this machine is filed in the order it was sent; one that waited too long is answered instead', async () => {
+    const clock = { now: 1_000_000 };
+    const w = await world(() => clock.now);
+    const b = await w.join('laptop');
+    const sender = new SyncClient((await readCredentials(b.home))!);
+    const command = (commandId: string, to = w.a.deviceId) => ({ type: 'command', v: 1, commandId, to, sessionId: 's1', body: { kind: 'send', text: commandId } });
+    await sender.push([command('late'), command('already-run')]);
+    assert.strictEqual(w.a.state.claimCommand('already-run'), true);
+    clock.now += COMMAND_TTL_MS + 1;
+    await sender.push([command('z-first'), command('a-second'), command('not-ours', b.deviceId)]);
+    clock.now += 60_000;
+    const before = Date.now();
+    const e = w.a.engine(); e.start();
+    await until(() => w.a.state.cursor(b.deviceId) === 5);
+    const filed = await readCommands(w.a.mirrorRoot);
+    assert.deepStrictEqual(filed.map((c) => [c.from, c.payload.commandId]), [[b.deviceId, 'z-first'], [b.deviceId, 'a-second']]);
+    assert.strictEqual(filed[0].expiresAt - before <= COMMAND_TTL_MS - 60_000 + 5_000, true);
+    await until(async () => { const own = await sender.pull(w.a.deviceId, 0); return own.ok && own.value.length > 0; });
+    const replies = await sender.pull(w.a.deviceId, 0);
+    assert.deepStrictEqual(replies.ok && replies.value.map((r) => r.payload), [{
+      type: 'command-reply', v: 1, commandId: 'late', to: b.deviceId, sessionId: 's1', ok: false, reason: 'It arrived too late and was not run.',
+    }]);
+  });
+
+  test('a reply is filed only on the device it is for', async () => {
+    const w = await world();
+    const b = await w.join('laptop');
+    const reply = (commandId: string, to: string) => ({ type: 'command-reply', v: 1, commandId, to, sessionId: 's1', ok: true });
+    await new SyncClient((await readCredentials(b.home))!).push([reply('other', b.deviceId), reply('mine', w.a.deviceId)]);
+    const e = w.a.engine(); e.start();
+    await until(() => w.a.state.cursor(b.deviceId) === 2);
+    assert.deepStrictEqual((await readReplies(w.a.mirrorRoot)).map((r) => r.payload.commandId), ['mine']);
+  });
+
+  test('a command from a server that does not say how old it is never runs', async () => {
+    const w = await world();
+    const b = await w.join('laptop');
+    const e = w.a.engine();
+    const apply = (e as unknown as { applyRecord(from: string, record: object, self: string): Promise<string> }).applyRecord.bind(e);
+    const payload = { type: 'command', v: 1, commandId: 'c', to: w.a.deviceId, sessionId: 's1', body: { kind: 'stop' } };
+    assert.strictEqual(await apply(b.deviceId, { payload, seq: 1 }, w.a.deviceId), 'skipped');
+    assert.deepStrictEqual(await readCommands(w.a.mirrorRoot), []);
+    assert.strictEqual((w.a.state.peek(1)[0].payload as { reason: string }).reason, 'The sync server needs an update.');
   });
 
   test('a move reply from another device reaches the inbox', async () => {

@@ -207,6 +207,21 @@ export interface QueuedMessage {
   from?: { sessionId: SessionId; name: string };
 }
 
+/** Whether another device's session takes messages from here: `closed` does not accept work, `old` cannot understand them. */
+export type RemoteReach = 'ok' | 'offline' | 'closed' | 'old';
+
+/** Something sent to another device's session that it has not confirmed. `unsure`: it may have arrived. */
+export interface OutgoingCommand {
+  id: string;
+  kind: 'send' | 'stop' | 'permission' | 'question' | 'cancel-queued' | 'set-model' | 'set-effort' | 'set-mode';
+  /** The message, for `send`. */
+  text?: string;
+  /** What `permission` and `question` answer. */
+  requestId?: string;
+  state: 'sending' | 'failed' | 'unsure';
+  reason?: string;
+}
+
 /** One entry in a session's list of forks and side chats; `hidden` is a side chat not yet promoted. */
 export interface ChildRef {
   id: SessionId;
@@ -242,8 +257,10 @@ export interface SessionState {
    */
   remote?: {
     deviceId: string; deviceName: string; online: boolean; lastSeenAt: number; relCwd: string;
-    branch?: string; gap?: true; newerFormat?: true;
+    branch?: string; gap?: true; newerFormat?: true; reach?: RemoteReach;
   };
+  /** On another device's session only: what this window sent it, until that device answers. */
+  outgoing?: OutgoingCommand[];
   /**
    * The session's project (normalised git remote of its checkout), persisted. Set by the host when
    * the session is created, loaded or relocated; never cleared because a later cwd resolves to none.
@@ -647,6 +664,8 @@ export type WebviewToHost =
    * so nothing is undone.
    */
   | { t: 'cancel-queued'; id: SessionId; messageId: string }
+  | { t: 'retry-command'; id: SessionId; commandId: string }
+  | { t: 'discard-command'; id: SessionId; commandId: string }
   | { t: 'set-effort'; id: SessionId; effort: EffortLevel }
   | { t: 'set-permission-mode'; id: SessionId; mode: PermissionMode }
   | { t: 'set-include-context'; id: SessionId; on: boolean }

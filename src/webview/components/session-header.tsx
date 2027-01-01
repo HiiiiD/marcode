@@ -81,7 +81,7 @@ export function SessionHeader({ pane, accessibleTitle }: SessionHeaderProps) {
   // worse than an absent one. Every other refusal keeps the door: those are
   // "not now", and the dialog is where the user reads why.
   const plan = state.bringBackBySession[id];
-  const canBringBack = plan !== undefined && (plan.ok || plan.isWorktree);
+  const canBringBack = s.remote === undefined && plan !== undefined && (plan.ok || plan.isWorktree);
 
   const { setDraggingId } = usePaneDrag();
 

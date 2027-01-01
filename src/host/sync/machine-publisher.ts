@@ -2,6 +2,7 @@ import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 import { validateProviderInstances } from '../../shared/provider-instances';
 import { KNOWN_PROVIDER_IDS } from '../../shared/settings';
+import { COMMAND_VERSION } from '../../sync/command-records';
 import { readCredentials } from '../../sync/credentials';
 import type { MachineInfoPayload } from '../../sync/machine-records';
 import type { SyncState } from '../../sync/sync-state';
@@ -69,7 +70,7 @@ export class MachinePublisher {
       if (await isDirectory(root)) { projects.push(projectId); }
     }
     if (this.disposed) { return; }
-    const payload: MachineInfoPayload = { type: 'machine-info', v: 1, acceptsWork: config.sync.acceptWork, providers, projects };
+    const payload: MachineInfoPayload = { type: 'machine-info', v: 1, acceptsWork: config.sync.acceptWork, providers, projects, commands: COMMAND_VERSION };
     // The day too: a device on an older build skips the record for good, and would never hear it after updating.
     const fingerprint = JSON.stringify([creds.deviceId, payload, Math.floor((this.deps.now ?? Date.now)() / DAY_MS)]);
     if (state.machineFingerprint() === fingerprint) { return; }

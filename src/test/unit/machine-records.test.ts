@@ -10,6 +10,12 @@ suite('machine-info payload', () => {
     assert.deepStrictEqual(parseMachinePayload(JSON.parse(JSON.stringify({ ...payload, later: 1 }))), payload);
   });
 
+  test('says which commands it understands, and an older build says nothing', () => {
+    const payload = { type: 'machine-info', v: 1, ...info, commands: 1 };
+    assert.deepStrictEqual(parseMachinePayload(payload), payload);
+    assert.strictEqual('commands' in (parseMachinePayload({ ...payload, commands: 'x' }) as object), false);
+  });
+
   test('a newer format is told apart from a broken record', () => {
     assert.deepStrictEqual(parseMachinePayload({ type: 'machine-info', v: 2 }), { newerFormat: true });
     for (const bad of [

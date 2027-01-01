@@ -46,7 +46,7 @@ suite('MachinePublisher', () => {
     r.state.recordCheckout('local:/x', r.home);
     await r.publisher.publish();
     assert.deepStrictEqual(r.sent(), [{
-      type: 'machine-info', v: 1, acceptsWork: true, providers: ['claude', 'work-claude'], projects: ['github.com/a/b', 'github.com/a/z'],
+      type: 'machine-info', v: 1, acceptsWork: true, providers: ['claude', 'work-claude'], projects: ['github.com/a/b', 'github.com/a/z'], commands: 1,
     }]);
   });
 

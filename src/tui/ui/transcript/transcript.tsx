@@ -161,10 +161,10 @@ export function Transcript({ sessionId, focused, onFork, relocationKeys = 'none'
     }
     else if (action.do === 'fork-item') {
       const row = rows[cursor];
-      const owner = pane?.summary.owner;
+      const owner = pane?.summary.remote?.deviceName ?? pane?.summary.owner?.host;
       if (!row) { return; }
       if (pane?.summary.kind === 'side') { setNotice('Promote this side chat before forking it'); return; }
-      if (owner) { setNotice(`Cannot fork "${pane.summary.name || pane.summary.title}": owned by ${owner.host}`); return; }
+      if (owner) { setNotice(`Cannot fork "${pane.summary.name || pane.summary.title}": owned by ${owner}`); return; }
       onFork?.(row.id);
     }
     else if (action.do === 'promote-item') {
@@ -174,9 +174,9 @@ export function Transcript({ sessionId, focused, onFork, relocationKeys = 'none'
     }
     else if (action.do === 'stop-item' || action.do === 'message-item') {
       const worker = hostedWorker(current);
-      const owner = pane?.summary.owner;
+      const owner = pane?.summary.remote?.deviceName ?? pane?.summary.owner?.host;
       if (!worker) { setNotice('Select a hosted worker to stop or message it'); return; }
-      if (owner) { setNotice(`Cannot reach this worker: "${pane.summary.name || pane.summary.title}" is owned by ${owner.host}`); return; }
+      if (owner) { setNotice(`Cannot reach this worker: "${pane.summary.name || pane.summary.title}" is owned by ${owner}`); return; }
       const live = worker.item.state === 'running';
       if (action.do === 'stop-item') {
         if (!live) { setNotice('This worker is not running'); return; }

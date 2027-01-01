@@ -25,7 +25,7 @@ export interface HostConfig {
   memory: { enabled: boolean; summarizer: unknown };
   projects: { overrides: ProjectOverride[] };
   /** The sync server and this device's name; the device token and keys live in `sync/credentials.json`, never here. */
-  sync: { server?: string; deviceName?: string; excludeProjects: string[]; takeOverAfterMinutes: number; acceptWork: boolean };
+  sync: { server?: string; deviceName?: string; excludeProjects: string[]; takeOverAfterMinutes: number; acceptWork: boolean; allowBypass: boolean };
   review: { fileCap: number; pollIntervalMs: number; baseRefs: string[] };
   favoriteModels: string[];
   daemon: { enabled: boolean; idleMinutes: number };
@@ -53,7 +53,7 @@ export function defaultHostConfig(): HostConfig {
     usageMirrors: [],
     memory: { enabled: true, summarizer: undefined },
     projects: { overrides: [] },
-    sync: { excludeProjects: [], takeOverAfterMinutes: 10, acceptWork: false },
+    sync: { excludeProjects: [], takeOverAfterMinutes: 10, acceptWork: false, allowBypass: false },
     review: { fileCap: clampCap(undefined), pollIntervalMs: 750, baseRefs: [] },
     favoriteModels: [],
     daemon: { enabled: true, idleMinutes: 10 },
@@ -163,9 +163,10 @@ export function parseHostConfig(raw: unknown): { config: HostConfig; warnings: s
         if (typeof minutes === 'number' && Number.isInteger(minutes) && minutes > 0) { config.sync.takeOverAfterMinutes = minutes; }
         else { warnings.push('config.json: sync.takeOverAfterMinutes must be a whole number of minutes above 0; using 10.'); }
       }
-      if (raw.sync.acceptWork !== undefined) {
-        if (typeof raw.sync.acceptWork === 'boolean') { config.sync.acceptWork = raw.sync.acceptWork; }
-        else { warnings.push('config.json: sync.acceptWork is not a boolean; using the default.'); }
+      for (const key of ['acceptWork', 'allowBypass'] as const) {
+        const value = raw.sync[key];
+        if (typeof value === 'boolean') { config.sync[key] = value; }
+        else if (value !== undefined) { warnings.push(`config.json: sync.${key} is not a boolean; using the default.`); }
       }
     }
   }
@@ -253,7 +254,7 @@ export function parseHostConfig(raw: unknown): { config: HostConfig; warnings: s
 }
 
 export function reloadSignature(config: HostConfig): string {
-  // `update` never reaches a host, and `acceptWork` is read from disk when it matters: neither may replace a daemon.
-  const { favoriteModels: _favorites, update: _update, sync: { acceptWork: _acceptWork, ...sync }, ...rest } = config;
+  // `update` never reaches a host, and these two `sync` settings are read from disk when they matter: none may replace a daemon.
+  const { favoriteModels: _favorites, update: _update, sync: { acceptWork: _acceptWork, allowBypass: _allowBypass, ...sync }, ...rest } = config;
   return JSON.stringify({ ...rest, sync });
 }

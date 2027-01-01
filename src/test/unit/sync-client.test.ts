@@ -1,4 +1,5 @@
 import * as assert from 'node:assert';
+import * as net from 'node:net';
 import { randomBytes } from 'node:crypto';
 import * as fs from 'node:fs/promises';
 import * as os from 'node:os';
@@ -236,6 +237,40 @@ const fakeCreds = (server: string): SyncCredentials => ({
 });
 
 suite('SyncClient against a hostile or broken server', () => {
+  test('a push says when nothing can have reached the server, and not when something might have', async () => {
+    const r = await rig();
+    const { credentials } = await enrolled(r);
+    const closed = net.createServer();
+    await new Promise<void>((done) => { closed.listen(0, '127.0.0.1', done); });
+    const { port } = closed.address() as net.AddressInfo;
+    await new Promise((done) => { closed.close(done); });
+    const at = async (server: string, opts = {}) => {
+      const result = await new SyncClient({ ...credentials, server }, opts).pushRecords([{ recordId: 'a'.repeat(32), payload: {} }]);
+      return result.ok ? 'ok' : result.notSent === true;
+    };
+    assert.strictEqual(await at(`http://127.0.0.1:${port}`), true);
+    const refused = () => Promise.reject(Object.assign(new TypeError('fetch failed'), { cause: { code: 'ECONNREFUSED' } }));
+    let calls = 0;
+    // The first attempt connected and lost its answer; the ones after it could not connect.
+    const mixed = () => (calls++ === 0 ? Promise.reject(Object.assign(new TypeError('fetch failed'), { cause: { code: 'UND_ERR_SOCKET' } })) : refused());
+    assert.strictEqual(await at('http://127.0.0.1:9', { fetch: mixed }), false);
+  });
+
+  test('only an answer that turns the push down is a refusal; one from a proxy, or after a lost try, is not', async () => {
+    const answer = (status: number) => Promise.resolve(new Response('{}', { status }));
+    const push = async (first: () => Promise<Response>, then = first) => {
+      let calls = 0;
+      const result = await new SyncClient(fakeCreds('http://127.0.0.1:9'), { fetch: () => (calls++ === 0 ? first() : then()) })
+        .pushRecords([{ recordId: 'a'.repeat(32), payload: {} }]);
+      return result.ok ? 'ok' : result.refused === true;
+    };
+    const lost = () => Promise.reject(new TypeError('socket closed'));
+    assert.deepStrictEqual(
+      [await push(() => answer(413)), await push(() => answer(401)), await push(() => answer(502)), await push(lost, () => answer(413))],
+      [true, true, false, false],
+    );
+  });
+
   test('an old sealed key relabelled as a new epoch is not adopted', async () => {
     const r = await rig();
     const a = await enrolled(r);

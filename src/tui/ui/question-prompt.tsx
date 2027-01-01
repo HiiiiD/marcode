@@ -7,6 +7,7 @@ import { usePromptArmed } from './prompt-arm';
 import { useTuiStore } from './store';
 import { Surface } from './surface';
 import { useTokens } from './tokens/tokens-provider';
+import { useMissedAnswer } from './use-missed-answer';
 import { useSyncState } from './use-sync-state';
 
 const fresh = { qi: 0, cursor: 0, picked: [] as number[], text: '', typing: false };
@@ -19,6 +20,7 @@ export function QuestionPrompt(props: { sessionId: SessionId; request: QuestionR
   const answers = useRef<Record<string, string[]>>({});
   const sent = useRef<string | null>(null);
   const isArmed = usePromptArmed(request.requestId);
+  useMissedAnswer(props.sessionId, request.requestId, () => { sent.current = null; answers.current = {}; st.set(fresh); });
 
   useEffect(() => { answers.current = {}; st.set(fresh); }, [request.requestId]);
 

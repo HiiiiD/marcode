@@ -18,13 +18,21 @@ const state = (): SessionState => ({
 suite('session payloads', () => {
   test('publishedState drops host-derived and per-device keys and keeps the conversation fields', () => {
     const p = publishedState(state()) as unknown as Record<string, unknown>;
-    for (const key of ['owner', 'children', 'subagents', 'backgroundTasks', 'backgroundCommands', 'queued', 'waitingOn', 'pinned', 'summary', 'open', 'draft', 'finishedAt']) {
+    for (const key of ['owner', 'children', 'subagents', 'backgroundTasks', 'backgroundCommands', 'pinned', 'summary', 'open', 'draft', 'finishedAt']) {
       assert.strictEqual(key in p, false, key);
     }
     assert.deepStrictEqual(p.resumeTokens, { t: 'abc' });
     assert.strictEqual(p.title, 'Fix login');
     assert.strictEqual(p.status, 'running');
     assert.strictEqual(p.parentId, 'p0');
+  });
+
+  test('publishedState says what the session waits for and which messages are parked, without their files', () => {
+    const attachments = [{ id: 'a', name: 'n', path: '/secret', kind: 'file' }] as never;
+    const p = publishedState({ ...state(), queued: [{ id: 'q', text: 'x'.repeat(5000), attachments, fileRefs: [{ path: 'a.ts' }] as never }] });
+    assert.strictEqual(p.waitingOn, 'permission');
+    assert.deepStrictEqual(p.queued, [{ id: 'q', text: 'x'.repeat(2000) }]);
+    assert.strictEqual('queued' in publishedState({ ...state(), queued: undefined }), false);
   });
 
   test('many ops split into capped records with consecutive revs, in order', () => {

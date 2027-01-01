@@ -124,6 +124,15 @@ suite('SessionManager.bringBack', function () {
     assert.strictEqual(gone, true);
   });
 
+  test('a session this host may not write to leaves its worktree alone', async () => {
+    const { manager, session, tree, emitted } = await sessionInWorktree('feat-x');
+    await manager.yieldSession(session.state.id);
+    await manager.requestBringBack(session.state.id);
+    await manager.bringBack(session.state.id);
+    assert.strictEqual((await fs.stat(tree)).isDirectory(), true);
+    assert.strictEqual(emitted().some((m) => m.t === 'bring-back-plan'), false);
+  });
+
   test('the departing tree stops being a directory anything can resume into', async () => {
     const { manager, session, tree } = await sessionInWorktree('feat-x');
     session.state.resumeTokens[`fake:${tree}`] = 'stale-token';

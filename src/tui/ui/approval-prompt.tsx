@@ -9,6 +9,7 @@ import { pendingSubagentPermissions, subagentLabel } from '../../client-core/sub
 import { useTuiStore } from './store';
 import { Surface } from './surface';
 import { useTokens } from './tokens/tokens-provider';
+import { useMissedAnswer } from './use-missed-answer';
 import { useSyncState } from './use-sync-state';
 
 const blockLines = (b: ToolBlock): string[] => {
@@ -32,12 +33,14 @@ export function ApprovalPrompt(props: { sessionId: SessionId; request: Permissio
   const st = useSyncState({ mode: 'choose' as 'choose' | 'reason', reason: '' });
   const sent = useRef<string | null>(null);
   const isArmed = usePromptArmed(request.requestId);
+  useMissedAnswer(props.sessionId, request.requestId, () => { sent.current = null; });
+  const remote = state.byId[props.sessionId]?.summary.remote !== undefined;
 
   useEffect(() => { st.set({ mode: 'choose', reason: '' }); }, [request.requestId]);
 
   useEffect(() => {
     if (request.tool.kind !== 'plan') { return; }
-    post({ t: 'open-plan', requestId: request.requestId, text: request.tool.text, ...(request.tool.path ? { path: request.tool.path } : {}) });
+    post({ t: 'open-plan', requestId: request.requestId, text: request.tool.text, ...(request.tool.path && !remote ? { path: request.tool.path } : {}) });
   }, [request.requestId]);
 
   const decide = (decision: { allow: true } | { allow: false; reason?: string }) => {

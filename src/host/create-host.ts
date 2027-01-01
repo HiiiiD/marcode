@@ -178,10 +178,11 @@ export async function createHost(opts: CreateHostOptions): Promise<HostHandle> {
       }
     },
   }) : undefined;
+  const reveal = (id: string) => focusSession(manager, id as SessionId, config.layout.autoGrid ? manager.autoGrid() : undefined);
   const moves = syncStores && syncCreds && opts.marcodeHome && sessionPublisher
     ? wireMoves({
       manager, stores: syncStores, creds: syncCreds, home: opts.marcodeHome, sessions: sessionPublisher, providers, projects,
-      roots: opts.workspaceRoots, excluded: config.sync.excludeProjects, takeOverAfterMinutes: config.sync.takeOverAfterMinutes, pollMs: opts.pollMs,
+      roots: opts.workspaceRoots, excluded: config.sync.excludeProjects, takeOverAfterMinutes: config.sync.takeOverAfterMinutes, pollMs: opts.pollMs, reveal,
     })
     : undefined;
 
@@ -191,7 +192,7 @@ export async function createHost(opts: CreateHostOptions): Promise<HostHandle> {
     create: (providerId, cwd, model, effort, mode, worktree, includeEditorContext, parentId) =>
       manager.create(providerId, cwd, model, effort, mode, worktree, includeEditorContext, parentId as SessionId | undefined),
     setVisible: (ids) => manager.setVisible(ids as SessionId[]),
-    reveal: (id) => focusSession(manager, id as SessionId, config.layout.autoGrid ? manager.autoGrid() : undefined),
+    reveal,
     summaries: (opts) => manager.summaries(opts),
     lookup: (id) => manager.lookup(id as SessionId),
     subagents: manager.subagents,
@@ -405,14 +406,17 @@ export async function createHost(opts: CreateHostOptions): Promise<HostHandle> {
       void publisher?.backfill().catch((err: unknown) => { console.error('[mar-code] sync: backfill failed', err); });
       void sessionPublisher?.backfill(manager.publishableStates())
         .catch((err: unknown) => { console.error('[mar-code] sync: session backfill failed', err); });
+      // After a crash the others still read what was running then, and nothing here need change for a long time.
+      void sessionPublisher?.publishMeta(manager.publishableStates());
       manager.startRosterSync(opts.pollMs);
       machine?.start();
     },
     dispose: async () => {
+      // First: a command it is in the middle of still needs the session it acts on.
+      await moves?.dispose();
       await manager.dispose();
       accountCache?.close();
       sync?.dispose();
-      moves?.dispose();
       sessionPublisher?.dispose();
       await machine?.dispose();
       await engine?.dispose();

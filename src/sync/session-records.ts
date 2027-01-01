@@ -3,9 +3,11 @@ import { MEMORY_PAYLOAD_CAP } from './memory-records';
 import { bytes, trimDeep } from './payload-size';
 
 const HOST_ONLY = [
-  'owner', 'children', 'subagents', 'backgroundTasks', 'backgroundCommands', 'queued', 'waitingOn',
-  'pinned', 'summary', 'open', 'draft', 'remote', 'finishedAt',
+  'owner', 'children', 'subagents', 'backgroundTasks', 'backgroundCommands',
+  'pinned', 'summary', 'open', 'draft', 'remote', 'finishedAt', 'outgoing',
 ] as const;
+
+const QUEUED_TEXT = 2000;
 
 export type PublishedState = Omit<SessionState, typeof HOST_ONLY[number]>;
 export type TranscriptOp = { op: 'append' | 'replace'; item: TranscriptItem };
@@ -20,6 +22,8 @@ const SESSION_TYPES = new Set(['session-meta', 'session-ops', 'session-delete'])
 export function publishedState(state: SessionState): PublishedState {
   const copy: Record<string, unknown> = { ...state };
   for (const key of HOST_ONLY) { delete copy[key]; }
+  // What a parked message carries (files, editor context) stays with its own host.
+  if (state.queued) { copy.queued = state.queued.map(({ id, text }) => ({ id, text: text.slice(0, QUEUED_TEXT) })); } else { delete copy.queued; }
   return copy as PublishedState;
 }
 

@@ -80,6 +80,7 @@ export function App(props: AppProps) {
 
   const pane = focusedId ? state.byId[focusedId] : undefined;
   const summary = pane?.summary ?? state.sessions.find((s) => s.id === focusedId);
+  const local = summary !== undefined && !summary.owner && !summary.remote;
   const plan = launchPlan({
     ready: state.ready, probing: state.probing !== false, sessions: state.sessions, catalog: state.catalog,
     layout: state.layout, prompt: props.prompt, forceNew: props.forceNew,
@@ -127,8 +128,8 @@ export function App(props: AppProps) {
     openDialog: () => { openNewSession(); },
     openPicker: setPicker,
     cycleZone: () => { setZone(zones[(zones.indexOf(current) + 1) % zones.length] ?? 'composer'); },
-    relocation: summary && !summary.owner ? activeRelocation(pane?.items ?? []) : undefined,
-    runningShellId: summary && !summary.owner ? runningShell(pane?.items ?? [])?.id : undefined,
+    relocation: local ? activeRelocation(pane?.items ?? []) : undefined,
+    runningShellId: local ? runningShell(pane?.items ?? [])?.id : undefined,
   });
 
   // `m` on a worker hands the keyboard to its message bar; leaving the pane drops the target, since the bar's Esc/Tab hold is global.
@@ -204,7 +205,7 @@ export function App(props: AppProps) {
         <StatusLine
           sessionId={focusedId}
           width={width}
-          onOpenContext={summary && !summary.owner && !dialog && !deleting && !picker ? () => { setPicker('context'); } : undefined}
+          onOpenContext={local && !dialog && !deleting && !picker ? () => { setPicker('context'); } : undefined}
         />
         <NoticeLine />
       </box>

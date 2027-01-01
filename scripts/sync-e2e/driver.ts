@@ -9,7 +9,9 @@ import { configPath } from '../../src/host/config-file';
 import { defaultHostConfig } from '../../src/host/host-config';
 import { resolveWorkspaceDir } from '../../src/host/workspace-dir';
 import { listenerStatus, runListener } from '../../src/machine/listener';
-import type { HostToWebview, MoveStatus } from '../../src/protocol/messages';
+import { MessageRouter } from '../../src/host/message-router';
+import type { HostToWebview, MoveStatus, WebviewToHost } from '../../src/protocol/messages';
+import type { FakeProvider } from '../../src/providers/fake/fake-provider';
 import { readCredentials, writeCredentials } from '../../src/sync/credentials';
 import { SyncClient } from '../../src/sync/sync-client';
 
@@ -102,10 +104,30 @@ const routes: Record<string, Handler> = {
     await until(() => s.state.status === 'idle', 10_000);
     return { status: s.state.status };
   },
+  // A client's own message, through the same router a window uses.
+  'POST /client': async (b) => {
+    await new MessageRouter(need().manager, (m) => { sent.push(m); }, REPO).handle(b.message as WebviewToHost);
+    return { ok: true };
+  },
+  // Does not wait for the turn, unlike /session: the fake agent asks for permission on "rm".
+  'POST /ask': async (b) => {
+    const s = await need().manager.create('fake', REPO);
+    s.send(String(b.text));
+    await until(() => s.state.status === 'awaiting-approval', 10_000);
+    // Real agents withdraw what they asked when they are stopped; the fake one does not.
+    const run = (need().providers.get('fake') as FakeProvider).runs.at(-1)!;
+    const stop = run.interrupt.bind(run);
+    run.interrupt = async () => {
+      for (const p of (await s.snapshot()).pending) { run.emit({ kind: 'request-cancelled', id: p.requestId }); }
+      await stop();
+    };
+    return { id: s.state.id };
+  },
+  'POST /accept': async (b) => { await fs.writeFile(configPath(HOME), JSON.stringify({ sync: { acceptWork: b.on === true } })); return { ok: true }; },
   'POST /close': async (b) => { await need().manager.close(String(b.id)); return { ok: true }; },
   'POST /delete': async (b) => { await need().manager.remove(String(b.id)); return { ok: true }; },
   'GET /sessions': async () => need().manager.summaries().map((s) => ({
-    id: s.id, title: s.title, status: s.status, cwd: s.cwd, remote: s.remote, origin: s.origin, parentId: s.parentId,
+    id: s.id, title: s.title, status: s.status, cwd: s.cwd, remote: s.remote, outgoing: s.outgoing, origin: s.origin, parentId: s.parentId,
   })),
   'GET /items': async (_b, q) => {
     const id = q.get('id')!;
@@ -113,7 +135,7 @@ const routes: Record<string, Handler> = {
     if (m.isRemote(id)) {
       await m.setVisible([...new Set([...m.visibleIds(), id])]);
       const s = await m.open(id);
-      return (await s.snapshot()).items.map((i) => ({ id: i.id, role: i.role, text: 'text' in i ? i.text : undefined }));
+      return (await s.snapshot()).items.map((i) => ({ id: i.id, role: i.role, text: 'text' in i ? i.text : undefined, requestId: 'requestId' in i ? i.requestId : undefined }));
     }
     return (await need().store.tail(id, 1000)).items.map((i) => ({ id: i.id, role: i.role, text: 'text' in i ? i.text : undefined }));
   },

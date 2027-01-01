@@ -1,11 +1,13 @@
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 import type { OwnerRecord } from '../../sync/api-types';
+import type { CommandReplyPayload } from '../../sync/command-records';
 import type { MachineInfo } from '../../sync/machine-records';
 import type { MovePayload } from '../../sync/move-records';
 import type { SessionPayload } from '../../sync/session-records';
 import { writeFileAtomic } from '../atomic-file';
 import { TranscriptStore } from '../transcript-store';
+import { fileCommand, fileReply, type ReceivedCommand } from './command-inbox';
 import {
   attachmentDir, chunkFileName, DEVICES_FILE, type DevicePresence, INBOX_DIR, MACHINES_FILE, type MirrorEntry, mirrorStoreDir, OWNERS_FILE,
   readEntries, readJson, readMachines, SESSIONS_FILE, threadDir,
@@ -57,6 +59,9 @@ export class SessionMirror {
     this.dirty.add(deviceId);
   }
 
+  applyCommand(command: ReceivedCommand): Promise<void> { return fileCommand(this.root, command); }
+  applyReply(from: string, reply: CommandReplyPayload): Promise<void> { return fileReply(this.root, from, reply); }
+
   /** Thread and attachment chunks land as one file each (idempotent, any order); move messages go to the inbox. */
   async applyMove(deviceId: string, payload: MovePayload): Promise<void> {
     if (payload.type === 'move-request' || payload.type === 'move-reply') {
@@ -82,9 +87,9 @@ export class SessionMirror {
     }
   }
 
-  async applyMachine(deviceId: string, { acceptsWork, providers, projects }: MachineInfo): Promise<void> {
+  async applyMachine(deviceId: string, { acceptsWork, providers, projects, commands }: MachineInfo): Promise<void> {
     const machines = await readMachines(this.root);
-    await writeFileAtomic(path.join(this.root, MACHINES_FILE), JSON.stringify({ ...machines, [deviceId]: { acceptsWork, providers, projects } }));
+    await writeFileAtomic(path.join(this.root, MACHINES_FILE), JSON.stringify({ ...machines, [deviceId]: { acceptsWork, providers, projects, commands } }));
   }
 
   private owners: OwnerRecord[] | undefined;

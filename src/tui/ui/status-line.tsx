@@ -18,7 +18,7 @@ export function StatusLine({ sessionId, width, onOpenContext }: { sessionId: Ses
   const provider = state.catalog.find((p) => p.id === s.providerId)?.displayName ?? s.providerId;
   const layout = statusLayout({
     provider, model: s.model, effort: s.effort, permissionMode: s.permissionMode,
-    contextPercent: s.contextPercent, owned: !s.owner, width,
+    contextPercent: s.contextPercent, owned: !s.owner && !s.remote, width,
   });
   const { ctx, text } = layout;
   const onMouseDown = onOpenContext

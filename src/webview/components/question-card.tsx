@@ -9,6 +9,8 @@ import { useStore } from '../store';
 import type {
   QuestionAnswers, QuestionOption, QuestionSpec, SessionId, TranscriptItem,
 } from '../../protocol/messages';
+import { isLivePrompt } from '../lib/pending-prompts';
+import { useAnswered } from '../lib/use-answered';
 import { Markdown } from './markdown';
 import { TranscriptItemShell } from './transcript-item-shell';
 
@@ -73,7 +75,7 @@ export function QuestionCard({
   // the patch that would settle this card has to round-trip. Without local
   // state the button stays live in the meantime and a double-click gets no
   // feedback — the same reasoning as PermissionCard's `answered`.
-  const [submitted, setSubmitted] = useState(false);
+  const [submitted, setSubmitted] = useAnswered(sessionId, item.requestId);
   // Stopping the turn is the one irreversible thing this card can do, and it
   // used to be a ghost button labelled "Cancel" — a word a user reads as
   // "dismiss this card". One in-place confirm step, not a dialog: a 300px
@@ -160,8 +162,8 @@ export function QuestionCard({
   // Answering that one would silently no-op — `answerQuestion` early-returns
   // when the requestId is gone. Only offer live controls while the host is
   // still waiting on this request.
-  const isLive = state.byId[sessionId]?.pendingQuestions
-    .some((q) => q.requestId === item.requestId) ?? false;
+  const pane = state.byId[sessionId];
+  const isLive = pane !== undefined && isLivePrompt(item, pane);
 
   if (!isLive) {
     return (

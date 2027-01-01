@@ -3,6 +3,7 @@ import { fileRefsOf, type FileMentionPayload } from "../../client-core/mentions/
 import { pruneMentions, type PendingMention } from "../../client-core/mentions/mention-menu";
 import type { SessionMentionPayload } from "../../client-core/mentions/session-mentions";
 import { parseShellCommand } from "../../client-core/shell-command";
+import { remoteTextRefusal } from "../../client-core/remote-session";
 import { sideChatText } from "../../client-core/side-chat-command";
 import type { settingsFor } from "../components/session-create-settings";
 import type { PaneShell } from "./client-store";
@@ -13,7 +14,7 @@ type Resettable = { reset: () => void };
 
 export function useComposerSubmit({
   pane, text, setText, setGhost, refs, setRefs, menu, refMenu, recall, handoffSettings,
-  openHandoff, setContextOpen, setMcpOpen,
+  openHandoff, setContextOpen, setMcpOpen, setRefusal,
 }: {
   pane: PaneShell;
   text: string;
@@ -28,6 +29,7 @@ export function useComposerSubmit({
   openHandoff: (seed?: string) => void;
   setContextOpen: (open: boolean) => void;
   setMcpOpen: (open: boolean) => void;
+  setRefusal: (reason: string | undefined) => void;
 }) {
   const { post, openSync } = useStore();
   return () => {
@@ -35,6 +37,9 @@ export function useComposerSubmit({
     if (!trimmed) {
       return;
     }
+    const refused = pane.summary.remote ? remoteTextRefusal(trimmed) : undefined;
+    setRefusal(refused);
+    if (refused) { return; }
     // A command the panel renders itself never reaches the agent: sending it
     // would print the same numbers as a wall of transcript text under the
     // dialog that already shows them. The box is still cleared, so the

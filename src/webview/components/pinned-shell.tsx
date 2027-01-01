@@ -11,7 +11,7 @@ import { usePost } from '../store';
  */
 export function PinnedShell({ pane, sessionId }: { pane: PaneState; sessionId: SessionId }) {
   const post = usePost();
-  const item = pane.summary.owner ? undefined : runningShell(pane.items);
+  const item = pane.summary.owner || pane.summary.remote ? undefined : runningShell(pane.items);
   if (!item) { return null; }
   return (
     <div

@@ -183,11 +183,11 @@ suite('host-config', () => {
   });
   suite('sync', () => {
     test('defaults to nothing configured', () => {
-      assert.deepStrictEqual(defaultHostConfig().sync, { excludeProjects: [], takeOverAfterMinutes: 10, acceptWork: false });
+      assert.deepStrictEqual(defaultHostConfig().sync, { excludeProjects: [], takeOverAfterMinutes: 10, acceptWork: false, allowBypass: false });
     });
     test('keeps a valid server and device name', () => {
       const { config } = parseHostConfig({ sync: { server: 'https://sync.example.com/', deviceName: 'desk' } });
-      assert.deepStrictEqual(config.sync, { server: 'https://sync.example.com', deviceName: 'desk', excludeProjects: [], takeOverAfterMinutes: 10, acceptWork: false });
+      assert.deepStrictEqual(config.sync, { server: 'https://sync.example.com', deviceName: 'desk', excludeProjects: [], takeOverAfterMinutes: 10, acceptWork: false, allowBypass: false });
     });
     test('excludeProjects defaults to empty and keeps only strings', () => {
       assert.deepStrictEqual(defaultHostConfig().sync.excludeProjects, []);
@@ -212,6 +212,14 @@ suite('host-config', () => {
       assert.strictEqual(bad.config.sync.acceptWork, false);
       assert.deepStrictEqual(bad.warnings, ['config.json: sync.acceptWork is not a boolean; using the default.']);
       assert.strictEqual(reloadSignature(parseHostConfig({ sync: { acceptWork: true } }).config), reloadSignature(parseHostConfig({}).config));
+    });
+
+    test('allowBypass is off unless set to true, and changing it never asks for a reload', () => {
+      assert.strictEqual(parseHostConfig({ sync: { allowBypass: true } }).config.sync.allowBypass, true);
+      const bad = parseHostConfig({ sync: { allowBypass: 1 } });
+      assert.strictEqual(bad.config.sync.allowBypass, false);
+      assert.deepStrictEqual(bad.warnings, ['config.json: sync.allowBypass is not a boolean; using the default.']);
+      assert.strictEqual(reloadSignature(parseHostConfig({ sync: { allowBypass: true } }).config), reloadSignature(parseHostConfig({}).config));
     });
 
     test('drops a plain-http public server with a warning naming sync.server', () => {

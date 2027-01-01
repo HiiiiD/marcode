@@ -1,11 +1,13 @@
 import type { PaneState } from '../../client-core/reducer';
+import { ownerReason } from '../../client-core/owner-reason';
 import type { TranscriptItem } from '../../protocol/messages';
 
 type PromptItem = Extract<TranscriptItem, { role: 'permission' | 'question' }>;
 type ToolItem = Extract<TranscriptItem, { role: 'tool' }>;
 
-export function isLivePrompt(item: TranscriptItem, pane: PaneState): item is PromptItem {
+export function isLivePrompt(item: TranscriptItem, pane: Omit<PaneState, 'items'>): item is PromptItem {
   if (item.role !== 'permission' && item.role !== 'question') { return false; }
+  if (ownerReason(pane.summary) !== undefined) { return false; }
   const pending = item.role === 'permission' ? pane.pending : pane.pendingQuestions;
   return item.state === 'pending' && pending.some((request) => request.requestId === item.requestId);
 }

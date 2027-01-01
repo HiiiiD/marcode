@@ -198,4 +198,51 @@ suite('RemoteSessions in the manager', () => {
     assert.strictEqual(h.manager.isRemote('r1'), true);
     assert.strictEqual(h.manager.visibleIds().includes('r1'), true);
   });
+
+  test('a remote row says whether it takes messages, and loses what its owner no longer reports', async () => {
+    const h = await host();
+    const row = () => h.manager.summaries().find((s) => s.id === 'r1')!;
+    const machine = (acceptsWork: boolean, commands?: number) => mirror.applyMachine('devA', { acceptsWork, providers: [], projects: [], ...(commands ? { commands } : {}) });
+    await mirrorSession(remoteState({ status: 'awaiting-approval', waitingOn: 'permission', queued: [{ id: 'q', text: 'next' }] }));
+    await h.manager.syncRoster();
+    assert.deepStrictEqual([row().remote?.reach, row().waitingOn, row().queued], ['old', 'permission', [{ id: 'q', text: 'next' }]]);
+    await machine(true, 1);
+    await h.manager.syncRoster();
+    assert.strictEqual(row().remote?.reach, 'ok');
+    await machine(false, 1);
+    await mirrorSession(remoteState({ status: 'running' }), []);
+    await h.manager.syncRoster();
+    assert.deepStrictEqual([row().remote?.reach, 'waitingOn' in row(), 'queued' in row()], ['closed', false, false]);
+    await mirrorSession(remoteState({ status: 'awaiting-approval', waitingOn: 'question' }), []);
+    await mirror.setDevices([{ deviceId: 'devA', name: 'PC-desk', online: false, lastSeenAt: 100 }]);
+    await mirror.flush();
+    await h.manager.syncRoster();
+    assert.deepStrictEqual([row().remote?.reach, row().status, 'waitingOn' in row()], ['offline', 'idle', false]);
+  });
+
+  test('its open approvals can be answered from a fresh pane, nested ones too, but not those of a turn that is over', async () => {
+    const ask = (id: string) => ({ id, ts: 0, role: 'permission', requestId: `req-${id}`, state: 'pending', tool: { kind: 'other', label: 'x', raw: {} } }) as unknown as TranscriptItem;
+    const card = { id: 'card', ts: 0, role: 'tool', toolId: 't', tool: { kind: 'subagent', label: 'x' }, state: 'running', children: [ask('nested')] } as unknown as TranscriptItem;
+    for (const [status, expected] of [['awaiting-approval', ['req-top', 'req-nested']], ['running', []]] as const) {
+      await mirrorSession(remoteState({ status }), [ask('top'), card]);
+      const h = await host();
+      await h.manager.syncRoster();
+      const snapshot = await (await h.manager.open('r1')).snapshot();
+      assert.deepStrictEqual(snapshot.pending.map((p) => p.requestId), expected);
+      await cleanups.pop()!();
+    }
+  });
+
+  test('what this window sent shows on the row until it is settled, and never reaches another row', async () => {
+    await mirrorSession();
+    const h = await host();
+    await h.manager.syncRoster();
+    h.manager.setOutgoing('r1', [{ id: 'c', kind: 'send', text: 'hi', state: 'sending' }]);
+    h.manager.setOutgoing('unknown', [{ id: 'c', kind: 'send', text: 'hi', state: 'sending' }]);
+    await h.manager.syncRoster();
+    const last = h.sent.filter((m) => m.t === 'sessions-changed').at(-1);
+    assert.deepStrictEqual(last?.t === 'sessions-changed' && last.sessions.map((s) => s.outgoing?.[0].text), ['hi']);
+    h.manager.setOutgoing('r1', []);
+    assert.strictEqual('outgoing' in h.manager.summaries()[0], false);
+  });
 });

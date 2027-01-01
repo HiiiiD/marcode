@@ -1,11 +1,10 @@
-import { Button } from "@/components/ui/button";
 import { InputGroup, InputGroupAddon, InputGroupTextarea } from "@/components/ui/input-group";
 import { cn } from "@/lib/utils";
-import { Paperclip } from "lucide-react";
 import { useRef, useState } from "react";
 import type { ModelInfo } from "../../protocol/messages";
 import { type FileMentionPayload } from "../../client-core/mentions/file-mentions";
 import { sortFavoritesFirst } from "../../shared/model-catalog";
+import { canStop } from "../../client-core/remote-session";
 import { pruneMentions, type PendingMention } from "../../client-core/mentions/mention-menu";
 import { type SessionMentionPayload } from "../../client-core/mentions/session-mentions";
 import { useComposerAttachments } from "../lib/use-composer-attachments";
@@ -20,7 +19,7 @@ import { useGetPane, useStore } from "../store";
 import { ShellCue } from "./shell-cue";
 import { McpDialog } from "./mcp/mcp-dialog";
 import { ComposerAttachments } from "./composer-attachments";
-import { EditorContextToggle } from "./editor-context-toggle";
+import { ComposerTools } from "./composer-tools";
 import { InvocableMenu } from "./invocable-menu";
 import { ModeMenu } from "./mode-menu";
 import { RefMenu } from "./ref-menu";
@@ -72,7 +71,9 @@ export function Composer({
   // on the button would be unreachable by keyboard.
   const box = useRef<HTMLTextAreaElement | null>(null);
   const recall = usePromptHistory(() => promptHistory(getPane(pane.summary.id)?.items ?? []), text, setText, box);
-  const running = pane.summary.status === "running" || pane.summary.status === "awaiting-approval";
+  const device = pane.summary.remote?.deviceName;
+  const [refusal, setRefusal] = useState<string>();
+  const running = (pane.summary.status === "running" || pane.summary.status === "awaiting-approval") && canStop(pane.summary);
   const backgroundTasks = pane.summary.backgroundTasks;
   const stopLabel = backgroundTasks === undefined ? "Stop" : "Stop background task";
   // Session-scoped, not a bare literal: Composer renders once per pane, so a
@@ -105,10 +106,6 @@ export function Composer({
   const blockedReason = unavailableReason
     ?? (blockedByQuestion ? "Answer the question above to continue." : undefined);
   const disabled = blockedReason !== undefined;
-  // Same session-scoping rationale again, for the `/` control's
-  // disabled-over-a-draft reason.
-  const invocablesReasonId = `invocables-reason-${pane.summary.id}`;
-
   const handoffSettings = settingsFor(state, pane.summary.id);
 
   const openHandoff = (seed = "") => { setHandoffSeed(seed); setHandoffOpen(true); };
@@ -122,7 +119,7 @@ export function Composer({
 
   const submit = useComposerSubmit({
     pane, text, setText, setGhost, refs, setRefs, menu, refMenu, recall, handoffSettings,
-    openHandoff, setContextOpen, setMcpOpen,
+    openHandoff, setContextOpen, setMcpOpen, setRefusal,
   });
 
   const { dragging, attachFiles, dragHandlers } = useComposerAttachments(pane.summary.id, disabled);
@@ -133,7 +130,7 @@ export function Composer({
       data-testid="composer-drop"
       {...dragHandlers}
     >
-      <ComposerNotices pane={pane} blockedReason={blockedReason} blockedReasonId={blockedReasonId} />
+      <ComposerNotices pane={pane} refusal={refusal} blockedReason={blockedReason} blockedReasonId={blockedReasonId} />
       <InputGroup className={cn("focus-within:border-ring/60 focus-within:ring-1 focus-within:ring-ring/30", dragging && 'ring-2 ring-ring')}>
         {menu.open && (
           // A block-start addon, not a popover: the list sits above the box in
@@ -170,6 +167,7 @@ export function Composer({
           value={text}
           onChange={(e) => {
             setText(e.target.value);
+            setRefusal(undefined);
             recall.reset();
             setCaret(e.target.selectionStart ?? e.target.value.length);
             setRefs((current) => pruneMentions(e.target.value, current));
@@ -223,7 +221,7 @@ export function Composer({
           // button and `@` has nowhere else to be announced, and a second
           // button would push a control row that already wraps at 300px onto
           // another line.
-          placeholder={pane.summary.kind === "side" ? "Side question. The main chat is unaffected." : "Message the agent… @ for sessions or files"}
+          placeholder={device !== undefined ? `Message ${device}` : pane.summary.kind === "side" ? "Side question. The main chat is unaffected." : "Message the agent… @ for sessions or files"}
           aria-label="Message"
           disabled={disabled}
           aria-describedby={disabled ? blockedReasonId : undefined}
@@ -233,59 +231,17 @@ export function Composer({
         />
         {/* One row at every width: the model chip is the only thing that shrinks (min-w-0 + truncate), the mode chip drops its label by container query. */}
         <InputGroupAddon align="block-end" className="flex-nowrap">
-          <Button
-            variant="ghost"
-            size="icon-sm"
-            aria-label="Attach files"
-            title="Attach files"
-            disabled={disabled}
-            aria-describedby={disabled ? blockedReasonId : undefined}
-            onClick={() => post({ t: 'attach-pick', id: pane.summary.id })}
-          >
-            <Paperclip />
-          </Button>
-          {/*
-            First in the row, ahead of the ghost hint, so the control keeps a
-            fixed position: the hint is transient, and a control that slides
-            sideways whenever an arg hint appears costs the user the muscle
-            memory that makes an icon-only affordance usable at all. Icon
-            scale, matching Stop and Send — a labelled button would push this
-            wrapping row onto a third line at 300px.
-          */}
-          <Button
-              variant="ghost"
-              size="icon-sm"
-              aria-label="Skills and commands"
-              // Same disabled-with-a-reason contract as Send and the bypass
-              // option: the explanation is real rendered text behind
-              // `aria-describedby`, never a `title` — a title on a disabled
-              // control is reachable by neither keyboard focus nor most
-              // screen readers. The title stays purely a discoverability aid
-              // for the enabled state.
-              disabled={menuBlocked || entries.length === 0}
-              aria-describedby={menuBlocked && entries.length > 0 ? invocablesReasonId : undefined}
-              title={menuBlocked || entries.length === 0 ? undefined : "Skills and commands"}
-              onClick={openMenu}
-            >
-              <span>/</span>
-            </Button>
-          {entries.length > 0 && menuBlocked && (
-            // sr-only for the same reason as the Send reason below: this row
-            // wraps at 300px already and has no room for a sentence, and the
-            // control is visibly disabled.
-            <span id={invocablesReasonId} className="sr-only">
-              Clear the message to browse skills and commands.
-            </span>
+          {device === undefined && (
+            <ComposerTools
+              pane={pane}
+              disabled={disabled}
+              blockedReasonId={blockedReasonId}
+              hasCommands={entries.length > 0}
+              menuBlocked={menuBlocked}
+              openMenu={openMenu}
+              ghost={ghost}
+            />
           )}
-          {ghost && (
-            // aria-hidden: it is a hint about what to type next, and the
-            // textarea it annotates already holds the inserted name. A live
-            // region here would announce the same thing twice.
-            <span className="truncate text-xs text-muted-foreground" aria-hidden>
-              {ghost}
-            </span>
-          )}
-          <EditorContextToggle pane={pane} />
           {/* Permission mode and effort share one trigger: two adjacent
               word-labels spent a third of the row on jargon and still left
               the modes unexplained. See mode-menu.tsx. */}
@@ -295,7 +251,8 @@ export function Composer({
             pane={pane}
             model={model}
             pickerModels={pickerModels}
-            readOnly={readOnly}
+            // Another device may run a provider this one has no model list for.
+            readOnly={readOnly || (device !== undefined && models.length === 0)}
             blockedReasonId={blockedReasonId}
           />
 

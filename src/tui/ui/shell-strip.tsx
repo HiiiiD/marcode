@@ -9,7 +9,7 @@ export function ShellStrip({ sessionId }: { sessionId: SessionId }) {
   const { state, post } = useTuiStore();
   const theme = useTheme();
   const pane = state.byId[sessionId];
-  const item = pane && !pane.summary.owner ? runningShell(pane.items) : undefined;
+  const item = pane && !pane.summary.owner && !pane.summary.remote ? runningShell(pane.items) : undefined;
   const tick = useTick(item !== undefined);
   if (!item) { return null; }
   const cancel = () => { post({ t: 'cancel-shell', id: sessionId, itemId: item.id }); };

@@ -3,8 +3,8 @@
 Marcode can sync between your machines through a server **you** run. The server stores only
 encrypted data: it never sees a transcript, a digest, a key or a pairing secret.
 
-Once paired, your memory follows you to every machine, other machines' sessions show up read-only
-and live, and a session can move to another machine and continue there.
+Once paired, your memory follows you to every machine, other machines' sessions show up
+live, and a session can move to another machine and continue there.
 
 ## Set up in 5 minutes
 
@@ -86,13 +86,13 @@ machine imports them, and recall and priming in any clone or worktree of the **s
 find them, even while the machine they came from is switched off. Reopening or deleting a session
 withdraws it everywhere.
 
-Your **sessions**, read-only elsewhere: every session of a shared repository is uploaded as it runs
+Your **sessions**: every session of a shared repository is uploaded as it runs
 (its transcript once each write reaches disk, its title, status and branch when they change).
 The history tab of every other machine with a clone of that repository lists them after its own,
 one group per device ("PC-desk · online", or "Laptop · offline, last seen 14:32"); the terminal
 roster lists them dimmed, with the device name. Opening one shows its transcript and follows it
-live, a few seconds behind. You cannot send to it, stop it, pin it or delete it from there, and a
-session on a device that is offline reads as idle. Deleting a session removes it everywhere.
+live, a few seconds behind. You can also [work with it from there](#working-with-another-devices-session).
+You cannot pin or delete it from there, and a session on a device that is offline reads as idle. Deleting a session removes it everywhere.
 Side chats are never uploaded, and subagents travel inside their parent. Attachments travel when a session moves.
 
 What does not sync: sessions in a repository without a git remote, repositories marked "Keep
@@ -102,6 +102,17 @@ upload the first time each workspace is opened afterwards.
 One host per machine does the uploading and downloading (a lease in `~/.marcode/sync/`); if that
 window or daemon exits, another takes over within half a minute. Work done while offline waits in
 `~/.marcode/sync/state.sqlite` and goes up when the server is back.
+
+## Working with another device's session
+
+Open another device's session and, if that device accepts work (see [below](#reach-a-pc-while-marcode-is-closed)), the composer sends to it. The session keeps running on its own machine, with its own files and settings. From here you can send a message, stop the turn, answer an approval or a question, cancel a queued message, and change the model, effort or permission mode.
+
+- What you sent stays above the box as "Sending to PC-desk" until that machine confirms it. If it did not get through you see **Not sent**, or **May not have arrived** when nobody can tell, with Retry and Discard (`Ctrl+R` and `Ctrl+X` in the terminal). Closing Marcode here drops anything still unsent.
+- A message never runs twice, and one that waited more than ten minutes does not run at all.
+- Files, `@` mentions, `!` commands, side chats, `/context` and `/mcp` only work on the machine the session runs on.
+- A machine that does not accept work can still be stopped from here, and nothing else. Offline machines, and ones with an older Marcode, are read-only.
+- Keep the extension and the terminal program on the same version on a machine you work with this way: an older one running beside a newer one can drop what other devices send.
+- Bypass permissions cannot be turned on from another device unless that machine sets `sync.allowBypass` in its `config.json`.
 
 ## Moving a session
 
@@ -120,7 +131,7 @@ Exactly one machine owns a session at a time: the server keeps an owner record t
 
 ## Reach a PC while Marcode is closed
 
-By default another device can only ask for a session while its project is open here. Turn on **Accept work from my other devices** in the Sync dialog (`a` in the terminal's), or run:
+By default other devices can read this machine's sessions, stop them, and move one away while its project is open here, and nothing more. Turn on **Accept work from my other devices** in the Sync dialog (`a` in the terminal's), or run:
 
 ```sh
 marcode machine enable     # also starts it at every login
@@ -128,7 +139,7 @@ marcode machine status     # is it on, is it listening, does it start at login
 marcode machine disable
 ```
 
-A small background process then listens for your paired devices and opens the project in the background when one asks for a session of it. It is off until you turn it on, on each machine by itself, and it needs the `marcode` terminal program (the VS Code extension uses that program too). The machine has to be awake and signed in: a sleeping PC answers nothing.
+A small background process then listens for your paired devices and opens the project in the background when one sends it a message or asks for a session of it. It is off until you turn it on, on each machine by itself, and it needs the `marcode` terminal program (the VS Code extension uses that program too). The machine has to be awake and signed in: a sleeping PC answers nothing.
 
 It starts through launchd on macOS, a systemd user unit on Linux and the Run key on Windows. On a Linux box nobody signs in to, run `loginctl enable-linger` once so it keeps running. Its log is `~/.marcode/machine/listener.log`. Leaving sync turns it off.
 
@@ -168,10 +179,10 @@ trusted to keep and order the data; a server that withholds or drops records is 
 
 | Where | What |
 |---|---|
-| `~/.marcode/config.json` | `sync.server`, `sync.deviceName`, `sync.acceptWork` |
+| `~/.marcode/config.json` | `sync.server`, `sync.deviceName`, `sync.acceptWork`, `sync.allowBypass` |
 | `~/.marcode/sync/state.sqlite` | the outbox, what was published, per-device cursors |
 | `~/.marcode/sync/remote-memory.sqlite` | other devices' memory, for recall |
-| `~/.marcode/sync/mirror/<device>/` | other devices' sessions: `sessions.json` and one JSONL per session; `mirror/devices.json` holds who is online, `mirror/machines.json` what each device can do |
+| `~/.marcode/sync/mirror/<device>/` | other devices' sessions: `sessions.json` and one JSONL per session; `mirror/devices.json` holds who is online, `mirror/machines.json` what each device can do, `mirror/commands/` and `mirror/command-replies/` what is waiting to run or be read |
 | `~/.marcode/machine/` | the background listener's lock, status and log |
 | `~/.marcode/program.json` | where the `marcode` program is, for the extension |
 | `~/.marcode/sync/credentials.json` (0600) | device id, token, device key pair, every encryption key epoch |
