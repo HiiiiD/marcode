@@ -17,6 +17,7 @@ import { SandboxMachines, type SandboxMachinesDeps } from '../sandbox/sandbox-ma
 import { checkoutsFor } from './checkouts';
 import { CommandExecutor } from './command-executor';
 import { CommandSender } from './command-sender';
+import { OutgoingFile } from './outgoing-file';
 import { HandedOff } from './handed-off';
 import { HandoffService } from './handoff-service';
 import { MoveHolds } from './move-holds';
@@ -39,7 +40,7 @@ export function wireMoves(deps: {
   const handedOff = new HandedOff(stores.state, deps.workspace);
   manager.setHandedOff(handedOff);
   manager.setRemoteSessions(new RemoteSessions({
-    root: stores.mirrorRoot, handedOff, windowProjects: () => manager.windowProjects(), tailIntervalMs: deps.pollMs,
+    root: stores.mirrorRoot, handedOff, wakeable: (deviceId) => sandboxes.waker.has(deviceId), windowProjects: () => manager.windowProjects(), tailIntervalMs: deps.pollMs,
     owners: { key: (id) => ownerKey(creds, id), self: { deviceId: creds.deviceId, deviceName: creds.deviceName }, sync: stores.state },
   }));
   const threads = new ThreadPublisher({ state: stores.state, providers: deps.providers, publishable, excluded: deps.excluded });
@@ -75,7 +76,7 @@ export function wireMoves(deps: {
   const note = (id: string, text: string): void => {
     void manager.open(id).then((s) => s.noteMove(text)).catch((err: unknown) => { console.error('[mar-code] sync: could not write into the session', err); });
   };
-  const sandboxes = new SandboxMachines({
+  const sandboxes: SandboxMachines = new SandboxMachines({
     home: deps.home, workspace: deps.workspace, mirrorRoot: stores.mirrorRoot, where, note, warn: deps.warn,
     retire: (record, all) => retireDevice(deps.home, record, all),
     failed: (id, name, reason, prompt) => { handoffs.failedBefore(id, name, reason, prompt); },
@@ -111,13 +112,13 @@ export function wireMoves(deps: {
   };
   const moves = new MoveService({
     manager, state: stores.state, home: deps.home, mirrorRoot: stores.mirrorRoot, roots: deps.roots, projects: deps.projects, excluded: deps.excluded,
-    warn: deps.warn, leftFrom: (id) => handedOff.marks().get(id)?.code, madeHere: (deviceId) => sandboxes.made(deviceId), cameBack: (from) => sandboxes.cameBack(from), hostKind: deps.hostKind, workspace: deps.workspace, allowBypass: async () => (await settings()).allowBypass,
+    warn: deps.warn, leftFrom: (id) => handedOff.marks().get(id)?.code, madeHere: (deviceId) => sandboxes.made(deviceId), waker: sandboxes.waker, cameBack: (from) => sandboxes.cameBack(from), hostKind: deps.hostKind, workspace: deps.workspace, allowBypass: async () => (await settings()).allowBypass,
     takeOverAfterMs: deps.takeOverAfterMinutes * 60_000, ...(deps.pollMs !== undefined ? { pollMs: deps.pollMs } : {}),
   });
   manager.setMoveService(moves);
   const sender = new CommandSender({
     mirrorRoot: stores.mirrorRoot, row: (id) => manager.remoteRow(id), changed: (id, outgoing) => { manager.setOutgoing(id, outgoing); },
-    push,
+    push, kept: new OutgoingFile(path.join(deps.workspace, 'outgoing.json')), wake: (deviceId) => sandboxes.waker.wake(deviceId),
   });
   manager.setRemoteCommands(sender);
   const executor = new CommandExecutor({
@@ -133,9 +134,9 @@ export function wireMoves(deps: {
   return {
     resume: async () => {
       void Promise.all(deps.roots().map((root) => pruneKept(root))).catch(() => { /* the next start tries again */ });
-      await holds.resume(); moves.start(); handoffs.start(); sandboxes.start();
+      await holds.resume(); moves.start(); handoffs.start(); sandboxes.start(); await sender.restore();
     },
-    active: () => responder.active() + moves.active() + handoffs.active(),
+    active: () => responder.active() + moves.active() + handoffs.active() + sender.active(),
     dispose: async () => { handoffs.dispose(); await sandboxes.dispose(); sender.dispose(); responder.dispose(); await executor.dispose(); await moves.dispose(); },
   };
 }

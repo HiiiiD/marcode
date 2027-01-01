@@ -24,7 +24,7 @@ export function HistoryRow({ session }: { session: SessionSummary }) {
   // Another device's session: this device can only read it, so it offers no pin, re-summarize or stop.
   const local = session.remote === undefined;
   const requestMove = useContext(MoveRequest);
-  const offline = session.remote?.online === false;
+  const offline = session.remote?.online === false && session.remote.reach !== 'stopped';
   const where = session.remote && [session.remote.handedOff ? `on ${session.remote.deviceName}` : undefined, session.remote.branch, session.remote.relCwd !== '.' ? middleTruncate(session.remote.relCwd, 40) : undefined]
     .filter(Boolean).join(' · ');
 

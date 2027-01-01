@@ -16,6 +16,7 @@ import { isPrivateServer } from '../../sync/server-url';
 import type { Result } from '../../sync/sync-client';
 import type { CameBack } from '../sync/arrivals';
 import { reasonOf, SandboxKeeper, type SandboxKeeperDeps } from './sandbox-keeper';
+import { SandboxWaker } from './waker';
 import { setUp } from './set-up';
 
 export interface SandboxMachinesDeps extends SandboxKeeperDeps {
@@ -38,15 +39,22 @@ const slug = (text: string): string => text.toLowerCase().replace(/[^a-z0-9]+/g,
 /** Sandboxes as places to hand a session to: each is made for one, prepared, and deleted once it is not needed. */
 export class SandboxMachines implements MachineSource {
   private readonly keeper: SandboxKeeper;
+  readonly waker: SandboxWaker;
   private readonly facts = new Map<string, { at: number; facts: Promise<SandboxFacts> }>();
 
-  constructor(private readonly deps: SandboxMachinesDeps) { this.keeper = new SandboxKeeper(deps, () => this.sandboxes()); }
+  constructor(private readonly deps: SandboxMachinesDeps) {
+    const open = () => this.sandboxes();
+    this.waker = new SandboxWaker({ home: deps.home, mirrorRoot: deps.mirrorRoot, open, warn: deps.warn,
+      unreachable: async () => { const server = await deps.server(); return !server ? 'This device left sync.' : server.canRestrict.ok ? undefined : 'The sync server cannot be reached, so nothing was started.'; },
+      ...(deps.pollMs !== undefined ? { pollMs: deps.pollMs } : {}) });
+    this.keeper = new SandboxKeeper({ ...deps, round: () => this.waker.refresh() }, open);
+  }
 
   start(): void { this.keeper.start(); }
   tidy(): Promise<void> { return this.keeper.tidy(); }
   cameBack(from: CameBack): Promise<void> { return this.keeper.cameBack(from); }
   async made(deviceId: string): Promise<boolean> { return (await readRecords(this.deps.home).catch(() => [])).some((r) => r.deviceId === deviceId && !r.gone); }
-  dispose(): Promise<void> { return this.keeper.dispose(); }
+  dispose(): Promise<void> { this.waker.dispose(); return this.keeper.dispose(); }
 
   private async sandboxes(): Promise<{ all: Sandboxes; config: Record<string, SandboxConfig> }> {
     const { config } = await loadConfig(configPath(this.deps.home));

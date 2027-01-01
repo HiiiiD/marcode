@@ -2,7 +2,7 @@ import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 import type { OwnerRecord } from '../../sync/api-types';
 import type { CommandReplyPayload } from '../../sync/command-records';
-import type { MachineInfo } from '../../sync/machine-records';
+import { type MachineInfo, machineInfo } from '../../sync/machine-records';
 import type { MovePayload } from '../../sync/move-records';
 import type { SessionPayload } from '../../sync/session-records';
 import { writeFileAtomic } from '../atomic-file';
@@ -84,9 +84,10 @@ export class SessionMirror {
     }
   }
 
-  async applyMachine(deviceId: string, { acceptsWork, providers, projects, commands }: MachineInfo): Promise<void> {
+  /** A sandbox makes no others: a list of them from one could have this computer start somebody's machine. */
+  async applyMachine(deviceId: string, info: MachineInfo, restricted = false): Promise<void> {
     const machines = await readMachines(this.root);
-    await writeFileAtomic(path.join(this.root, MACHINES_FILE), JSON.stringify({ ...machines, [deviceId]: { acceptsWork, providers, projects, commands } }));
+    await writeFileAtomic(path.join(this.root, MACHINES_FILE), JSON.stringify({ ...machines, [deviceId]: machineInfo({ ...info, ...(restricted ? { sandboxes: undefined } : {}) }) }));
   }
 
   private owners: OwnerRecord[] | undefined;

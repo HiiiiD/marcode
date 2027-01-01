@@ -8,6 +8,8 @@ export interface MoveDialogView {
   title: string; lines: string[]; options: Array<{ key: string; label: string; detail?: string }>; selected?: string;
   /** What a take over loses; rendered as a callout, never as one of the neutral `lines`. */
   warning?: string;
+  /** Going on without the other machine, next to the action that waits for it. */
+  instead?: string;
   checkbox?: string; progress?: string; error?: string;
   action: { label: string; disabled: boolean; kind: 'move' | 'take-over' | 'close' };
 }
@@ -42,8 +44,9 @@ export function choiceFromKey(key: string, cancelTurn: boolean): MoveChoice {
 }
 
 type Step = Extract<MoveStatus, { state: 'waiting' }>['step'];
-const STEPS: Record<'move' | 'take-over', Step[]> = { move: ['reply', 'transcript', 'code', 'thread', 'claim'], 'take-over': ['thread', 'claim'] };
+const STEPS: Record<'move' | 'take-over', Step[]> = { move: ['wake', 'reply', 'transcript', 'code', 'thread', 'claim'], 'take-over': ['thread', 'claim'] };
 const STEP: Record<Step, (owner: string) => string> = {
+  wake: () => 'Starting the sandbox…',
   reply: (owner) => `Waiting for ${owner} to hand it over…`,
   transcript: () => 'Copying the transcript…',
   code: () => 'Unpacking the code in a new worktree…',
@@ -71,17 +74,18 @@ export function moveDialogView(input: { panel: MovePanel; status?: MoveStatus; c
     ? `${panel.ownerName} was last seen ${seenAt(panel.lastSeenAt, input.now)} (${lastSeen(panel.lastSeenAt, input.now ?? Date.now())}). ${back
       ? `A turn it was running is lost. Changes made on ${panel.ownerName} that were not pushed are not here. ${folder(back.root)} is as you left it.`
       : 'A turn it was running is lost, and code it didn\'t push isn\'t here.'}`
-    : undefined;
+    : panel.startFailed?.takeOver ? `The sandbox could not be started a moment ago: ${panel.startFailed.reason} Taking over goes on here without it: changes that were not pushed stay in the sandbox, which is kept.` : undefined;
   const options: MoveDialogView['options'] = back ? [] : panel.checkouts.map((c) => ({ key: `root:${c.root}`, label: c.branch ? `${folder(c.root)} · ${c.branch}` : folder(c.root), detail: c.root }));
   if (worktreeOffered(panel)) { options.push({ key: `worktree:${panel.branch!}`, label: `New worktree for ${panel.branch!}` }); }
   const kind = takeOver ? 'take-over' as const : 'move' as const;
   const moving = status?.state === 'waiting';
   const selected = choiceKey(choice);
-  const steps = STEPS[kind].filter((s) => s !== 'code' || panel.carries || back || (moving && status.step === 'code'));
+  const steps = STEPS[kind].filter((s) => (moving && status.step === s) || (s === 'code' ? panel.carries || back : s === 'wake' ? panel.stopped : true));
   const idle = status?.state === 'failed' ? 'Try again' : takeOver ? 'Take over anyway' : back ? 'Move back' : 'Move here';
   return {
     title: takeOver ? `Take over "${name}"` : `Move "${name}" ${back ? 'back here' : 'here'}`,
     lines, options, ...(selected ? { selected } : {}), ...(warning ? { warning } : {}),
+    ...(panel.startFailed?.takeOver && !moving ? { instead: 'Take over' } : {}),
     ...(!takeOver && input.running ? { checkbox: `Stop the running turn on ${panel.ownerName}` } : {}),
     ...(moving ? { progress: `Step ${steps.indexOf(status.step) + 1} of ${steps.length} · ${status.step === 'code' && back ? 'Unpacking the code…' : STEP[status.step](panel.ownerName)}` } : {}),
     ...(status?.state === 'failed' ? { error: status.reason } : {}),
@@ -101,11 +105,11 @@ export function moveFailedMessage(panel: MovePanel, name: string, reason: string
   return panel.mode === 'take-over' ? `Couldn't take over "${name}": ${reason}` : `Couldn't move "${name}" ${panel.back ? 'back here' : 'here'}: ${reason}`;
 }
 
-export function moveMessage(panel: MovePanel, choice: MoveChoice): WebviewToHost | undefined {
+export function moveMessage(panel: MovePanel, choice: MoveChoice, instead = false): WebviewToHost | undefined {
   if (panel.mode === 'unavailable') { return undefined; }
   const target = choice.createWorktree ? { createWorktree: choice.createWorktree } : choice.root ? { root: choice.root } : undefined;
   if (!target) { return undefined; }
-  return panel.mode === 'take-over'
+  return panel.mode === 'take-over' || instead
     ? { t: 'take-over-session', id: panel.id, target }
     : { t: 'move-session', id: panel.id, target, cancelTurn: choice.cancelTurn };
 }

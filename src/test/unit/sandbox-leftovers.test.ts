@@ -81,6 +81,25 @@ suite('what is left in a sandbox', function () {
       assert.strictEqual((await m.look()).length, 1);
     });
 
+    // The way nvm installs itself: one release, fetched alone, with no branch that has it.
+    test('a tool installed at a release holds no work, until somebody commits to it', async () => {
+      const m = await machine();
+      const other = gitIn(m.other);
+      other('commit', '-q', '--allow-empty', '-m', 'release');
+      other('push', '-q', 'origin', 'HEAD:refs/tags/v1');
+      other('reset', '-q', '--hard', 'HEAD~1');
+      const tool = path.join(m.top, '.tool');
+      await fs.mkdir(tool);
+      const git = gitIn(tool);
+      git('init', '-q');
+      git('remote', 'add', 'origin', `file://${m.origin}`);
+      git('fetch', '-q', 'origin', 'tag', 'v1', '--depth=1');
+      git('checkout', '-q', 'v1');
+      assert.deepStrictEqual(await m.look(), []);
+      git('-c', 'user.name=T', '-c', 'user.email=t@example.invalid', 'commit', '-q', '--allow-empty', '-m', 'mine');
+      assert.strictEqual((await m.look()).length, 1);
+    });
+
     test('commits in a submodule that exist nowhere else are found, although their names travelled', async () => {
       const m = await machine();
       const git = gitIn(m.root);

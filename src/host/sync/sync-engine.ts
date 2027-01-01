@@ -49,6 +49,9 @@ export class SyncEngine {
   private pushing = false;
   private pulling: Promise<void> | undefined;
   private pullAgain = false;
+  private lastPullComplete = false;
+  /** The server said that this device is not one of its any more. */
+  private turnedAway = false;
   private telling: Promise<boolean> | undefined;
   private tellAgain: Promise<boolean> | undefined;
   private pullFailures = 0;
@@ -83,6 +86,26 @@ export class SyncEngine {
       await this.push();
       if (this.deps.state.outboxSize() > 0) { await new Promise((r) => setTimeout(r, 100)); }
     }
+  }
+
+  /**
+   * True once the server has everything from here and this device everything from there; false when that was not so
+   * within `ms`. A device the server turned away has nothing more to wait for.
+   */
+  async caughtUp(ms: number): Promise<boolean> {
+    const until = Date.now() + ms;
+    while (Date.now() < until) {
+      if (this.turnedAway) { return true; }
+      if (this.holding && this.deps.state.outboxSize() > 0) { await this.push(); }
+      if (this.holding && this.deps.state.outboxSize() === 0) {
+        // One that is under way may have looked already; the one after it has not.
+        await this.pulling;
+        await this.pull();
+        if (this.lastPullComplete && !this.pulling && this.holding && this.deps.state.outboxSize() === 0) { return true; }
+      }
+      await new Promise((r) => setTimeout(r, 200));
+    }
+    return false;
   }
 
   private scheduleClaim(): void {
@@ -183,11 +206,12 @@ export class SyncEngine {
         if (batch.length === 0) { return; }
         const result = await session.client.pushRecords(batch);
         if (result.ok) {
+          this.turnedAway = false;
           this.deps.state.remove(batch.map((r) => r.recordId));
           this.counts.pushed += batch.length;
           continue;
         }
-        if (result.error === REVOKED_ERROR) { await this.stop(); return; }
+        if (result.error === REVOKED_ERROR) { this.turnedAway = true; await this.stop(); return; }
         if (!REJECTED.test(result.error)) { return; }
         // A refused batch: send it one at a time so the one record the server will not take is dropped alone.
         for (const row of batch) {
@@ -225,6 +249,7 @@ export class SyncEngine {
       .catch((err: unknown) => { console.error('[mar-code] sync: pull failed', err); return false; })
       .then((complete) => {
         this.pulling = undefined;
+        this.lastPullComplete = complete;
         // The event that asked for this pull does not come twice, and the next poll is minutes away.
         if (complete) { this.pullFailures = 0; } else { this.retryPull(); }
         if (this.pullAgain) { this.pullAgain = false; void this.pull(); }
@@ -246,9 +271,10 @@ export class SyncEngine {
     if (!session) { return true; }
     const streams = await session.client.streams();
     if (!streams.ok) {
-      if (streams.error === REVOKED_ERROR) { await this.stop(); return true; }
+      if (streams.error === REVOKED_ERROR) { this.turnedAway = true; await this.stop(); return true; }
       return false;
     }
+    this.turnedAway = false;
     let complete = true;
     for (const stream of streams.value) {
       if (stream.deviceId === session.creds.deviceId || !isSafeId(stream.deviceId)) { continue; }
@@ -354,7 +380,7 @@ export class SyncEngine {
     const machine = raw === undefined ? undefined : parseMachinePayload(raw);
     if (machine && this.deps.mirror) {
       if ('newerFormat' in machine) { this.deps.mirror.markNewerFormat(deviceId); return 'skipped'; }
-      return this.deps.mirror.applyMachine(deviceId, machine).then(() => 'applied' as const, (err: unknown) => {
+      return this.deps.mirror.applyMachine(deviceId, machine, this.restricted.get(deviceId)).then(() => 'applied' as const, (err: unknown) => {
         console.error('[mar-code] sync: could not store a machine record', err);
         this.counts.failed++;
         return 'failed' as const;

@@ -1,11 +1,11 @@
-import type { SessionSummary } from '../protocol/messages';
+import type { RemoteReach, SessionSummary } from '../protocol/messages';
 import { displayStatus } from '../client-core/display-status';
 
 export type SortKey = 'updatedAt' | 'createdAt';
 export type SortDir = 'asc' | 'desc';
 export interface HistoryQuery { sort: SortKey; dir: SortDir; text: string; needsAttention?: boolean }
 export interface DeviceGroup {
-  deviceId: string; deviceName: string; online: boolean; lastSeenAt: number; newerFormat: boolean; sessions: SessionSummary[];
+  deviceId: string; deviceName: string; online: boolean; lastSeenAt: number; reach?: RemoteReach; newerFormat: boolean; sessions: SessionSummary[];
 }
 /** `devices`: other devices' sessions, one group per device by name, after this device's own and those it handed off. */
 export interface HistoryGroups { pinned: SessionSummary[]; rest: SessionSummary[]; devices: DeviceGroup[] }
@@ -35,8 +35,8 @@ export function queryHistory(sessions: SessionSummary[], q: HistoryQuery): Histo
   const devices = new Map<string, DeviceGroup>();
   for (const s of kept) {
     if (!s.remote || ours(s)) { continue; }
-    const { deviceId, deviceName, online, lastSeenAt, newerFormat } = s.remote;
-    const group = devices.get(deviceId) ?? { deviceId, deviceName, online, lastSeenAt, newerFormat: newerFormat === true, sessions: [] };
+    const { deviceId, deviceName, online, lastSeenAt, reach, newerFormat } = s.remote;
+    const group = devices.get(deviceId) ?? { deviceId, deviceName, online, lastSeenAt, ...(reach ? { reach } : {}), newerFormat: newerFormat === true, sessions: [] };
     group.sessions.push(s);
     devices.set(deviceId, group);
   }

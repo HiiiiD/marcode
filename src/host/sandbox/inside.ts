@@ -29,6 +29,8 @@ const WORK: Work = {
     // Before pairing: a device that is there and would refuse every offer helps nobody.
     await patchConfig(file, {
       enabledProviders: [provider], update: { auto: false },
+      // Nobody opens a window there, and it is paid for by the minute.
+      daemon: { idleMinutes: 5 },
       // The mode stays the user's choice for each session; this machine holds nothing but its work.
       sync: { server, deviceName: name, acceptWork: true, allowBypass: true },
       ...(own === projectId ? {} : { projects: { overrides: [{ path: root, project: projectId }] } }),

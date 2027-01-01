@@ -12,6 +12,8 @@ export interface RemoteSessionsDeps {
   windowProjects: () => Promise<Set<string>>;
   tailIntervalMs?: number;
   handedOff?: HandedOff;
+  /** Whether it is a sandbox that can be started from here. */
+  wakeable?: (deviceId: string) => boolean;
   /** Ownership between devices; absent when this device is not paired. */
   owners?: { key: (sessionId: string) => string | undefined; self: { deviceId: string; deviceName: string }; sync: SyncState };
 }
@@ -19,8 +21,8 @@ export interface RemoteSessionsDeps {
 /** Published fields that go away again: a row that no longer has one must lose it here too. */
 export const CLEARED_REMOTELY = ['waitingOn', 'queued', 'finishedAt'] as const;
 
-function reachOf(device: DevicePresence | undefined, machine: MachineInfo | undefined): RemoteReach {
-  if (device?.online !== true) { return 'offline'; }
+function reachOf(device: DevicePresence | undefined, machine: MachineInfo | undefined, wakeable: boolean): RemoteReach {
+  if (device?.online !== true || machine?.stopped) { return wakeable ? 'stopped' : 'offline'; }
   if (device.newerFormat || !machine?.commands) { return 'old'; }
   return machine.acceptsWork ? 'ok' : 'closed';
 }
@@ -75,13 +77,16 @@ export class RemoteSessions {
       const leaving = mark && ceded.find((c) => c.id === row.state.id);
       if (mine && !mine.remote && !leaving) { continue; }
       const device = byDevice.get(row.deviceId);
-      const online = device?.online === true;
+      const machine = machines[row.deviceId];
+      // One that is turning itself off is still connected for a moment.
+      const online = device?.online === true && !machine?.stopped;
+      const reach = reachOf(device, machine, this.deps.wakeable?.(row.deviceId) === true);
       const plain: SessionState = {
         ...row.state,
         // An offline owner runs nothing: its last mirrored "running" is a stale word.
         status: online ? row.state.status : 'idle',
         remote: {
-          deviceId: row.deviceId, deviceName: device?.name ?? row.deviceId, online, reach: reachOf(device, machines[row.deviceId]), lastSeenAt: device?.lastSeenAt ?? 0, relCwd: row.relCwd,
+          deviceId: row.deviceId, deviceName: device?.name ?? row.deviceId, online, reach, ...(reach === 'stopped' && !machine?.stopped ? { lost: true as const } : {}), lastSeenAt: device?.lastSeenAt ?? 0, relCwd: row.relCwd,
           ...(row.branch ? { branch: row.branch } : {}), ...(row.gap ? { gap: true as const } : {}),
           ...(device?.newerFormat ? { newerFormat: true as const } : {}),
         },

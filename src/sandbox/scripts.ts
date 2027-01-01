@@ -89,9 +89,12 @@ done
 `;
 
 /** Starts the listener unless it runs. Marcode runs this after every start of the machine: a provider starts nothing by itself. */
-export function bootScript({ stopSelf, restartCode }: { stopSelf?: string; restartCode: number }): string {
+export function bootScript({ stopSelf, restartCode, idleMinutes }: { stopSelf?: string; restartCode: number; idleMinutes: number }): string {
   return `${HEAD}printf %s ${q(KEEPER.replaceAll('RESTART', String(restartCode)))} > "$D/keeper.sh"
 ${stopSelf ? `printf '%s\\n' ${q(stopSelf)} > "$D/stop.sh"` : 'rm -f "$D/stop.sh"'}
+echo ${Math.floor(idleMinutes)} > "$D/idle"
+# One that is just about to stop itself sees that it is wanted.
+touch "$D/woken"
 # -o: what the keeper starts outlives it and must not hold the lock.
 nohup setsid flock -n -o "$D/keeper.lock" bash "$D/keeper.sh" >"$D/keeper.log" 2>&1 </dev/null &`;
 }

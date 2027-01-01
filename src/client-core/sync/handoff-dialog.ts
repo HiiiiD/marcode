@@ -88,7 +88,11 @@ export const isLeaving = (s: Pick<SessionSummary, 'handoff'>): boolean =>
 
 /** Said only once the other machine owns the session. */
 export function handedOffNotice(s: Pick<SessionSummary, 'remote' | 'status'>): string | undefined {
-  if (!s.remote?.handedOff || !s.remote.online) { return undefined; }
+  if (!s.remote?.handedOff) { return undefined; }
+  if (s.remote.reach === 'stopped') {
+    return s.remote.lost ? `${s.remote.deviceName} cannot be reached right now. Writing here starts it if that is needed.` : `Stopped on ${s.remote.deviceName}. Writing here starts it again.`;
+  }
+  if (!s.remote.online) { return undefined; }
   return `${s.status === 'running' ? 'Running' : 'Now'} on ${s.remote.deviceName}. You can close this computer.`;
 }
 

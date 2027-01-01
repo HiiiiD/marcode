@@ -1,4 +1,5 @@
 import { execFile } from 'node:child_process';
+import * as fs from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { runGit } from '../code/run-git';
@@ -45,7 +46,9 @@ async function holdsWork(dir: string): Promise<boolean> {
   if (await must(dir, ['status', '--porcelain', '--untracked-files=normal'])) { return true; }
   if (await must(dir, ['stash', 'list'])) { return true; }
   const head = (await git(dir, ['rev-parse', '--verify', '--quiet', 'HEAD^{commit}'])).out.trim();
-  return await must(dir, ['rev-list', '--count', '--branches', ...(head ? [head] : []), '--not', '--remotes']) !== '0';
+  // Where a shallow fetch ends came from a remote, also when no branch there has it: tools install themselves that way.
+  const fetched = (await fs.readFile(await must(dir, ['rev-parse', '--path-format=absolute', '--git-path', 'shallow']), 'utf8').catch(() => '')).split('\n').filter((l) => l !== '');
+  return await must(dir, ['rev-list', '--count', '--branches', ...(head ? [head] : []), '--not', '--remotes', ...fetched]) !== '0';
 }
 
 /** The repositories besides the one at `root` with work that exists only here. */

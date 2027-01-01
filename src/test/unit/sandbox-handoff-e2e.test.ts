@@ -15,7 +15,7 @@ const ROOT = path.resolve(__dirname, '../../..');
 let local: LocalSandboxes | undefined;
 teardown(async () => { await cleanUpHosts(); local?.clear(); });
 
-async function rig() {
+async function rig(minuteMs = 60_000) {
   const sandboxes = local = new LocalSandboxes();
   const { origin, dirs } = await originAndClones(['desk', 'laptop']);
   sandboxes.furnish = async (home) => {
@@ -28,7 +28,7 @@ async function rig() {
   };
   // MARCODE_PROGRAM: the compiled program instead (yarn build:tui:bin).
   const program = process.env.MARCODE_PROGRAM ?? path.join(await tmpDir('mar-prog-'), 'marcode');
-  if (!process.env.MARCODE_PROGRAM) { await fs.writeFile(program, `#!/bin/bash\nexec ${process.execPath} --require ${ROOT}/node_modules/tsx/dist/cjs/index.cjs ${ROOT}/src/test/fixtures/marcode-program.ts "$HOME" "$@"\n`); }
+  if (!process.env.MARCODE_PROGRAM) { await fs.writeFile(program, `#!/bin/bash\nexport MARCODE_MINUTE_MS=${minuteMs}\nexec ${process.execPath} --require ${ROOT}/node_modules/tsx/dist/cjs/index.cjs ${ROOT}/src/test/fixtures/marcode-program.ts "$HOME" "$@"\n`); }
   const world = await twoHosts({
     repos: [dirs[0], dirs[1]], openSandbox: async () => sandboxes,
     sandboxes: { boat: { type: 'boat', marcode: pathToFileURL(program).href, reachesServer: true } },
@@ -91,5 +91,25 @@ const handoffOf = (m: Machine, id: string) => m.row(id)?.handoff;
     await until('so is its device', async () => (await r.devices()).join() === 'desk,laptop');
     const text = JSON.stringify((await (await r.laptop.host.manager.open(r.id)).snapshot()).items);
     assert.match(text, /Its sandbox on Local is deleted/);
+  });
+
+  test('it stops itself once it is idle, and a message or a move back starts it again', async function () {
+    if (process.env.MARCODE_PROGRAM) { this.skip(); }
+    const r = await rig(400);
+    const row = () => r.laptop.row(r.id);
+    await r.handOff();
+    await until('handed over', () => { const h = handoffOf(r.laptop, r.id); if (h && 'failed' in h) { throw new Error(h.failed); } return row()?.remote?.handedOff === true; }, 90_000);
+    await until('it stopped', async () => row()?.remote?.reach === 'stopped' && (await r.sandboxes.status(r.sandboxes.boxes[0].id)).state === 'stopped', 60_000);
+    const ended = row()?.turnEndedAt;
+    await r.laptop.router.handle({ t: 'send', id: r.id, text: 'one more thing' });
+    await until('it says that it starts it', () => row()?.outgoing?.[0]?.waking === true);
+    await until('the message was answered', () => row()?.outgoing === undefined || row()?.outgoing?.length === 0, 40_000);
+    await until('a second turn', () => row()?.turnEndedAt !== undefined && row()?.turnEndedAt !== ended, 40_000);
+    await until('it stopped again', async () => row()?.remote?.reach === 'stopped' && (await r.sandboxes.status(r.sandboxes.boxes[0].id)).state === 'stopped', 60_000);
+    await r.laptop.router.handle({ t: 'move-session', id: r.id, target: { root: r.laptop.repo }, cancelTurn: false });
+    assert.strictEqual(row()?.remote, undefined);
+    const text = JSON.stringify((await (await r.laptop.host.manager.open(r.id)).snapshot()).items);
+    assert.match(text, /one more thing/);
+    await until('the sandbox is gone', async () => r.sandboxes.boxes.length === 0 && (await r.records()).length === 0);
   });
 });

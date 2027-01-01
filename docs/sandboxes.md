@@ -12,7 +12,13 @@ What you need: [sync](sync.md) with a server the sandbox can reach, a repository
 
 A sandbox can read everything you sync while it exists, and is on your sync server as a device that can write to this one session only. Deleting it takes that access away and changes the sync key.
 
-Nothing stops a sandbox that has finished its work yet: stop it with `marcode sandbox stop`, or move the session back.
+## Stopping and starting
+
+A sandbox turns itself off once it has had nothing to do for 30 minutes (`idleMinutes` in [the settings](#the-settings)), whether any of your computers is on or not. A running turn, something the agent left running in the background, a question or an approval that waits for you, and anything it has not sent to your sync server yet keep it on. While the sync server cannot be reached it stays on too, for three hours at most; what it could not send stays on its disk and goes at the next start. One that cannot turn itself off is stopped by one of your computers as soon as one is on.
+
+The pane then says **Stopped on Boat**. Write a message there and Marcode starts the sandbox first, which takes up to a minute or two, and then sends it; **Move back** starts it too. Another computer of yours can do the same when it has the same Boat account set up; without it, the session there reads as offline. If a sandbox cannot be started, the message stays in the pane as not sent, with the reason. **Move back** then also offers to take the session over, without what only the sandbox has.
+
+Boat keeps the files of a stopped sandbox for a limited time, so move work back that you want to keep.
 
 ## Setting up Boat
 
@@ -65,6 +71,7 @@ Options of `add boat`: `--environment <name>` when yours is not called `marcode`
 ```
 
 - `env`: logins to pass along when the provider does not have them, from `CLAUDE_CODE_OAUTH_TOKEN` (made by `claude setup-token`), `OPENAI_API_KEY` and `GITHUB_TOKEN`. `marcode sandbox secret boat GITHUB_TOKEN` asks for the value and adds the name here.
+- `idleMinutes`: how long a sandbox may have nothing to do before it turns itself off, 30 by default and at least 5. Counts from the next start of a sandbox.
 - `marcode`: an address to download the program from, when it should not be the release this computer runs.
 - `reachesServer`: `true` when the machines can reach a sync server on a private address. Without it Marcode takes for granted that they cannot.
 
