@@ -18,7 +18,8 @@ async function must(cwd: string, args: string[]): Promise<string> {
 /** Every folder on this machine with a `.git` in it, submodules among them. Throws when a place cannot be searched. */
 async function checkouts(marcodeHome: string): Promise<string[]> {
   const only = process.env.MARCODE_LEFTOVER_ROOTS;
-  const roots = only ? [only] : ['/', os.homedir()];
+  // By name too: each can be a file system of its own, which `-xdev` stays out of.
+  const roots = only ? [only] : ['/', os.homedir(), '/tmp', '/var/tmp', '/workspace', '/mnt'];
   const skip = [...SKIP_NAMES.flatMap((n) => ['-o', '-name', n]), ...[...SKIP_PATHS, marcodeHome].flatMap((p) => ['-o', '-path', p])].slice(1);
   const args = [...roots, '-xdev', '(', ...skip, ')', '-prune', '-o', '-name', '.git', '-print0', '-prune'];
   const [command, all] = process.platform === 'linux' && !only ? ['sudo', ['-n', 'find', ...args]] : ['find', args];
