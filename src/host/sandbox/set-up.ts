@@ -14,6 +14,8 @@ export interface SetUpDeps {
   step(text: string): void;
   signal: AbortSignal;
   retryMs?: number;
+  /** Gets it to a sync server that only the user's Tailscale network has. Before anything secret of Marcode's is in it. */
+  network?(run: (request: RunRequest) => Promise<string>): Promise<void>;
 }
 export interface SetUpPlan {
   login?: SandboxLogin; agent: string; server: string; projectId: string; sessionId: string;
@@ -65,6 +67,7 @@ class Said extends Error {}
 /** From a bare machine to one that can take the session: the logins first, since only the user can add one that is missing. */
 export async function setUp(deps: SetUpDeps, plan: SetUpPlan, joined: (device: { deviceId: string; root: string }) => Promise<void>): Promise<void> {
   const box = new InSandbox(deps);
+  if (deps.network) { deps.step('connecting it to your Tailscale network'); await deps.network((request) => box.run(request)); }
   deps.step('checking its logins');
   if (Object.keys(deps.env).length > 0) { await box.run({ command: SAVE_ENV, stdin: envFile(deps.env) }); }
   await box.run({ command: checkScript({ login: plan.login, server: plan.server, clone: plan.clone.url, label: deps.label }), timeoutSeconds: 180 });

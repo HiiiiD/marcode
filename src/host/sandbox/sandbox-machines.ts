@@ -6,13 +6,14 @@ import { PASSED_LOGINS, type SandboxConfig } from '../../sandbox/config';
 import { readRecords, type SandboxRecord } from '../../sandbox/records';
 import { Sandboxes, type SandboxesDeps } from '../../sandbox/sandboxes';
 import { readSecrets } from '../../sandbox/secrets';
+import { joinNetwork, tailnetFor } from '../../sandbox/tailscale/tailnet';
 import type { SandboxFacts, SandboxLogin } from '../../sandbox/types';
 import { APP_VERSION } from '../../shared/app-version';
 import { cloneUrl } from '../../shared/clone-url';
 import { projectIdFromRemote } from '../../shared/project-id';
 import { RELEASE_URL } from '../../shared/release-url';
 import { withTimeout } from '../../shared/with-timeout';
-import { isPrivateServer } from '../../sync/server-url';
+import { isPrivateServer, isTailnetServer } from '../../sync/server-url';
 import type { Result } from '../../sync/sync-client';
 import type { CameBack } from '../sync/arrivals';
 import { reasonOf, SandboxKeeper, type SandboxKeeperDeps } from './sandbox-keeper';
@@ -26,6 +27,8 @@ export interface SandboxMachinesDeps extends SandboxKeeperDeps {
   retire: (record: SandboxRecord, all: SandboxRecord[]) => Promise<void>;
   server: () => Promise<{ url: string; canRestrict: Result<boolean>; pair(sessionId: string): Promise<Result<string>> } | undefined>;
   releases?: string;
+  /** This computer's, in place of looking for one. */
+  tailnetAddress?: string;
   session: (id: string) => string | undefined;
   /** On its way to this computer, in any workspace. */
   arriving: (id: string) => boolean;
@@ -104,7 +107,11 @@ export class SandboxMachines implements MachineSource {
   }
 
   private async providerRefusal(all: Sandboxes, name: string, entry: SandboxConfig, need: MachineNeed, serverUrl: string | undefined): Promise<string | undefined> {
-    if (serverUrl && isPrivateServer(serverUrl) && !entry.reachesServer) { return 'your sync server is only reachable on your own network'; }
+    if (serverUrl && isPrivateServer(serverUrl) && !entry.reachesServer) {
+      if (!isTailnetServer(serverUrl)) { return 'your sync server is only reachable on your own network'; }
+      const network = await this.network().catch((err: unknown) => ({ refusal: reasonOf(err) }));
+      if ('refusal' in network) { return network.refusal; }
+    }
     if (!entry.marcode && !this.releases()) { return `this Marcode is not a released one; set sandboxes.${name}.marcode in config.json`; }
     try {
       const { logins } = await this.factsOf(all, name, entry);
@@ -116,6 +123,8 @@ export class SandboxMachines implements MachineSource {
       return reasonOf(err);
     }
   }
+
+  private network(): ReturnType<typeof tailnetFor> { return tailnetFor(this.deps.home, this.deps.tailnetAddress); }
 
   private releases(): string { return this.deps.releases ?? RELEASE_URL; }
 
@@ -163,6 +172,7 @@ export class SandboxMachines implements MachineSource {
     const identity = async (key: string): Promise<string | undefined> => (await runGit(need.cwd, ['config', '--get', key])).out.trim() || undefined;
     const [author, email] = await Promise.all([identity('user.name'), identity('user.email')]);
     const label = provider.label;
+    const network = isTailnetServer(server!.url) && !entry.reachesServer ? await this.network() : undefined;
     signal.throwIfAborted();
     step('creating the sandbox');
     let record: SandboxRecord = await all.create(name, `marcode-${slug(need.projectId.split('/').at(-1) ?? '')}`, {
@@ -170,7 +180,8 @@ export class SandboxMachines implements MachineSource {
     });
     const save = async (change: Partial<SandboxRecord>): Promise<void> => { record = { ...record, ...change }; await all.save(record); };
     try {
-      await setUp({ provider, id: record.id!, config: entry, label, env, step, signal, ...(stopSelf ? { stopSelf } : {}), ...(this.deps.pollMs !== undefined ? { retryMs: this.deps.pollMs } : {}) }, {
+      await setUp({ provider, id: record.id!, config: entry, label, env, step, signal, ...(stopSelf ? { stopSelf } : {}),
+        ...(network && 'settings' in network ? { network: (run) => joinNetwork(record, { ...network, server: server!.url, run, save }) } : {}), ...(this.deps.pollMs !== undefined ? { retryMs: this.deps.pollMs } : {}) }, {
         login: AGENTS[need.providerId], agent: need.providerId, server: server!.url, projectId: need.projectId, sessionId: need.sessionId,
         clone: { url: clone.ok ? clone.url : '', ...(author ? { name: author } : {}), ...(email ? { email } : {}) },
         program: { ...(entry.marcode ? { url: entry.marcode } : {}), releases: this.releases(), version: APP_VERSION },

@@ -7,6 +7,7 @@ export type CliCommand =
   | { kind: 'sync-server'; args: string[] }
   | { kind: 'sync'; action: SyncAction; args: string[] }
   | { kind: 'machine'; action: MachineAction; detach?: true }
+  | { kind: 'sandbox'; action: 'tailscale'; remove?: true }
   | { kind: 'sandbox'; action: 'add' | 'test' | 'list' | 'start' | 'stop' | 'delete'; name?: string; environment?: string; yes?: true }
   | { kind: 'sandbox'; action: 'secret'; name: string; variable: string }
   /** For the computer that made this machine, never for a person. */
@@ -31,7 +32,7 @@ function parseMachine(args: string[]): CliCommand | undefined {
 /** Like `machine`: `undefined` for a sentence, such as `marcode sandbox the parser`. */
 function parseSandbox(args: string[]): CliCommand | undefined {
   const [action, ...rest] = args;
-  if (action === undefined) { return { kind: 'error', message: 'sandbox needs one of: add boat, test, secret <provider> <variable>, list, start <sandbox>, stop <sandbox>, delete <sandbox>' }; }
+  if (action === undefined) { return { kind: 'error', message: 'sandbox needs one of: add boat, test, secret <provider> <variable>, tailscale, list, start <sandbox>, stop <sandbox>, delete <sandbox>' }; }
   const options: { name?: string; environment?: string; yes?: true } = {};
   const words: string[] = [];
   for (let i = 0; i < rest.length; i++) {
@@ -50,6 +51,7 @@ function parseSandbox(args: string[]): CliCommand | undefined {
     if (more.length > 1) { return undefined; }
     return word !== undefined && more.length === 1 ? { kind: 'sandbox', action, name: word, variable: more[0] } : { kind: 'error', message: 'sandbox secret needs a provider and a variable: marcode sandbox secret boat GITHUB_TOKEN' };
   }
+  if (action === 'tailscale') { return words.length === 0 ? { kind: 'sandbox', action } : words.length === 1 && word === '--remove' ? { kind: 'sandbox', action, remove: true } : undefined; }
   if (action === 'inside') { return word !== undefined && more.length === 0 ? { kind: 'sandbox', action, verb: word } : undefined; }
   if (more.length > 0) { return undefined; }
   switch (action) {
@@ -113,7 +115,7 @@ export const USAGE = [
   'marcode daemon --status|--stop [--force]   show or stop this workspace\'s background host; --force interrupts running sessions',
   'marcode sync setup|join|pair|devices|revoke|status|leave   pair this machine with your sync server (docs/sync.md)',
   'marcode machine status|enable|disable   let your other devices reach this PC while Marcode is closed',
-  'marcode sandbox add|test|secret|list|start|stop|delete   machines Marcode makes for one session (docs/sandboxes.md)',
+  'marcode sandbox add|test|secret|tailscale|list|start|stop|delete   machines Marcode makes for one session (docs/sandboxes.md)',
   'marcode sync-server [--data dir] [--port 8787] [--host 127.0.0.1]   run your own sync server',
   'marcode update                install the latest release (release builds also do this on their own)',
   'marcode --version             print the version',

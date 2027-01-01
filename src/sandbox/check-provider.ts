@@ -1,8 +1,10 @@
-import type { RunResult, SandboxProvider, SandboxState } from './types';
+import type { RunRequest, RunResult, SandboxProvider, SandboxState } from './types';
 
 export interface CheckOptions {
   report: (rule: string, problem?: string) => void;
   create: () => Promise<{ id: string; key: string; name: string }>;
+  /** What else has to hold on this computer, once the machine runs. Throws a reason. */
+  also?: { rule: string; check: (run: (request: RunRequest) => Promise<string>) => Promise<void> };
   /** Ends the check after the step under way. */
   signal?: AbortSignal;
   pollMs?: number;
@@ -17,7 +19,7 @@ const TOOLS = ['bash', 'git', 'curl', 'sudo'];
  * Every rule of `docs/sandboxes.md` against one real machine. Stops at the first broken rule, since the later ones
  * build on it; the machine is then the caller's to delete. True when all hold.
  */
-export async function checkProvider(provider: SandboxProvider, { report, create, signal, pollMs = 2000, waitMs = 5 * 60_000 }: CheckOptions): Promise<boolean> {
+export async function checkProvider(provider: SandboxProvider, { report, create, also, signal, pollMs = 2000, waitMs = 5 * 60_000 }: CheckOptions): Promise<boolean> {
   let id: string | undefined;
   const rule = async (name: string, work: () => Promise<string | undefined>): Promise<void> => {
     signal?.throwIfAborted();
@@ -82,6 +84,16 @@ export async function checkProvider(provider: SandboxProvider, { report, create,
     await rule('commands run as a normal user with a home directory, who may use sudo', () => ok('test "$(id -u)" != 0 && test -w "$HOME" && sudo -n true'));
     await rule(`it has ${TOOLS.join(', ')}`, () => ok(`for t in ${TOOLS.join(' ')}; do command -v "$t" >/dev/null || { echo "$t is missing" >&2; exit 1; }; done`));
     await rule('it reaches the internet', () => ok('curl -fsSI --max-time 20 https://github.com >/dev/null'));
+    if (also) {
+      await rule(also.rule, async () => {
+        await also.check(async (request) => {
+          const r = await provider.run(id!, request);
+          if (r.exitCode !== 0) { throw new Error(r.stderr.trim().split('\n').at(-1) || said(r)); }
+          return r.stdout;
+        });
+        return undefined;
+      });
+    }
     await rule('stop stops it, and again is fine', async () => {
       const written = await ok('echo kept > "$HOME/marcode-check.txt"');
       if (written) { return written; }

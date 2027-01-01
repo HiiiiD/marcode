@@ -17,6 +17,13 @@ export function isPrivateServer(base: string): boolean {
   return isPrivateHost(hostname) || hostname.endsWith('.ts.net') || !hostname.includes('.');
 }
 
+/** A device that joins the user's Tailscale network gets there; one on a home network does not. */
+export function isTailnetServer(base: string): boolean {
+  const { hostname } = new URL(base);
+  const [a, b] = isIP(hostname) === 4 ? hostname.split('.').map(Number) : [];
+  return hostname.endsWith('.ts.net') || (!hostname.includes('.') && hostname !== 'localhost' && !hostname.startsWith('[')) || (a === 100 && b >= 64 && b <= 127);
+}
+
 /** Plain http only where the traffic cannot leave a trusted network: loopback, LAN, Tailscale. */
 export function checkServerUrl(input: string): UrlVerdict {
   let url: URL;

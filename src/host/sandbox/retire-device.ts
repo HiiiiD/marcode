@@ -1,4 +1,5 @@
 import type { SandboxRecord } from '../../sandbox/records';
+import { leaveNetwork } from '../../sandbox/tailscale/tailnet';
 import { readCredentials, updateCredentials } from '../../sync/credentials';
 import { ownerKey } from '../../sync/owner-key';
 import { SyncClient } from '../../sync/sync-client';
@@ -6,8 +7,13 @@ import { SyncClient } from '../../sync/sync-client';
 /** Clocks of two machines differ. */
 const SLACK_MS = 10 * 60_000;
 
-/** A deleted sandbox can read nothing written from now on. Throws until that is certain. */
+/** A deleted sandbox can read nothing written from now on, and is off the user's network. Throws until that is certain. */
 export async function retireDevice(home: string, record: SandboxRecord, others: SandboxRecord[] = []): Promise<void> {
+  await revokeDevice(home, record, others);
+  await leaveNetwork(home, record);
+}
+
+async function revokeDevice(home: string, record: SandboxRecord, others: SandboxRecord[]): Promise<void> {
   const creds = await readCredentials(home);
   if (!creds || !record.session) { return; }
   const client = new SyncClient(creds);
