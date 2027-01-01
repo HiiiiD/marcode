@@ -74,10 +74,11 @@ function Body({ session, panel }: { session: SessionSummary; panel: HandoffPanel
                 key={m.id}
                 className={cn("flex min-w-0 items-start gap-2 rounded-md px-1.5 py-1", m.refusal ? "cursor-default text-muted-foreground" : "cursor-pointer hover:bg-muted")}
               >
-                <RadioGroupItem className="mt-0.5" value={m.id} disabled={m.refusal !== undefined} aria-label={m.refusal ? `${m.name}: ${m.refusal}` : m.name} />
+                <RadioGroupItem className="mt-0.5" value={m.id} disabled={m.refusal !== undefined} aria-label={m.refusal ? `${m.name}: ${m.refusal}` : m.name} aria-describedby={m.note ? `${field}-note` : undefined} />
                 <span className="min-w-0 wrap-break-word">
                   {m.name}
                   {m.refusal && <span className="block text-xs">{m.refusal}</span>}
+                  {m.note && <span id={`${field}-note`} className="block text-xs text-muted-foreground">{m.note}</span>}
                 </span>
               </label>
             ))}

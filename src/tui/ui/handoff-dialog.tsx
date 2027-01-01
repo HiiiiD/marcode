@@ -63,9 +63,12 @@ export function HandoffDialog({ sessionId, onClose, onSetup }: { sessionId: Sess
         {v?.blocked ? <text fg="yellow">{`! ${v.blocked}`}</text> : null}
         {v?.empty ? <text fg="gray">{v.empty}</text> : null}
         {v && !v.blocked ? v.machines.map((x) => (
-          <text key={x.id} fg={x.refusal ? 'gray' : undefined} attributes={x.id === v.selected ? 1 : 0}>
-            {`${x.id === v.selected ? '›' : ' '} ${x.name}${x.refusal ? `: ${x.refusal}` : ''}`}
-          </text>
+          <box key={x.id} flexDirection="column" flexShrink={0}>
+            <text fg={x.refusal ? 'gray' : undefined} attributes={x.id === v.selected ? 1 : 0}>
+              {`${x.id === v.selected ? '›' : ' '} ${x.name}${x.refusal ? `: ${x.refusal}` : ''}`}
+            </text>
+            {x.note ? <text fg="gray">{`  ${x.note}`}</text> : null}
+          </box>
         )) : null}
         {v && !v.setup && !v.blocked && !v.empty ? <text>{`Message to continue with (optional): ${choice.prompt}▏`}</text> : null}
         {v?.checkbox ? <text>{`[${choice.cancelTurn ? 'x' : ' '}] ${v.checkbox} (Tab)`}</text> : null}

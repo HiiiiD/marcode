@@ -37,10 +37,10 @@ suite('the handoff dialog', () => {
     assert.deepStrictEqual(handoffMessage(panel(), choice({ prompt: '  finish it\n', cancelTurn: true })), { t: 'hand-off', id: 's1', deviceId: 'desk', prompt: 'finish it', cancelTurn: true });
   });
 
-  test('a machine says first what to know about it, once it is chosen', () => {
+  test('a machine says what to know about it once it is chosen', () => {
     const p = panel({ machines: [{ id: 'desk', name: 'PC-desk' }, { id: 'new:boat', name: 'New sandbox on Boat', note: 'It can read everything.' }] });
-    assert.strictEqual(view(p, choice({ deviceId: 'new:boat' })).lines[0], 'It can read everything.');
-    assert.strictEqual(view(p, choice({ deviceId: 'desk' })).lines.includes('It can read everything.'), false);
+    const notes = (deviceId: string) => view(p, choice({ deviceId })).machines.map((m) => m.note);
+    assert.deepStrictEqual([notes('new:boat'), notes('desk')], [[undefined, 'It can read everything.'], [undefined, undefined]]);
   });
 
   test('a running turn can be stopped rather than waited for', () => {

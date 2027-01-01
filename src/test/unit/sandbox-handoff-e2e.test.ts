@@ -12,13 +12,13 @@ import { LocalSandboxes } from '../fixtures/local-sandbox';
 import { cleanUpHosts, type Machine, twoHosts, until } from '../fixtures/two-hosts';
 
 const ROOT = path.resolve(__dirname, '../../..');
-let local: LocalSandboxes;
-teardown(async () => { await cleanUpHosts(); local.clear(); });
+let local: LocalSandboxes | undefined;
+teardown(async () => { await cleanUpHosts(); local?.clear(); });
 
 async function rig() {
-  local = new LocalSandboxes();
+  const sandboxes = local = new LocalSandboxes();
   const { origin, dirs } = await originAndClones(['desk', 'laptop']);
-  local.furnish = async (home) => {
+  sandboxes.furnish = async (home) => {
     await fs.writeFile(path.join(home, '.gitconfig'), `[url "${origin}"]\n\tinsteadOf = https://github.com/a/b.git\n`);
     // The fake provider is never probed, and only a probe writes the models down.
     await fs.mkdir(path.join(home, '.marcode'));
@@ -30,7 +30,7 @@ async function rig() {
   const program = process.env.MARCODE_PROGRAM ?? path.join(await tmpDir('mar-prog-'), 'marcode');
   if (!process.env.MARCODE_PROGRAM) { await fs.writeFile(program, `#!/bin/bash\nexec ${process.execPath} --require ${ROOT}/node_modules/tsx/dist/cjs/index.cjs ${ROOT}/src/test/fixtures/marcode-program.ts "$HOME" "$@"\n`); }
   const world = await twoHosts({
-    repos: [dirs[0], dirs[1]], openSandbox: async () => local,
+    repos: [dirs[0], dirs[1]], openSandbox: async () => sandboxes,
     sandboxes: { boat: { type: 'boat', marcode: pathToFileURL(program).href, reachesServer: true } },
   });
   const { laptop } = world;
@@ -53,7 +53,7 @@ async function rig() {
     const r = await new SyncClient(laptop.creds).devices();
     return r.ok ? r.value.filter((d) => d.revokedAt === undefined).map((d) => d.name).sort() : [];
   };
-  return { ...world, origin, git, id, panel, handOff, devices, records: () => readRecords(laptop.home) };
+  return { ...world, sandboxes, origin, git, id, panel, handOff, devices, records: () => readRecords(laptop.home) };
 }
 const handoffOf = (m: Machine, id: string) => m.row(id)?.handoff;
 
@@ -75,15 +75,15 @@ const handoffOf = (m: Machine, id: string) => m.row(id)?.handoff;
     await until('the record knows', async () => (await r.records())[0]?.stage === 'given');
     assert.strictEqual((await r.panel(r.desk).catch(() => undefined))?.machines.some((m) => m.name === 'Local') ?? false, false);
 
-    const there = JSON.parse(await fs.readFile(path.join(local.boxes[0].home, '.marcode/config.json'), 'utf8'));
+    const there = JSON.parse(await fs.readFile(path.join(r.sandboxes.boxes[0].home, '.marcode/config.json'), 'utf8'));
     assert.deepStrictEqual([there.enabledProviders, there.sync.acceptWork, there.update], [['fake'], true, { auto: false }]);
-    const [tree] = gitIn(path.join(local.boxes[0].home, 'projects/b'))('worktree', 'list').split('\n').filter((l) => l.includes('feat'));
+    const [tree] = gitIn(path.join(r.sandboxes.boxes[0].home, 'projects/b'))('worktree', 'list').split('\n').filter((l) => l.includes('feat'));
     await fs.writeFile(path.join(tree.split(' ')[0], 'loose.txt'), 'whole\n');
 
     await r.laptop.router.handle({ t: 'move-session', id: r.id, target: { root: r.laptop.repo }, cancelTurn: false });
     assert.strictEqual(r.laptop.row(r.id)?.remote, undefined);
     assert.strictEqual(await fs.readFile(path.join(r.laptop.repo, 'loose.txt'), 'utf8'), 'whole\n');
-    await until('the sandbox is gone', async () => local.boxes.length === 0 && (await r.records()).length === 0);
+    await until('the sandbox is gone', async () => r.sandboxes.boxes.length === 0 && (await r.records()).length === 0);
     await until('so is its device', async () => (await r.devices()).join() === 'desk,laptop');
     const text = JSON.stringify((await (await r.laptop.host.manager.open(r.id)).snapshot()).items);
     assert.match(text, /Its sandbox on Local is deleted/);

@@ -3,7 +3,7 @@ import type { HandoffPanel, HandoffProgress, SessionSummary, StrandedHandoff, We
 export interface HandoffChoice { deviceId?: string; prompt: string; cancelTurn: boolean }
 export interface HandoffDialogView {
   title: string;
-  machines: Array<{ id: string; name: string; refusal?: string }>;
+  machines: Array<{ id: string; name: string; refusal?: string; note?: string }>;
   selected?: string;
   /** What travels and what does not. */
   lines: string[];
@@ -40,10 +40,9 @@ export function handoffDialogView({ panel, choice, name, running }: { panel: Han
     return { title, machines: [], lines: [], empty: 'No other machine is paired yet.', setup: true, action: { label: 'Open Sync', disabled: false } };
   }
   const selected = handoffTarget(panel, choice);
-  const note = panel.machines.find((m) => m.id === selected)?.note;
   return {
-    title, machines: panel.machines, ...(selected ? { selected } : {}),
-    lines: panel.blocked ? [] : [...(note ? [note] : []), ...travels(panel)],
+    title, machines: panel.machines.map(({ note, ...m }) => (note && m.id === selected ? { ...m, note } : m)), ...(selected ? { selected } : {}),
+    lines: panel.blocked ? [] : travels(panel),
     ...(panel.blocked ? { blocked: panel.blocked } : {}),
     ...(running && !panel.blocked ? { checkbox: 'Stop the running turn instead of waiting for it' } : {}),
     action: { label: 'Hand off', disabled: panel.blocked !== undefined || selected === undefined },
