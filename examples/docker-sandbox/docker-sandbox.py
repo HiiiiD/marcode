@@ -7,18 +7,31 @@ The rules are in docs/sandboxes.md, "Your own provider".
 """
 import json
 import os
+import shlex
 import subprocess
 import sys
+import time
 
 IMAGE = os.environ.get("MARCODE_SANDBOX_IMAGE", "marcode-sandbox")
 LABEL = "marcode-sandbox-key"
+# More options for `docker run`, such as limits: "--memory 4g --cpus 2".
+MORE = shlex.split(os.environ.get("MARCODE_SANDBOX_DOCKER_ARGS", ""))
 
 
-def docker(*args, **more):
-    done = subprocess.run(["docker", *args], capture_output=True, text=True, **more)
-    if done.returncode != 0:
-        sys.exit(done.stderr.strip() or f"docker {args[0]} failed")
-    return done.stdout.strip()
+def call(*args, **more):
+    """In bytes: as text, Python would change line ends, and a login with them."""
+    try:
+        done = subprocess.run(["docker", *args], capture_output=True, **more)
+    except FileNotFoundError:
+        sys.exit("There is no program `docker` on the PATH of this computer.")
+    return done.returncode, done.stdout.decode(errors="replace"), done.stderr.decode(errors="replace")
+
+
+def docker(*args):
+    code, out, err = call(*args)
+    if code != 0:
+        sys.exit(err.strip() or f"docker {args[0]} failed")
+    return out.strip()
 
 
 def find(key):
@@ -41,29 +54,44 @@ def describe(_):
 def create(request):
     known = find(request["key"])
     if known:
+        start({"id": known})
         return {"id": known}
     if not docker("images", "-q", IMAGE):
         return {"refused": f"There is no image {IMAGE}. Build it with `docker build -t {IMAGE} examples/docker-sandbox`."}
     return {"id": docker("run", "-d", "--init", "--label", f"{LABEL}={request['key']}",
-                         "--name", f"{request['name']}-{request['key'][:8]}", IMAGE)}
+                         "--name", f"{request['name']}-{request['key'][:8]}", *MORE, IMAGE)}
+
+
+def state(container):
+    code, out, err = call("inspect", "-f", "{{.State.Status}}", container)
+    if code != 0:
+        if "no such object" in err.lower():
+            return "gone"
+        sys.exit(err.strip())
+    return out.strip()
 
 
 def status(request):
-    asked = subprocess.run(["docker", "inspect", "-f", "{{.State.Status}}", request["id"]], capture_output=True, text=True)
-    if asked.returncode != 0:
-        if "no such object" in asked.stderr.lower():
-            return {"state": "gone"}
-        sys.exit(asked.stderr.strip())
-    return {"state": {"running": "running", "created": "starting", "restarting": "starting"}.get(asked.stdout.strip(), "stopped")}
+    return {"state": {"running": "running", "restarting": "starting", "gone": "gone"}.get(state(request["id"]), "stopped")}
 
 
 def run(request):
-    done = subprocess.run(["docker", "exec", "-i", request["id"], "bash", "-c", request["command"]],
-                          input=request["stdin"], capture_output=True, text=True, timeout=request["timeoutSeconds"])
-    return {"exitCode": done.returncode, "stdout": done.stdout, "stderr": done.stderr}
+    seconds = request["timeoutSeconds"]
+    began = time.monotonic()
+    # `timeout` ends the command in the container; ending `docker exec` here would leave it running there.
+    code, out, err = call("exec", "-i", request["id"], "timeout", "-k", "5", str(seconds), "bash", "-c", request["command"],
+                          input=request["stdin"].encode())
+    if code in (124, 137) and time.monotonic() - began >= seconds:
+        sys.exit(f"A command took longer than {seconds} seconds.")
+    # What Docker itself has to say must not look like what the command said.
+    if code != 0 and state(request["id"]) != "running":
+        sys.exit(err.strip() or "The container is not running.")
+    return {"exitCode": code, "stdout": out, "stderr": err}
 
 
 def start(request):
+    if state(request["id"]) == "paused":
+        docker("unpause", request["id"])
     docker("start", request["id"])
 
 
@@ -85,4 +113,4 @@ if __name__ == "__main__":
     operation = OPERATIONS.get(sys.argv[1] if len(sys.argv) > 1 else "")
     if not operation:
         sys.exit(f"Unknown operation. Known: {', '.join(OPERATIONS)}")
-    print(json.dumps(operation(json.load(sys.stdin)) or {}))
+    print(json.dumps(operation(json.loads(sys.stdin.buffer.read())) or {}))

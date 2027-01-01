@@ -141,3 +141,5 @@ docker build -t marcode-sandbox examples/docker-sandbox
 ```json
 { "sandboxes": { "docker": { "type": "command", "command": ["/usr/bin/python3", "/path/to/examples/docker-sandbox/docker-sandbox.py"], "label": "Docker" } } }
 ```
+
+`MARCODE_SANDBOX_DOCKER_ARGS` in the environment adds options to `docker run`, such as `--memory 4g --cpus 2`. As the command in `config.json`: `["/usr/bin/env", "MARCODE_SANDBOX_DOCKER_ARGS=--memory 4g", "/usr/bin/python3", …]`.
