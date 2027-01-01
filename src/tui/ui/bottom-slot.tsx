@@ -5,6 +5,7 @@ import type { PickerKind } from '../view/pickers';
 import { ApprovalPrompt } from './approval-prompt';
 import { Composer } from './composer';
 import { ForeignBanner } from './foreign-banner';
+import { HandoffLines } from './handoff-lines';
 import { OutgoingLines } from './outgoing-lines';
 import { QuestionPrompt } from './question-prompt';
 import { ShellStrip } from './shell-strip';
@@ -20,6 +21,7 @@ export function BottomSlotView(props: SlotProps) {
   return (
     <box flexDirection="column">
       {gap ? <ForeignBanner text={gap} /> : null}
+      {summary ? <HandoffLines summary={summary} /> : null}
       {summary ? <OutgoingLines summary={summary} /> : null}
       <Slot {...props} />
     </box>

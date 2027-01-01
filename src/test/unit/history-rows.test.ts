@@ -99,4 +99,12 @@ suite('queryHistory', () => {
     const find = (text: string) => queryHistory(list, { ...DEFAULT_QUERY, text }).devices.flatMap((g) => ids(g.sessions));
     assert.deepStrictEqual([find('laptop'), find('feat/auth'), find('packages/api'), find('tower')], [['r1'], ['r1'], ['r1'], ['r2']]);
   });
+
+  test('a session handed off from here stays among this device\'s own', () => {
+    const remote = { deviceId: 'd1', deviceName: 'Laptop', online: true, lastSeenAt: 5, relCwd: '.' };
+    const groups = queryHistory([
+      summary('off', { updatedAt: 20, remote: { ...remote, handedOff: true } }), summary('other', { updatedAt: 30, remote }), summary('mine', { updatedAt: 10 }),
+    ], DEFAULT_QUERY);
+    assert.deepStrictEqual([ids(groups.rest), groups.devices.map((g) => ids(g.sessions))], [['off', 'mine'], [['other']]]);
+  });
 });

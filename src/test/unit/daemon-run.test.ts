@@ -129,6 +129,17 @@ suite('runDaemon', function () {
     assert.strictEqual(fs.existsSync(daemonInfoPath(dir)), false);
   });
 
+  test('a session on its way to another machine keeps it alive until it is there', async () => {
+    let moving = 1;
+    const d = await start({ idleMsOverride: 50, onHost: (h) => { h.transfers = () => moving; } });
+    const gone = settled(d.done);
+    await new Promise((r) => setTimeout(r, 300));
+    assert.strictEqual(gone(), false);
+    moving = 0;
+    await until(gone);
+    assert.strictEqual(gone(), true);
+  });
+
   test('an attached client keeps it alive past the idle time; detaching lets it exit', async () => {
     const d = await start({ idleMsOverride: 50 });
     const c = await client(d.info.endpoint);

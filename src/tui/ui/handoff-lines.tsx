@@ -1,0 +1,20 @@
+import { handedOffNotice, handoffStrip, isLeaving } from '../../client-core/sync/handoff-dialog';
+import type { SessionSummary } from '../../protocol/messages';
+import { useTheme } from './termcn/hooks/use-theme';
+import { useTokens } from './tokens/tokens-provider';
+
+/** A session on its way to another machine, and where it went. Its last steps are the banner that replaces the composer. */
+export function HandoffLines({ summary }: { summary: SessionSummary }) {
+  const muted = useTokens()?.textMuted ?? 'gray';
+  const warning = useTheme().colors.warning;
+  const there = handedOffNotice(summary);
+  if (there) { return <text fg={muted}>{there}</text>; }
+  if (!summary.handoff || summary.remote || isLeaving(summary)) { return null; }
+  const { text, failed, canCancel } = handoffStrip(summary.handoff);
+  return (
+    <box flexDirection="column">
+      <text fg={failed ? warning : muted}>{text}</text>
+      {failed ? <text fg={muted}>{'  Ctrl+R try again · Ctrl+X dismiss'}</text> : canCancel ? <text fg={muted}>{'  Ctrl+X cancel'}</text> : null}
+    </box>
+  );
+}

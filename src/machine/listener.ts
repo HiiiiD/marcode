@@ -13,6 +13,7 @@ import { readJson } from '../host/sync/remote-roster';
 import { SyncEngine } from '../host/sync/sync-engine';
 import { withTimeout } from '../shared/with-timeout';
 import { hasCredentials } from '../sync/credentials';
+import { handedHere, readHandedHere } from './handed-here';
 import { RESTART_EXIT_CODE } from './login-item';
 import { type Wake, WakeFinder } from './wake';
 
@@ -25,6 +26,8 @@ export interface ListenerOptions {
   wake(w: Wake): Promise<void>;
   /** The program on disk is no longer the one running. */
   programChanged(): Promise<boolean>;
+  /** Accept work is off and nothing handed here is left: it is not needed at the next sign-in either. */
+  finished?(): Promise<void>;
   tickMs?: number;
   graceMs?: number;
   signal?: AbortSignal;
@@ -63,9 +66,17 @@ async function turnedOff(home: string): Promise<boolean> {
 
 /** Keeps this machine reachable while no project is open. Resolves with the exit code. */
 export async function runListener(opts: ListenerOptions): Promise<number> {
+  const code = await listen(opts);
+  if (code === 0 && !opts.signal?.aborted && await readHandedHere(opts.home) === 0 && await turnedOff(opts.home)) {
+    await opts.finished?.().catch((err: unknown) => { opts.log(`could not stop starting at login: ${errorText(err)}`); });
+  }
+  return code;
+}
+
+async function listen(opts: ListenerOptions): Promise<number> {
   const { home } = opts;
   let first = await loadConfig(configPath(home));
-  while (first.unreadable || !first.config.sync.acceptWork) {
+  while (first.unreadable || (!first.config.sync.acceptWork && await readHandedHere(home) === 0)) {
     if (opts.signal?.aborted || (!first.unreadable && await turnedOff(home))) { return 0; }
     await pause(opts.tickMs ?? 2_000, opts.signal);
     first = await loadConfig(configPath(home));
@@ -97,14 +108,14 @@ async function serve(opts: ListenerOptions, stores: SyncStores, withMemory: bool
     home, hostKind: 'daemon', state: stores.state, mirror: stores.mirror, ...(stores.memory ? { remote: stores.memory.writer } : {}),
   });
   const publisher = new MachinePublisher({ home, state: stores.state });
-  const finder = new WakeFinder({ home, mirrorRoot: stores.mirrorRoot, ...(opts.graceMs !== undefined ? { graceMs: opts.graceMs } : {}) });
+  const finder = new WakeFinder({ home, mirrorRoot: stores.mirrorRoot, state: stores.state, ...(opts.graceMs !== undefined ? { graceMs: opts.graceMs } : {}) });
   engine.start();
   publisher.start();
   try {
     for (;;) {
       if (signal?.aborted || lost()) { return 0; }
       const { config, unreadable } = await loadConfig(configPath(home));
-      if (!unreadable && !config.sync.acceptWork && await turnedOff(home)) { return 0; }
+      if (!unreadable && !config.sync.acceptWork && await handedHere(stores.state) === 0 && await turnedOff(home)) { return 0; }
       if (!await hasCredentials(home)) { return 0; }
       // The engine skips memory for good when it runs without a store, so it has to start again with one.
       if (!unreadable && config.memory.enabled !== withMemory) { return RESTART_EXIT_CODE; }

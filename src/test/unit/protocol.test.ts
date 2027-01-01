@@ -21,6 +21,9 @@ function describeInbound(m: WebviewToHost): string {
     case 'send': return 'send';
     case 'interrupt': return 'interrupt';
     case 'cancel-queued': return 'cancel-queued';
+    case 'request-handoff-panel': return 'request-handoff-panel';
+    case 'hand-off': return 'hand-off';
+    case 'dismiss-handoff': return 'dismiss-handoff';
     case 'retry-command': return 'retry-command';
     case 'discard-command': return 'discard-command';
     case 'set-effort': return 'set-effort';
@@ -108,6 +111,7 @@ function describeOutbound(m: HostToWebview): string {
   switch (m.t) {
     case 'hydrate': return 'hydrate';
     case 'session-snapshot': return 'session-snapshot';
+    case 'handoff-panel': return 'handoff-panel';
     case 'session-patch': return 'session-patch';
     case 'session-prepend': return 'session-prepend';
     case 'session-status': return 'session-status';
@@ -146,7 +150,7 @@ function describeOutbound(m: HostToWebview): string {
     case 'step-pane': return 'step-pane';
     case 'toggle-maximize-pane': return 'toggle-maximize-pane';
     case 'sync-panel': case 'sync-status': case 'open-sync': return m.t;
-    case 'move-panel': case 'move-status': return m.t;
+    case 'handoff-panel': case 'move-panel': case 'move-status': return m.t;
     default: return assertNever(m);
   }
 }

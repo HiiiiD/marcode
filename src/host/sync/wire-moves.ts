@@ -5,9 +5,15 @@ import { SyncClient } from '../../sync/sync-client';
 import type { SyncState } from '../../sync/sync-state';
 import { configPath, loadConfig } from '../config-file';
 import type { ProjectResolver } from '../project/project-resolver';
+import type { LeaseHost } from '../lease';
 import type { SessionManager } from '../session-manager';
+import { PairedDevices } from '../machines/paired-devices';
+import { checkoutsFor } from './checkouts';
 import { CommandExecutor } from './command-executor';
 import { CommandSender } from './command-sender';
+import { HandedOff } from './handed-off';
+import { HandoffService } from './handoff-service';
+import { MoveHolds } from './move-holds';
 import { MoveResponder } from './move-responder';
 import { MoveService } from './move-service';
 import { RemoteSessions } from './remote-sessions';
@@ -18,48 +24,67 @@ import { ThreadPublisher } from './thread-publisher';
 export function wireMoves(deps: {
   manager: SessionManager; stores: { state: SyncState; mirrorRoot: string }; creds: SyncCredentials; home: string;
   sessions: SessionPublisher; providers: Map<string, AgentProvider>; projects: ProjectResolver; roots: () => string[];
-  excluded: string[]; takeOverAfterMinutes: number; pollMs?: number; reveal: (id: string) => Promise<void>;
-}): { dispose(): Promise<void> } {
+  excluded: string[]; takeOverAfterMinutes: number; pollMs?: number; hostKind: LeaseHost; workspace: string; reveal: (id: string) => Promise<void>;
+}): { resume(): Promise<void>; /** Sessions on their way in or out. */ active(): number; dispose(): Promise<void> } {
   const { manager, stores, creds } = deps;
   const publishable = (id: string) => manager.publishableSession(id);
+  const handedOff = new HandedOff(stores.state, deps.workspace);
+  manager.setHandedOff(handedOff);
   manager.setRemoteSessions(new RemoteSessions({
-    root: stores.mirrorRoot, windowProjects: () => manager.windowProjects(), tailIntervalMs: deps.pollMs,
+    root: stores.mirrorRoot, handedOff, windowProjects: () => manager.windowProjects(), tailIntervalMs: deps.pollMs,
     owners: { key: (id) => ownerKey(creds, id), self: { deviceId: creds.deviceId, deviceName: creds.deviceName }, sync: stores.state },
   }));
   const threads = new ThreadPublisher({ state: stores.state, providers: deps.providers, publishable, excluded: deps.excluded });
   manager.setTurnListener((id) => { void threads.turnEnded(id); });
+  // Read again each time: another host may have taken over a rotated key since.
+  const client = async (timeoutMs?: number) => {
+    const current = await readCredentials(deps.home);
+    return current && new SyncClient(current, { ...(timeoutMs !== undefined ? { timeoutMs } : {}) });
+  };
+  const holds = new MoveHolds({ manager, state: stores.state, mirrorRoot: stores.mirrorRoot, client, returned: (hold, reason) => { handoffs.returned(hold, reason); } });
+  const push = async (record: { recordId: string; payload: unknown }) => {
+    const server = await client(10_000);
+    return server ? server.pushRecords([record]) : { ok: false as const, error: 'This device left sync.', refused: true as const };
+  };
+  const handoffs = new HandoffService({
+    manager, state: stores.state, machines: new PairedDevices(stores.mirrorRoot), mirrorRoot: stores.mirrorRoot, excluded: deps.excluded, push,
+    hasBlobs: async () => (await client(5_000))?.hasBlobs() ?? { ok: false, error: 'this device left sync' },
+    changed: () => { manager.announce(); }, ...(deps.pollMs !== undefined ? { pollMs: deps.pollMs } : {}),
+  });
+  manager.setHandoffs(handoffs);
   const responder = new MoveResponder({
-    manager, state: stores.state, sessions: deps.sessions, threads, mirrorRoot: stores.mirrorRoot, deviceName: creds.deviceName,
-    selfDeviceId: creds.deviceId,
-    ownerOf: async (id) => {
-      const owners = await new SyncClient(creds).owners();
-      if (!owners.ok) { throw new Error(owners.error); }
-      return owners.value.find((o) => o.key === ownerKey(creds, id));
-    },
+    manager, state: stores.state, sessions: deps.sessions, threads, holds, mirrorRoot: stores.mirrorRoot, deviceName: creds.deviceName, client, offers: handoffs,
     ...(deps.pollMs !== undefined ? { pollMs: deps.pollMs } : {}),
   });
   responder.start();
-  manager.setMoveService(new MoveService({
-    manager, state: stores.state, home: deps.home, mirrorRoot: stores.mirrorRoot, roots: deps.roots, projects: deps.projects,
+  const settings = async () => {
+    const { config, unreadable } = await loadConfig(configPath(deps.home));
+    return unreadable ? { acceptWork: false, allowBypass: false } : config.sync;
+  };
+  const moves = new MoveService({
+    manager, state: stores.state, home: deps.home, mirrorRoot: stores.mirrorRoot, roots: deps.roots, projects: deps.projects, excluded: deps.excluded,
+    hostKind: deps.hostKind, workspace: deps.workspace, allowBypass: async () => (await settings()).allowBypass,
     takeOverAfterMs: deps.takeOverAfterMinutes * 60_000, ...(deps.pollMs !== undefined ? { pollMs: deps.pollMs } : {}),
-  }));
+  });
+  manager.setMoveService(moves);
   const sender = new CommandSender({
     mirrorRoot: stores.mirrorRoot, row: (id) => manager.remoteRow(id), changed: (id, outgoing) => { manager.setOutgoing(id, outgoing); },
-    push: async (record) => {
-      // Read again each time: another host may have taken over a rotated key since.
-      const current = await readCredentials(deps.home);
-      return current ? new SyncClient(current, { timeoutMs: 10_000 }).pushRecords([record]) : { ok: false, error: 'This device left sync.', refused: true };
-    },
+    push,
   });
   manager.setRemoteCommands(sender);
   const executor = new CommandExecutor({
     manager, state: stores.state, sessions: deps.sessions, mirrorRoot: stores.mirrorRoot, deviceName: creds.deviceName, excluded: deps.excluded,
     reveal: deps.reveal, ...(deps.pollMs !== undefined ? { pollMs: deps.pollMs } : {}),
-    settings: async () => {
-      const { config, unreadable } = await loadConfig(configPath(deps.home));
-      return unreadable ? { acceptWork: false, allowBypass: false } : config.sync;
+    settings,
+    receive: {
+      has: async (projectId) => (await checkoutsFor(projectId, deps.roots(), deps.projects)).some((c) => c.main),
+      start: (offer) => { void moves.receiveOffer(offer).catch((err: unknown) => { console.error('[mar-code] sync: could not take a handed-off session', err); }); },
     },
   });
   executor.start();
-  return { dispose: async () => { sender.dispose(); responder.dispose(); await executor.dispose(); } };
+  return { 
+    resume: async () => { await holds.resume(); moves.start(); handoffs.start(); },
+    active: () => responder.active() + moves.active() + handoffs.active(),
+    dispose: async () => { handoffs.dispose(); sender.dispose(); responder.dispose(); await executor.dispose(); await moves.dispose(); },
+  };
 }

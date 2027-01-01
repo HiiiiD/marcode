@@ -96,11 +96,11 @@ Default: unset (sync off)
 
 ## `sync.acceptWork`
 
-`false` by default. Lets your other paired devices reach this machine while Marcode is closed. Turn it on from the Sync dialog or with `marcode machine enable`, which also starts the listener at login; writing `true` here by hand does not. Setting it to `false` stops the listener. See `docs/sync.md`.
+`false` by default. Lets your other paired devices reach this machine while Marcode is closed, message its sessions and hand it theirs. Turn it on from the Sync dialog or with `marcode machine enable`, which also starts the listener at login; writing `true` here by hand does not. Setting it to `false` stops the listener. See `docs/sync.md`.
 
 ## `sync.allowBypass`
 
-`false` by default. With `sync.acceptWork` on, your other devices can message, answer and change the settings of sessions here, but they cannot switch one to bypass permissions, or approve a subagent that would run in it. `true` allows both.
+`false` by default. With `sync.acceptWork` on, your other devices can message, answer and change the settings of sessions here, but they cannot switch one to bypass permissions, or approve a subagent that would run in it. A session in bypass that is handed to this machine continues in the agent's default mode instead. `true` allows all three.
 
 ## `sync.excludeProjects`
 

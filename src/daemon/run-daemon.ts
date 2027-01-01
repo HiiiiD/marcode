@@ -55,6 +55,7 @@ export async function runDaemon(opts: RunDaemonOptions): Promise<RunningDaemon> 
   const endpoint = endpointFor(workspaceDir);
   let stopped = false;
   let monitor: IdleMonitor | undefined;
+  let recheck: NodeJS.Timeout | undefined;
   let server: DaemonServer | undefined;
   const check = () => { if (!stopped) { monitor?.check(); } };
 
@@ -100,6 +101,7 @@ export async function runDaemon(opts: RunDaemonOptions): Promise<RunningDaemon> 
   const stop = (): Promise<void> => (stopping ??= (async () => {
     stopped = true;
     monitor?.dispose();
+    clearInterval(recheck);
     visible?.freeze();
     if (published) {
       await writeDaemonInfo(workspaceDir, { ...published, stoppingAt: Date.now() })
@@ -119,7 +121,7 @@ export async function runDaemon(opts: RunDaemonOptions): Promise<RunningDaemon> 
 
   let programRequests = 0;
   const summaries = () => host.manager.summaries({ includeSubagents: true });
-  const busy = () => programRequests > 0 || isBusy(summaries());
+  const busy = () => programRequests > 0 || host.transfers() > 0 || isBusy(summaries());
   const programApi = new ProgramApi({
     manager: host.manager,
     reveal: (id) => focusSession(host.manager, id, config.layout.autoGrid ? host.manager.autoGrid() : undefined),
@@ -189,12 +191,16 @@ export async function runDaemon(opts: RunDaemonOptions): Promise<RunningDaemon> 
     return { info, done, stop };
   }
   const live = server;
+  const idleMs = opts.idleMsOverride ?? config.daemon.idleMinutes * 60_000;
   monitor = new IdleMonitor({
     busy,
     clients: () => live.clientCount(),
-    idleMs: opts.idleMsOverride ?? config.daemon.idleMinutes * 60_000,
+    idleMs,
     onIdle: () => { log('idle; exiting'); void stop(); },
   });
+  // The end of a transfer changes no session's status, which is what is listened to otherwise.
+  recheck = setInterval(check, Math.max(10, Math.min(30_000, idleMs)));
+  recheck.unref();
   log(`listening on ${endpoint} (pid ${process.pid})`);
   check();
   return { info, done, stop };

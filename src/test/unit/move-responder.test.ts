@@ -6,7 +6,8 @@ import * as path from 'node:path';
 import { suite, teardown, test } from 'mocha';
 import { SessionManager } from '../../host/session-manager';
 import { SessionOwnership } from '../../host/session-ownership';
-import { MoveResponder, pushFirstReason } from '../../host/sync/move-responder';
+import { MoveHolds } from '../../host/sync/move-holds';
+import { MoveResponder, type OfferBook, pushFirstReason } from '../../host/sync/move-responder';
 import { SessionMirror } from '../../host/sync/session-mirror';
 import { SessionPublisher } from '../../host/sync/session-publisher';
 import { ThreadPublisher } from '../../host/sync/thread-publisher';
@@ -15,6 +16,7 @@ import type { AgentEvent } from '../../providers/types';
 import { FakeProvider } from '../../providers/fake/fake-provider';
 import type { MoveReplyPayload } from '../../sync/move-records';
 import { SyncState } from '../../sync/sync-state';
+import { FakeSyncServer } from '../fixtures/fake-sync-server';
 
 const cleanups: Array<() => Promise<void> | void> = [];
 teardown(async () => { while (cleanups.length) { await cleanups.pop()!(); } });
@@ -41,8 +43,8 @@ const until = async (done: () => boolean | Promise<boolean>, ms = 5000) => {
 };
 
 async function rig(
-  script: () => AgentEvent[] = () => [{ kind: 'text', delta: 'ok' }, { kind: 'turn-end', reason: 'done' }], claimTimeoutMs = 60_000,
-  opts: { threadFile?: string; ownerOf?: (id: string) => Promise<{ deviceId: string } | undefined> } = {},
+  script: (text: string) => AgentEvent[] = () => [{ kind: 'text', delta: 'ok' }, { kind: 'turn-end', reason: 'done' }], claimTimeoutMs = 60_000,
+  opts: { threadFile?: string; offers?: OfferBook } = {},
 ) {
   const repo = await pushedRepo();
   const home = await tmp('mar-src-home-');
@@ -61,17 +63,23 @@ async function rig(
   const threads = new ThreadPublisher({ state, providers: new Map([['fake', provider]]), publishable: (id) => manager.publishableSession(id), excluded: [] });
   const mirrorRoot = path.join(home, 'mirror');
   const mirror = new SessionMirror(mirrorRoot);
-  const responder = new MoveResponder({ manager, state, sessions, threads, mirrorRoot, deviceName: 'PC-desk', pollMs: 20, claimTimeoutMs, selfDeviceId: 'devA', ...(opts.ownerOf ? { ownerOf: opts.ownerOf } : {}) });
+  const server = new FakeSyncServer();
+  const client = async () => server.as('devA');
+  const holds = new MoveHolds({ manager, state, mirrorRoot, client, claimTimeoutMs, retryMs: 50 });
+  const responder = new MoveResponder({
+    manager, state, sessions, threads, holds, mirrorRoot, deviceName: 'PC-desk', pollMs: 20, client: client as never, ...(opts.offers ? { offers: opts.offers } : {}),
+  });
   responder.start();
   cleanups.push(async () => { responder.dispose(); sessions.dispose(); await manager.dispose(); await ownership.dispose(); state.close(); });
   const session = await manager.create('fake', repo);
   session.state.projectId = 'github.com/a/b';
   if (opts.threadFile) { session.state.resumeTokens[`fake:${repo}`] = 'tok'; }
-  const ask = (over: { cancelTurn?: boolean; sessionId?: string } = {}) => mirror.applyMove('devB', {
-    type: 'move-request', v: 1, sessionId: over.sessionId ?? session.state.id, requestId: `q-${Math.random()}`, to: 'devB', cancelTurn: over.cancelTurn ?? false,
+  const ask = (over: { cancelTurn?: boolean; sessionId?: string; code?: 'if-needed' | 'always'; offerId?: string; requestId?: string } = {}) => mirror.applyMove('devB', {
+    type: 'move-request', v: 1, sessionId: session.state.id, requestId: `q-${Math.random()}`, to: 'devB', cancelTurn: false, ...over,
   });
+  const abort = (requestId: string) => mirror.applyMove('devB', { type: 'move-abort', v: 1, sessionId: session.state.id, requestId, reason: 'gave up' });
   const replies = () => state.peek(1000).map((r) => r.payload as MoveReplyPayload).filter((p) => p.type === 'move-reply');
-  return { repo, manager, store, state, session, ask, replies };
+  return { repo, home, manager, provider, store, state, session, ask, abort, replies, server, holds, responder, mirrorRoot };
 }
 
 suite('MoveResponder', function () {
@@ -168,14 +176,15 @@ suite('MoveResponder', function () {
     assert.deepStrictEqual((r.replies()[1] as { ok: boolean; reason?: string }).reason, 'PC-desk already handed this session to another device.');
   });
 
-  test('a hand-over the server shows as claimed is never taken back', async () => {
-    const r = await rig(undefined, 200, { ownerOf: async () => ({ deviceId: 'devB' }) });
+  test('a hand-over the other device has claimed is never taken back', async () => {
+    const r = await rig(undefined, 200);
     r.session.send('first');
     await until(() => r.session.state.status === 'idle');
     await r.ask();
     await until(() => r.replies().length === 1);
+    await r.server.as('devB').claimOwner(r.session.state.id, { epoch: 1, expect: 0, baseRev: 0 });
     await new Promise((res) => setTimeout(res, 500));
-    assert.strictEqual(r.manager.isForeign(r.session.state.id), true);
+    assert.deepStrictEqual([r.manager.isForeign(r.session.state.id), r.server.ownerOf(r.session.state.id)], [true, ['devB', 1]]);
   });
 
   test('attachments the session references go up before the reply, and a missing one is skipped', async () => {
@@ -201,11 +210,220 @@ suite('MoveResponder', function () {
     assert.strictEqual(r.replies()[0].ok, true);
   });
 
+  const reasonOf = (reply: MoveReplyPayload): string | undefined => (reply.ok ? undefined : reply.reason);
+  const usable = (r: Awaited<ReturnType<typeof rig>>) => !r.manager.isForeign(r.session.state.id) && r.state.hold(r.session.state.id) === undefined;
+
+  test('unfinished work travels, with what the finishing turn wrote', async () => {
+    let write = async () => {};
+    const r = await rig(() => { void write(); return [{ kind: 'text', delta: 'ok' }]; });
+    write = () => fs.writeFile(path.join(r.repo, 'late.txt'), 'late');
+    await fs.writeFile(path.join(r.repo, 'a.txt'), 'changed');
+    r.session.send('write a file');
+    await until(() => r.session.state.status === 'running');
+    await r.ask({ code: 'if-needed', cancelTurn: true });
+    await until(() => r.replies().length === 1);
+    const [reply] = r.replies();
+    if (!reply.ok || !reply.code) { throw new Error(JSON.stringify(reply)); }
+    assert.deepStrictEqual([reply.epoch, reply.code.branch, r.server.blobs.size], [0, 'main', 1]);
+    const files = execFileSync('git', ['ls-tree', '--name-only', reply.code.tree], { cwd: r.repo, encoding: 'utf8' }).trim().split('\n');
+    assert.deepStrictEqual(files, ['a.txt', 'late.txt']);
+    assert.strictEqual(await fs.readFile(path.join(r.repo, 'a.txt'), 'utf8'), 'changed');
+    const hold = r.state.hold(r.session.state.id);
+    assert.deepStrictEqual([hold?.to, hold?.epoch, hold?.code?.root, hold?.code?.tree], ['devB', 0, r.repo, reply.code.tree]);
+  });
+
+  test('a finished checkout sends code only to a device that asks for it always', async () => {
+    const r = await rig();
+    await r.ask({ code: 'if-needed' });
+    await until(() => r.replies().length === 1);
+    assert.deepStrictEqual([r.replies()[0].ok, 'code' in r.replies()[0]], [true, false]);
+    const other = await rig();
+    await other.ask({ code: 'always' });
+    await until(() => other.replies().length === 1);
+    const [reply] = other.replies();
+    assert.strictEqual(reply.ok && reply.code?.branch, 'main');
+  });
+
+  test('whatever fails before the answer leaves the session here, writable, with the reason', async () => {
+    const r = await rig();
+    await fs.writeFile(path.join(r.repo, 'a.txt'), 'changed');
+    const refusedWith = async (n: number) => {
+      await r.ask({ code: 'if-needed' });
+      await until(() => r.replies().length === n);
+      assert.deepStrictEqual([usable(r), await fs.readFile(path.join(r.repo, 'a.txt'), 'utf8')], [true, 'changed']);
+      return reasonOf(r.replies()[n - 1]) ?? '';
+    };
+    r.server.oldVersion = true;
+    assert.match(await refusedWith(1), /^The sync server needs an update/);
+    r.server.oldVersion = false;
+    r.server.failPut = 'Too large';
+    assert.strictEqual(await refusedWith(2), 'PC-desk could not upload the code: Too large');
+    r.server.failPut = undefined;
+    r.server.down = true;
+    assert.match(await refusedWith(3), /could not reach the sync server/);
+    r.server.down = false;
+    await r.server.as('devC').claimOwner(r.session.state.id, { epoch: 1, expect: 0, baseRev: 0 });
+    assert.match(await refusedWith(4), /already belongs to another device/);
+    await fs.writeFile(path.join(r.repo, '.git', 'MERGE_HEAD'), 'x');
+    assert.match(await refusedWith(5), /Finish or abort a merge/);
+    assert.strictEqual(r.session.state.status, 'idle');
+  });
+
+  test('a request naming an offer that is not open is refused', async () => {
+    const seen: string[] = [];
+    const offers: OfferBook = {
+      expects: (offerId, _id, from) => offerId === 'open' && from === 'devB', step: (o, s) => { seen.push(`${o} ${s}`); }, failed: (o, why) => { seen.push(`${o} ${why}`); },
+    };
+    const r = await rig(undefined, undefined, { offers });
+    await r.ask({ code: 'always', offerId: 'gone' });
+    await until(() => r.replies().length === 1);
+    assert.strictEqual(reasonOf(r.replies()[0]), 'PC-desk is no longer handing this session off.');
+    await r.ask({ code: 'always', offerId: 'open' });
+    await until(() => r.replies().length === 2);
+    assert.deepStrictEqual([r.replies()[1].ok, r.state.hold(r.session.state.id)?.offer], [true, true]);
+    assert.deepStrictEqual(seen, ['gone PC-desk is no longer handing this session off.', 'open turn', 'open code', 'open landing']);
+  });
+
+  test("one session's long turn does not hold up another's move", async () => {
+    const r = await rig(() => [{ kind: 'text', delta: 'working…' }]);
+    r.session.send('long job');
+    await until(() => r.session.state.status === 'running');
+    const other = await r.manager.create('fake', r.repo);
+    other.state.projectId = 'github.com/a/b';
+    await r.ask();
+    await r.ask({ sessionId: other.state.id });
+    await until(() => r.replies().length === 1);
+    assert.strictEqual(r.replies()[0].sessionId, other.state.id);
+    await until(() => r.responder.active() === 2);
+    await r.session.interrupt();
+    await until(() => r.replies().length === 2);
+  });
+
+  test('giving up brings a session back at once, through a claim', async () => {
+    const r = await rig();
+    await r.ask({ requestId: 'q1' });
+    await until(() => r.replies().length === 1);
+    await r.abort('q1');
+    await until(() => usable(r));
+    assert.deepStrictEqual([r.server.ownerOf(r.session.state.id), r.state.heldEpoch(r.session.state.id)], [['devA', 1], 1]);
+    await until(async () => (await fs.readdir(path.join(r.mirrorRoot, 'inbox'))).length === 0);
+  });
+
+  test('a request given up before it was looked at is not answered', async () => {
+    const r = await rig(() => [{ kind: 'text', delta: 'working…' }]);
+    r.session.send('long job');
+    await until(() => r.session.state.status === 'running');
+    r.responder.dispose();
+    await r.ask({ requestId: 'q1' });
+    await r.abort('q1');
+    r.responder.start();
+    await until(async () => (await fs.readdir(path.join(r.mirrorRoot, 'inbox'))).length === 0);
+    assert.deepStrictEqual([r.replies(), usable(r)], [[], true]);
+  });
+
+  test('with the server out of reach it stays read-only and asks again', async () => {
+    const r = await rig(undefined, 100);
+    await r.ask();
+    await until(() => r.replies().length === 1);
+    r.server.down = true;
+    await new Promise((res) => setTimeout(res, 400));
+    assert.strictEqual(r.manager.isForeign(r.session.state.id), true);
+    r.server.down = false;
+    await until(() => usable(r));
+  });
+
+  test('a restart keeps a session read-only until its claim is settled', async () => {
+    const r = await rig();
+    r.session.send('first');
+    await until(() => r.session.state.status === 'idle');
+    await r.ask();
+    await until(() => r.replies().length === 1);
+    r.responder.dispose();
+    const id = r.session.state.id;
+    await r.manager.dispose();
+    const again = new SessionManager(new TranscriptStore(r.store.root), new Map([['fake', r.provider]]), () => {});
+    await again.init();
+    cleanups.push(() => again.dispose());
+    const holds = new MoveHolds({ manager: again, state: r.state, mirrorRoot: r.mirrorRoot, client: async () => r.server.as('devA'), claimTimeoutMs: 0 });
+    assert.strictEqual(again.isForeign(id), false);
+    await holds.resume();
+    assert.deepStrictEqual([again.isForeign(id), holds.active()], [true, 1]);
+    await holds.tick([]);
+    await holds.settled();
+    assert.deepStrictEqual([again.isForeign(id), holds.active()], [false, 0]);
+  });
+
   test('the push-first reason names only what is there, in singular or plural', () => {
     assert.strictEqual(pushFirstReason('PC-desk', { modified: 2, unpushed: 0, upstream: true }), 'Push your changes on PC-desk first: 2 modified files.');
     assert.strictEqual(pushFirstReason('PC-desk', { modified: 0, unpushed: 1, upstream: true }), 'Push your changes on PC-desk first: 1 unpushed commit.');
     assert.strictEqual(pushFirstReason('PC-desk', { modified: 1, unpushed: 3, upstream: true }), 'Push your changes on PC-desk first: 1 modified file and 3 unpushed commits.');
     assert.strictEqual(pushFirstReason('PC-desk', { modified: 0, unpushed: 0, upstream: false }), 'Push your changes on PC-desk first: this branch has no upstream.');
     assert.strictEqual(pushFirstReason('PC-desk', { modified: 0, unpushed: 0, upstream: true }), undefined);
+  });
+
+  test('the code comes from where the session is once its turn ended, not from where it was asked for', async () => {
+    const r = await rig(() => [{ kind: 'text', delta: 'working…' }]);
+    const id = r.session.state.id;
+    const other = path.join(await tmp('mar-other-'), 'wt');
+    git(r.repo, 'worktree', 'add', '-q', '-b', 'elsewhere', other);
+    await fs.writeFile(path.join(other, 'work.txt'), 'the work');
+    r.session.send('long job');
+    await until(() => r.session.state.status === 'running');
+    r.store.append(id, { id: 'r1', ts: 1, role: 'relocation', path: other, state: 'pending' } as never);
+    await r.store.flush(id);
+    // Queued behind the turn, then the handoff arrives and the turn ends.
+    const stop = r.provider.runs.at(-1)!;
+    const interrupt = stop.interrupt.bind(stop);
+    stop.interrupt = async () => { await new Promise((res) => setTimeout(res, 100)); await interrupt(); };
+    await r.ask({ code: 'always', cancelTurn: false });
+    await new Promise((res) => setTimeout(res, 60));
+    await r.manager.relocate(id, 'r1', true);
+    await until(() => r.replies().length === 1);
+    const [reply] = r.replies();
+    assert.strictEqual(reply.ok && reply.code?.branch, 'elsewhere', JSON.stringify(reply));
+    assert.strictEqual(r.state.hold(id)?.code?.root, other);
+  });
+
+  test('a message typed while the session is being got ready runs first, and its answer travels', async () => {
+    const r = await rig((text) => (text === 'first'
+      ? [{ kind: 'text', delta: 'ok' }, { kind: 'turn-end', reason: 'done' }]
+      : [{ kind: 'text', delta: 'half ' }]));
+    const id = r.session.state.id;
+    r.session.send('first');
+    await until(() => r.session.state.status === 'idle');
+    const files = r.manager.attachmentFiles.bind(r.manager);
+    let typed = false;
+    r.manager.attachmentFiles = async (x) => {
+      const found = await files(x);
+      if (!typed) { typed = true; r.session.send('one more thing');
+        setTimeout(() => {
+          r.provider.runs.at(-1)!.emit({ kind: 'text', delta: 'done' });
+          r.provider.runs.at(-1)!.emit({ kind: 'turn-end', reason: 'done' });
+        }, 200);
+      }
+      return found;
+    };
+    await r.ask();
+    await until(() => r.replies().length === 1);
+    assert.strictEqual(r.replies()[0].ok, true);
+    const items = (await new TranscriptStore(r.store.root).tail(id, 1000)).items;
+    assert.deepStrictEqual(items.flatMap((i) => (i.role === 'user' || i.role === 'assistant' ? [i.text] : [])), ['first', 'ok', 'one more thing', 'half done']);
+    assert.strictEqual(items.some((i) => i.role === 'error'), false);
+  });
+
+  test('subagents started by the turn that is finishing stop the handoff', async () => {
+    const r = await rig(() => [{ kind: 'text', delta: 'working…' }]);
+    r.session.send('long job');
+    await until(() => r.session.state.status === 'running');
+    let started = false;
+    const blocker = r.manager.moveBlocker.bind(r.manager);
+    r.manager.moveBlocker = (id) => (started ? 'subagents' : blocker(id));
+    await r.ask();
+    await new Promise((res) => setTimeout(res, 100));
+    started = true;
+    await r.session.interrupt();
+    await until(() => r.replies().length === 1);
+    assert.strictEqual(reasonOf(r.replies()[0]), 'This session has running subagents on PC-desk.');
+    assert.strictEqual(usable(r), true);
   });
 });

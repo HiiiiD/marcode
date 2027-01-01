@@ -3,7 +3,9 @@ import type { EffortLevel, PermissionMode, QuestionAnswers, ToolDecision } from 
 export const COMMAND_TTL_MS = 10 * 60_000;
 export const EXPIRED_REASON = 'It arrived too late and was not run.';
 /** What this build understands, said in its machine record; a device that says nothing takes no commands. */
-export const COMMAND_VERSION = 1;
+export const COMMAND_VERSION = 2;
+/** The first version that hands off sessions and sends their code. */
+export const CARRIES_CODE = 2;
 
 export type CommandBody =
   | { kind: 'send'; text: string }
@@ -13,7 +15,12 @@ export type CommandBody =
   | { kind: 'cancel-queued'; messageId: string }
   | { kind: 'set-model'; model: string }
   | { kind: 'set-effort'; effort: EffortLevel }
-  | { kind: 'set-mode'; mode: PermissionMode };
+  | { kind: 'set-mode'; mode: PermissionMode }
+  /** Its id is the handoff's: the device that takes it asks for the session under that id. */
+  | { kind: 'offer'; projectId: string; providerId: string; prompt: string; cancelTurn: boolean };
+
+/** The ones a session on the other device carries out. */
+export type SessionCommand = Exclude<CommandBody, { kind: 'offer' }>;
 
 /** `to` is the device meant to run it; who asks is the stream it came from, never a field. */
 export interface CommandPayload { type: 'command'; v: 1; commandId: string; to: string; sessionId: string; body: CommandBody | { kind: 'unknown' } }
@@ -37,6 +44,7 @@ function knownBody(body: unknown): body is CommandBody {
     case 'set-model': return str(body.model);
     case 'set-effort': return str(body.effort);
     case 'set-mode': return str(body.mode);
+    case 'offer': return str(body.projectId) && str(body.providerId) && typeof body.prompt === 'string' && typeof body.cancelTurn === 'boolean';
     default: return false;
   }
 }

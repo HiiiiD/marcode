@@ -22,6 +22,13 @@ suite('unseen finished sessions', () => {
     }
   });
 
+  test('a session handed off from here is unseen and listed, with or without a pane', () => {
+    const remote = { deviceId: 'd', deviceName: 'pc', online: true, lastSeenAt: 1, relCwd: '.', handedOff: true as const };
+    const s = summary('a', { ...done, remote });
+    assert.strictEqual(isUnseen(s), true);
+    assert.deepStrictEqual(ids(unseenSessions([s], new Set())), ['a']);
+  });
+
   test('only open sessions are listed, longest waiting first', () => {
     const list = [summary('a', { finishedAt: 30 }), summary('b', { finishedAt: 10 }), summary('c', { finishedAt: 20 }), summary('d', { finishedAt: 1 })];
     assert.deepStrictEqual(ids(unseenSessions(list, new Set(['a', 'b', 'c']))), ['b', 'c', 'a']);

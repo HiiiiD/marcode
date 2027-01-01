@@ -41,10 +41,11 @@ export function choiceFromKey(key: string, cancelTurn: boolean): MoveChoice {
 }
 
 type Step = Extract<MoveStatus, { state: 'waiting' }>['step'];
-const STEPS: Record<'move' | 'take-over', Step[]> = { move: ['reply', 'transcript', 'thread', 'claim'], 'take-over': ['thread', 'claim'] };
+const STEPS: Record<'move' | 'take-over', Step[]> = { move: ['reply', 'transcript', 'code', 'thread', 'claim'], 'take-over': ['thread', 'claim'] };
 const STEP: Record<Step, (owner: string) => string> = {
   reply: (owner) => `Waiting for ${owner} to hand it over…`,
   transcript: () => 'Copying the transcript…',
+  code: () => 'Unpacking the code in a new worktree…',
   thread: () => 'Restoring the agent…',
   claim: () => 'Claiming the session…',
 };
@@ -58,6 +59,7 @@ export function moveDialogView(input: { panel: MovePanel; status?: MoveStatus; c
   const lines = [panel.thread === 'restored'
     ? 'The agent thread comes along.'
     : 'The agent restarts from the transcript; earlier tool output is not in its context.'];
+  if (panel.carries) { lines.push(`Work that isn't pushed on ${panel.ownerName} comes too, in a new worktree instead of the checkout picked here.`); }
   const warning = takeOver
     ? `${panel.ownerName} was last seen ${seenAt(panel.lastSeenAt, input.now)} (${lastSeen(panel.lastSeenAt, input.now ?? Date.now())}). A turn it was running is lost, and code it didn't push isn't here.`
     : undefined;
@@ -66,7 +68,7 @@ export function moveDialogView(input: { panel: MovePanel; status?: MoveStatus; c
   const kind = takeOver ? 'take-over' as const : 'move' as const;
   const moving = status?.state === 'waiting';
   const selected = choiceKey(choice);
-  const steps = STEPS[kind];
+  const steps = STEPS[kind].filter((s) => s !== 'code' || panel.carries || (moving && status.step === 'code'));
   const idle = status?.state === 'failed' ? 'Try again' : takeOver ? 'Take over anyway' : 'Move here';
   return {
     title: takeOver ? `Take over "${name}"` : `Move "${name}" here`,

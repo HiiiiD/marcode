@@ -12,6 +12,7 @@ import { resolveWorkspaceDir } from '../../host/workspace-dir';
 import { listenerStatus, runListener } from '../../machine/listener';
 import { RESTART_EXIT_CODE } from '../../machine/login-item';
 import { RemoteMemory } from '../../memory/remote-memory';
+import { SyncState } from '../../sync/sync-state';
 import type { HostToWebview } from '../../protocol/messages';
 import { type SyncCredentials, writeCredentials } from '../../sync/credentials';
 import { encodeCode } from '../../sync/pairing-code';
@@ -99,6 +100,30 @@ suite('runListener', function () {
     assert.strictEqual(l.ended(), false);
     await accept(home, {});
     assert.strictEqual(await l.exit, 0);
+  });
+
+  test('turned off, it stays for the sessions handed to this machine, then ends for good', async () => {
+    const home = await paired();
+    let finished = 0;
+    const l = listen(home, { finished: async () => { finished += 1; } });
+    await running(home);
+    const workspace = path.join(home, 'workspaces', 'repo');
+    await fs.mkdir(workspace, { recursive: true });
+    const state = new SyncState(path.join(home, 'sync', 'state.sqlite'));
+    cleanups.push(() => state.close());
+    state.receive('s1', workspace);
+    // Its workspace is gone, so nobody can close it.
+    state.receive('s2', path.join(home, 'workspaces', 'deleted'));
+    await accept(home, {});
+    await new Promise((r) => setTimeout(r, 600));
+    assert.deepStrictEqual([l.ended(), finished], [false, 0]);
+    l.stop();
+    await l.exit;
+    assert.strictEqual(finished, 0, 'signing out is not the end of it');
+    const again = listen(home, { finished: async () => { finished += 1; } });
+    await running(home);
+    state.dropReceived('s1');
+    assert.deepStrictEqual([await again.exit, finished], [0, 1]);
   });
 
   test('a file it cannot read for a moment never ends it, at the start or later', async () => {

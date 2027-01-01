@@ -1,7 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import type { OutgoingCommand, RemoteReach, SessionId, SessionState } from '../../protocol/messages';
-import { COMMAND_TTL_MS, type CommandBody, type CommandPayload } from '../../sync/command-records';
+import { COMMAND_TTL_MS, type SessionCommand, type CommandPayload } from '../../sync/command-records';
 import type { Result } from '../../sync/sync-client';
 import { readReplies, removeReply } from './command-inbox';
 
@@ -17,7 +17,7 @@ export interface CommandSenderDeps {
 }
 
 interface Entry {
-  commandId: string; recordId: string; to: string; sessionId: SessionId; body: CommandBody;
+  commandId: string; recordId: string; to: string; sessionId: SessionId; body: SessionCommand;
   state: OutgoingCommand['state']; reason?: string;
   /** Last time it went to the server; `undefined` until then. */
   pushedAt?: number;
@@ -58,7 +58,7 @@ export class CommandSender {
     if (this.timer) { clearInterval(this.timer); }
   }
 
-  send(id: SessionId, body: CommandBody): void {
+  send(id: SessionId, body: SessionCommand): void {
     const remote = this.deps.row(id)?.remote;
     if (!remote || this.disposed) { return; }
     const known = this.entries.get(id) ?? [];

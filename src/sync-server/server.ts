@@ -1,5 +1,6 @@
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
+import { BLOB_CHUNK, BLOB_CHUNK_OVERHEAD, BLOB_MAX_CHUNKS } from '../sync/blobs';
 import type { DeviceRow, WireRecord } from '../sync/api-types';
 import { isDevicePublicKey } from '../sync/crypto';
 import { decodeCode } from '../sync/pairing-code';
@@ -19,26 +20,35 @@ class HttpError extends Error {
 
 type Json = Record<string, unknown>;
 
-function readBody(req: IncomingMessage): Promise<Json> {
+function readBytes(req: IncomingMessage, limit: number): Promise<Buffer> {
   return new Promise((resolve, reject) => {
     const chunks: Buffer[] = [];
     let size = 0;
     // Drained, not destroyed: a dropped connection reads as "server unreachable" and the client retries forever.
     req.on('data', (chunk: Buffer) => {
       size += chunk.length;
-      if (size <= MAX_BODY) { chunks.push(chunk); }
+      if (size <= limit) { chunks.push(chunk); }
     });
     req.on('end', () => {
-      if (size > MAX_BODY) { reject(new HttpError(413, 'body too large')); return; }
-      if (size === 0) { resolve({}); return; }
-      try {
-        const parsed: unknown = JSON.parse(Buffer.concat(chunks).toString('utf8'));
-        if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) { throw new Error('not an object'); }
-        resolve(parsed as Json);
-      } catch { reject(new HttpError(400, 'invalid JSON')); }
+      if (size > limit) { reject(new HttpError(413, 'body too large')); } else { resolve(Buffer.concat(chunks)); }
     });
     req.on('error', reject);
   });
+}
+
+async function readBody(req: IncomingMessage): Promise<Json> {
+  const bytes = await readBytes(req, MAX_BODY);
+  if (bytes.length === 0) { return {}; }
+  try {
+    const parsed: unknown = JSON.parse(bytes.toString('utf8'));
+    if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) { throw new Error('not an object'); }
+    return parsed as Json;
+  } catch { throw new HttpError(400, 'invalid JSON'); }
+}
+
+function blobAt(id: string, index: string): { id: string; index: number } {
+  if (!/^[0-9a-f]{32}$/.test(id) || !/^\d{1,3}$/.test(index) || Number(index) >= BLOB_MAX_CHUNKS) { throw new HttpError(400, 'no such chunk'); }
+  return { id, index: Number(index) };
 }
 
 const str = (v: unknown, field: string): string => {
@@ -120,7 +130,7 @@ export async function startSyncServer(opts: SyncServerOptions): Promise<{ url: s
     const at = (...want: string[]) => want.length === parts.length && want.every((w, i) => w === '*' || w === parts[i]);
     if (parts[0] !== 'v1') { throw new HttpError(404, 'not found'); }
 
-    if (method === 'GET' && at('v1', 'info')) { return { apiVersion: SYNC_API_VERSION, enrolled: store.enrolled() }; }
+    if (method === 'GET' && at('v1', 'info')) { return { apiVersion: SYNC_API_VERSION, enrolled: store.enrolled(), blobs: true }; }
 
     if (method === 'POST' && at('v1', 'bootstrap')) {
       const body = await readBody(req);
@@ -203,6 +213,23 @@ export async function startSyncServer(opts: SyncServerOptions): Promise<{ url: s
       hub.emit('owners', {});
       return result.record;
     }
+
+    if (method === 'PUT' && at('v1', 'blobs', '*', '*')) {
+      const { id, index } = blobAt(parts[2], parts[3]);
+      const stored = store.putBlobChunk(device.deviceId, id, index, await readBytes(req, BLOB_CHUNK + BLOB_CHUNK_OVERHEAD));
+      if (stored === 'not-yours') { throw new HttpError(403, 'another device started this blob'); }
+      return null;
+    }
+
+    if (method === 'GET' && at('v1', 'blobs', '*', '*')) {
+      const { id, index } = blobAt(parts[2], parts[3]);
+      const bytes = store.blobChunk(id, index);
+      if (!bytes) { throw new HttpError(404, 'gone'); }
+      res.writeHead(200, { 'content-type': 'application/octet-stream', 'content-length': bytes.length }).end(bytes);
+      return undefined;
+    }
+
+    if (method === 'DELETE' && at('v1', 'blobs', '*')) { store.deleteBlob(parts[2]); return null; }
 
     if (method === 'GET' && at('v1', 'streams')) { return { streams: store.streams() }; }
 

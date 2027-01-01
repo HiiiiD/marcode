@@ -1,7 +1,9 @@
-import type { RemoteReach } from '../protocol/messages';
+import type { HandoffProgress, RemoteReach } from '../protocol/messages';
+import { handoffStrip, isLeaving } from './sync/handoff-dialog';
 
 interface OwnedBy {
   owner?: { host: string; pid: number };
+  handoff?: HandoffProgress;
   remote?: { deviceName: string; gap?: true; newerFormat?: true; reach?: RemoteReach };
 }
 
@@ -17,7 +19,8 @@ function remoteReason({ deviceName, newerFormat, reach }: NonNullable<OwnedBy['r
 }
 
 /** Why nothing can be sent to this session from here, or `undefined` when it can. */
-export function ownerReason({ owner, remote }: OwnedBy): string | undefined {
+export function ownerReason({ owner, remote, handoff }: OwnedBy): string | undefined {
   if (remote) { return remoteReason(remote); }
+  if (handoff && isLeaving({ handoff })) { return handoffStrip(handoff).text; }
   return owner ? `Running in ${owner.host} (pid ${owner.pid}). Read-only here.` : undefined;
 }

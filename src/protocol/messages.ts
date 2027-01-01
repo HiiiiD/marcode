@@ -258,9 +258,15 @@ export interface SessionState {
   remote?: {
     deviceId: string; deviceName: string; online: boolean; lastSeenAt: number; relCwd: string;
     branch?: string; gap?: true; newerFormat?: true; reach?: RemoteReach;
+    /** Handed off from this window, so it keeps its place and pane here and says when it finished. */
+    handedOff?: true;
   };
   /** On another device's session only: what this window sent it, until that device answers. */
   outgoing?: OutgoingCommand[];
+  /** Host-derived while this session is being handed to another machine, or after that failed; never persisted. */
+  handoff?: HandoffProgress;
+  /** Host-only: it moved here without its agent thread, and the next message has to bring the transcript along. */
+  owesSeed?: true;
   /**
    * The session's project (normalised git remote of its checkout), persisted. Set by the host when
    * the session is created, loaded or relocated; never cleared because a later cwd resolves to none.
@@ -366,6 +372,8 @@ export interface SessionState {
    * cleared by a client's `mark-seen`, a new turn or closing the pane. Never moves `updatedAt`.
    */
   finishedAt?: number;
+  /** When its last turn ended normally, pane or no pane. Published, so the machine it was handed off from can tell. */
+  turnEndedAt?: number;
   /** Set only on wire summaries: a pane shows this session right now. Never persisted. */
   open?: boolean;
   /** The composer's unsent text. Absent means empty; never moves `updatedAt`. */
@@ -572,6 +580,10 @@ export interface PaneLayout {
 }
 
 export type WebviewToHost =
+  | { t: 'request-handoff-panel'; id: SessionId }
+  | { t: 'hand-off'; id: SessionId; deviceId: string; prompt: string; cancelTurn: boolean }
+  /** Clears a failed handoff, or calls off one the other machine has not taken up. */
+  | { t: 'dismiss-handoff'; id: SessionId }
   | { t: 'request-move-panel'; id: SessionId }
   | { t: 'move-session'; id: SessionId; target: MoveTarget; cancelTurn: boolean }
   | { t: 'take-over-session'; id: SessionId; target: MoveTarget }
@@ -1128,6 +1140,7 @@ export type HostToWebview =
       error?: string }> }
   /** The sidebar's link to the background host. Posted by the extension itself; absent means connected. */
   | { t: 'host-link'; status: 'connected' | 'reconnecting' | 'lost' }
+  | { t: 'handoff-panel'; panel: HandoffPanel }
   | { t: 'move-panel'; panel: MovePanel }
   | { t: 'move-status'; id: SessionId; status: MoveStatus };
 
@@ -1136,7 +1149,7 @@ export interface CheckoutChoice { root: string; branch?: string; main: boolean }
 /** Where a moved session lands: an existing checkout, or a worktree created for that branch. */
 export type MoveTarget = { root: string } | { createWorktree: string };
 export type MoveStatus =
-  | { state: 'waiting'; step: 'reply' | 'transcript' | 'claim' | 'thread' }
+  | { state: 'waiting'; step: 'reply' | 'transcript' | 'code' | 'thread' | 'claim' }
   | { state: 'done'; sessionId: SessionId; thread: 'restored' | 'restarted' }
   | { state: 'failed'; reason: string };
 /** What moving another device's session here would do: the dialog's whole state, answered by the host. */
@@ -1144,7 +1157,26 @@ export interface MovePanel {
   id: SessionId; mode: 'move' | 'take-over' | 'unavailable'; reason?: string;
   checkouts: CheckoutChoice[]; defaultRoot?: string; branch?: string;
   thread: 'restored' | 'restarted'; ownerName: string; lastSeenAt: number;
+  /** Unfinished code comes along, into a new worktree. */
+  carries?: true;
 }
+
+/** Where a session could be handed to and what would travel: the dialog's whole state, answered by the host. */
+export interface HandoffPanel {
+  id: SessionId;
+  machines: Array<{ id: string; name: string; refusal?: string }>;
+  branch?: string; unpushed: number; files: number;
+  /** Why it cannot leave right now, whatever the machine. */
+  blocked?: string;
+  /** This machine is not paired, so there is nowhere to hand it to. */
+  setup?: true;
+  /** The message of a handoff that failed, so it is not typed twice. */
+  prompt?: string;
+}
+/** `offer`: nobody has taken it up. `landing`: the other machine has everything and has not claimed it yet. */
+export type HandoffProgress =
+  | { deviceName: string; step: 'offer' | 'turn' | 'code' | 'landing' }
+  | { deviceName: string; failed: string };
 
 export type SyncConnection = 'checking' | 'connected' | 'unreachable' | 'revoked';
 export interface SyncDeviceView { deviceId: string; name: string; lastSeenAt: number; self: boolean; revoked: boolean; unfinishedRevoke?: true;

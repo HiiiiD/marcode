@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { openPlainDatabase, type SqlDb } from '../memory/sqlite-driver';
+import { BLOB_TTL_MS } from '../sync/blobs';
 import type { DeviceRow, OwnerRecord, ServedRecord, WireRecord } from '../sync/api-types';
 
 export interface StoredRecord extends ServedRecord { deviceId: string; receivedAt: number }
@@ -47,8 +48,13 @@ export class SyncStore {
       CREATE TABLE IF NOT EXISTS owners (
         key TEXT PRIMARY KEY, deviceId TEXT NOT NULL, epoch INTEGER NOT NULL, baseRev INTEGER NOT NULL, updatedAt INTEGER NOT NULL
       );
+      CREATE TABLE IF NOT EXISTS blobs (
+        blobId TEXT NOT NULL, idx INTEGER NOT NULL, deviceId TEXT NOT NULL, bytes BLOB NOT NULL, createdAt INTEGER NOT NULL,
+        PRIMARY KEY (blobId, idx)
+      );
       PRAGMA user_version = ${SCHEMA};
     `);
+    this.sweepBlobs();
   }
 
   private tx<T>(work: () => T): T {
@@ -217,6 +223,31 @@ export class SyncStore {
     return (this.db.prepare(`SELECT deviceId, seq, recordId, epoch, nonce, ciphertext, receivedAt FROM records
       WHERE deviceId = ? AND seq > ? ORDER BY seq LIMIT ?`).all(deviceId, afterSeq, limit) as StoredRecord[])
       .map((r) => ({ ...r }));
+  }
+
+  private sweepBlobs(): void {
+    this.db.prepare('DELETE FROM blobs WHERE createdAt < ?').run(this.now() - BLOB_TTL_MS);
+  }
+
+  /** The same chunk again replaces itself, so a lost answer can be retried. */
+  putBlobChunk(deviceId: string, blobId: string, index: number, bytes: Buffer): 'ok' | 'not-yours' {
+    return this.tx(() => {
+      this.sweepBlobs();
+      const started = this.db.prepare('SELECT deviceId FROM blobs WHERE blobId = ? LIMIT 1').get(blobId) as { deviceId: string } | undefined;
+      if (started && started.deviceId !== deviceId) { return 'not-yours' as const; }
+      this.db.prepare('INSERT OR REPLACE INTO blobs (blobId, idx, deviceId, bytes, createdAt) VALUES (?, ?, ?, ?, ?)').run(blobId, index, deviceId, bytes, this.now());
+      return 'ok' as const;
+    });
+  }
+
+  blobChunk(blobId: string, index: number): Buffer | undefined {
+    const row = this.db.prepare('SELECT bytes FROM blobs WHERE blobId = ? AND idx = ? AND createdAt >= ?').get(blobId, index, this.now() - BLOB_TTL_MS) as
+      { bytes: Uint8Array } | undefined;
+    return row && Buffer.from(row.bytes);
+  }
+
+  deleteBlob(blobId: string): void {
+    this.db.prepare('DELETE FROM blobs WHERE blobId = ?').run(blobId);
   }
 
   close(): void {

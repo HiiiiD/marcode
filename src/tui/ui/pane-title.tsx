@@ -6,7 +6,7 @@ import { useTokens } from './tokens/tokens-provider';
 
 export function paneTitleText(s: SessionSummary | undefined, id: string, needsYou: boolean): string {
   if (!s) { return id; }
-  const owner = s.owner ? ` ${s.owner.host}·${s.owner.pid}` : '';
+  const owner = s.owner ? ` ${s.owner.host}·${s.owner.pid}` : s.remote ? ` ${s.remote.deviceName}` : '';
   return `${isUnseen(s) ? UNSEEN_GLYPH : statusGlyph(s.status)} ${s.name || s.title}${owner}${needsYou ? ' !' : ''}`;
 }
 

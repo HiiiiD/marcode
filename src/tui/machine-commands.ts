@@ -1,6 +1,7 @@
 import { configPath, loadConfig, patchSyncConfig } from '../host/config-file';
 import { marcodeHome } from '../host/workspace-dir';
 import { compiledProgram } from '../daemon-client/spawn-daemon';
+import { readHandedHere } from '../machine/handed-here';
 import { listenerStatus } from '../machine/listener';
 import { loginItem, type LoginItem } from '../machine/login-item';
 import { serveDetached, serveMachine } from '../machine/serve';
@@ -35,6 +36,12 @@ async function enable({ home, login, program, out, err }: MachineIo): Promise<nu
 
 async function disable({ home, login, out, err }: MachineIo): Promise<number> {
   await patchSyncConfig(configPath(home), { acceptWork: undefined });
+  const left = await readHandedHere(home);
+  if (left > 0 && await login.installed()) {
+    const [here, until] = left === 1 ? ['1 session handed to it is', 'that is'] : [`${left} sessions handed to it are`, 'those are'];
+    out(`This PC no longer accepts work. ${here} still here, so it keeps listening until ${until} closed or moved back.`);
+    return 0;
+  }
   try { await login.remove(); } catch (cause) {
     err(`This PC no longer accepts work, but marcode still starts at login: ${errorText(cause)}`);
     return 1;

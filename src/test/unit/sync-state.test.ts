@@ -81,4 +81,33 @@ suite('SyncState', () => {
     assert.strictEqual(again.wasPublished('s1', meta(1)), true);
     again.close();
   });
+
+  test('a handed-over session is remembered exactly when the answer that hands it over goes out', async () => {
+    const file = await dbPath();
+    const s = new SyncState(file);
+    const hold = { sessionId: 's1', requestId: 'q', to: 'devB', epoch: 2, at: 1, offer: true as const };
+    const reply = { type: 'move-reply' as const, v: 1 as const, sessionId: 's1', requestId: 'q', ok: true as const, lastRev: 3, epoch: 2 };
+    const circular = { ...reply } as Record<string, unknown>;
+    circular.self = circular;
+    assert.throws(() => s.holdAndReply(hold, circular as never));
+    assert.deepStrictEqual([s.holds(), s.outboxSize()], [[], 0]);
+    s.holdAndReply(hold, reply);
+    s.close();
+    const again = new SyncState(file);
+    assert.deepStrictEqual([again.hold('s1'), again.holds().length, again.peek(5).map((r) => r.payload)], [hold, 1, [reply]]);
+    again.dropHold('s1');
+    assert.deepStrictEqual([again.hold('s1'), again.holds()], [undefined, []]);
+    again.close();
+  });
+
+  test('a session on its way here belongs to one workspace, at its last stage', async () => {
+    const s = new SyncState(await dbPath());
+    const a = { sessionId: 's1', workspace: 'w1', from: 'devA', requestId: 'q', stage: 'landing' as const, expect: 0, baseRev: 1, root: '/r', notes: [] };
+    s.saveArrival(a);
+    s.saveArrival({ ...a, stage: 'claimed' });
+    assert.deepStrictEqual([s.arrivals('w1').map((x) => x.stage), s.arrivals('w2')], [['claimed'], []]);
+    s.dropArrival('s1');
+    assert.deepStrictEqual(s.arrivals('w1'), []);
+    s.close();
+  });
 });

@@ -1,11 +1,11 @@
 import type { PermissionRequest, QuestionRequest, SessionStatus, TranscriptItem, WebviewToHost } from '../../protocol/messages';
-import type { CommandBody } from '../../sync/command-records';
+import type { SessionCommand } from '../../sync/command-records';
 
 /**
  * What a client message means for a session on another device: a command to send, something this host does itself
  * (`undefined`), or nothing. Its folder is a path on the other machine, so what is not listed here is ignored.
  */
-export function remoteCommand(msg: WebviewToHost): CommandBody | 'no-files' | 'ignored' | undefined {
+export function remoteCommand(msg: WebviewToHost): SessionCommand | 'no-files' | 'ignored' | undefined {
   switch (msg.t) {
     // References are to this machine's files and sessions, which the other one does not have.
     case 'send': return { kind: 'send', text: msg.text };

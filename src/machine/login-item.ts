@@ -6,7 +6,13 @@ import { writeFileAtomic } from '../shared/atomic-file';
 
 /** `home` only when `MARCODE_HOME` is set: a login process does not see the shell's variables. */
 export interface LoginItemSpec { program: string; home?: string }
-export interface LoginItem { install(spec: LoginItemSpec): Promise<void>; remove(): Promise<void>; installed(): Promise<boolean> }
+export interface LoginItem {
+  install(spec: LoginItemSpec): Promise<void>;
+  remove(): Promise<void>;
+  /** `remove` for the process it started: that one ends by itself, and stopping it halfway would leave the item behind. */
+  forget(): Promise<void>;
+  installed(): Promise<boolean>;
+}
 export type Exec = (command: string, args: string[]) => Promise<{ ok: boolean; err: string }>;
 export interface LoginItemDeps {
   platform?: NodeJS.Platform; userHome?: string; uid?: number; exec?: Exec; start?: (program: string, args: string[]) => void; retryMs?: number;
@@ -99,6 +105,7 @@ export function loginItem(deps: LoginItemDeps = {}): LoginItem {
         start(program, ['machine', 'serve', '--detach']);
       },
       remove: async () => { if (await item.installed()) { await must('reg', ['delete', RUN_KEY, '/v', RUN_VALUE, '/f']); } },
+      forget: () => item.remove(),
       installed: async () => (await exec('reg', ['query', RUN_KEY, '/v', RUN_VALUE])).ok,
     };
     return item;
@@ -125,6 +132,7 @@ export function loginItem(deps: LoginItemDeps = {}): LoginItem {
         await exec('launchctl', ['bootout', `${domain}/${LABEL}`]);
         await fs.rm(file, { force: true });
       },
+      forget: () => fs.rm(file, { force: true }),
       installed: () => exists(file),
     };
     return item;
@@ -143,6 +151,11 @@ export function loginItem(deps: LoginItemDeps = {}): LoginItem {
       await exec('systemctl', ['--user', 'disable', '--now', UNIT]);
       await fs.rm(file, { force: true });
       await exec('systemctl', ['--user', 'daemon-reload']);
+    },
+    forget: async () => {
+      if (!(await exists(file))) { return; }
+      await exec('systemctl', ['--user', 'disable', UNIT]);
+      await fs.rm(file, { force: true });
     },
     installed: () => exists(file),
   };

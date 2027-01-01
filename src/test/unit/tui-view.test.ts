@@ -21,6 +21,12 @@ suite('tui view: roster rows', () => {
     assert.deepStrictEqual(rosterRows(list, null, '', new Set(['a', 'c'])).map((r) => r.glyph), ['◆', '○', '○']);
   });
 
+  test('a handed-off session keeps its place, names its machine, and says when it finished', () => {
+    const remote = { deviceId: 'd', deviceName: 'PC-desk', online: true, lastSeenAt: 1, relCwd: '.', handedOff: true as const };
+    const rows = rosterRows([summary('r', { updatedAt: 9, remote, finishedAt: 5 }), summary('a', { updatedAt: 1 })], null);
+    assert.deepStrictEqual(rows.map((r) => [r.id, r.suffix, r.dim, r.glyph]), [['r', 'PC-desk', false, '◆'], ['a', undefined, false, '○']]);
+  });
+
   test("another device's session is read-only, dimmed, labelled by device and listed after this device's", () => {
     const remote = { deviceId: 'd', deviceName: 'PC-desk', online: false, lastSeenAt: 1, relCwd: '.' };
     const rows = rosterRows([summary('r', { updatedAt: 9, remote }), summary('a', { updatedAt: 1 })], null);

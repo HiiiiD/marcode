@@ -16,6 +16,7 @@ import { PaneTree } from './pane-tree';
 import { Roster, ROSTER_W } from './roster';
 import { ContextDialog } from './context-dialog';
 import { ChildrenDialog } from './children-dialog';
+import { HandoffDialog } from './handoff-dialog';
 import { MoveDialog } from './move-dialog';
 import { McpDialog } from './mcp/mcp-dialog';
 import { LayoutDialog } from './layout-dialog';
@@ -63,6 +64,7 @@ export function App(props: AppProps) {
   }, [state.syncOpenRequest]);
   const [deleting, setDeleting] = useState<{ id: SessionId; title: string } | null>(null);
   const [moving, setMoving] = useState<SessionId | null>(null);
+  const [handingOff, setHandingOff] = useState<SessionId | null>(null);
   const [maximized, setMaximized] = useState(false);
   const [handoffSource, setHandoffSource] = useState<HandoffSource | undefined>(undefined);
   const [kept, setKept] = useState<string | undefined>(undefined);
@@ -107,13 +109,14 @@ export function App(props: AppProps) {
   const current: PaneZone = zones.includes(zone) ? zone : zones[0] ?? 'composer';
   const keyZone: Zone = slot?.kind === 'permission' ? 'approval' : slot?.kind === 'question' ? 'question' : current;
   const paneZone: PaneZone = keyZone === 'approval' || keyZone === 'question' ? 'composer' : current;
-  const live = (z: PaneZone) => !dialog && !deleting && !picker && moving === null && paneZone === z;
+  const modal = dialog || deleting !== null || picker !== null || moving !== null || handingOff !== null;
+  const live = (z: PaneZone) => !modal && paneZone === z;
 
   const estimate = { w: width - (wide && showRoster ? ROSTER_W : 0), h: height - 3 };
   const markSeen = useMarkSeen({ focusedId, inPane: live('composer') || live('transcript') });
   usePaneChords({
     area: { x: 0, y: 0, ...estimate },
-    inert: dialog || deleting !== null || picker !== null || moving !== null,
+    inert: modal,
     maximized, layout,
     onSplit: (orientation) => { pendingSplit.current = orientation; openNewSession(); },
     toggleMaximize: () => { setMaximized((v) => !v); },
@@ -123,10 +126,11 @@ export function App(props: AppProps) {
   });
 
   useAppKeys({
-    inert: dialog || deleting !== null || picker !== null, zone: keyZone, summary, quitWindowMs: props.quitWindowMs ?? 2000, onQuit: props.onQuit,
+    inert: modal, zone: keyZone, summary, quitWindowMs: props.quitWindowMs ?? 2000, onQuit: props.onQuit,
     toggleRoster: () => { setRosterOn(!showRoster); },
     openDialog: () => { openNewSession(); },
     openPicker: setPicker,
+    openHandOff: setHandingOff,
     cycleZone: () => { setZone(zones[(zones.indexOf(current) + 1) % zones.length] ?? 'composer'); },
     relocation: local ? activeRelocation(pane?.items ?? []) : undefined,
     runningShellId: local ? runningShell(pane?.items ?? [])?.id : undefined,
@@ -145,13 +149,13 @@ export function App(props: AppProps) {
 
   const squeezed = squeezedIds(visibleRects(layout.root, focusedId, { x: 0, y: 0, ...estimate }, maximized).panes);
   const roster = showRoster
-    ? <Roster focused={live('roster')} squeezed={squeezed} onFocusSession={onFocusSession} onAskDelete={(row) => { setDeleting(row); }} onHandoff={(row) => { openNewSession(row); }} onMove={setMoving} />
+    ? <Roster focused={live('roster')} squeezed={squeezed} onFocusSession={onFocusSession} onAskDelete={(row) => { setDeleting(row); }} onHandoff={(row) => { openNewSession(row); }} onMove={setMoving} onHandOff={setHandingOff} />
     : null;
   const body = focusedId ? (
     <PaneTree
       estimate={estimate}
       focusedId={focusedId}
-      liveZone={dialog || deleting || picker || moving || paneZone === 'roster' ? null : paneZone}
+      liveZone={modal || paneZone === 'roster' ? null : paneZone}
       maximized={maximized}
       onFocus={(id) => { focus(id); markSeen(id); }}
       onHide={layout.hide}
@@ -196,16 +200,19 @@ export function App(props: AppProps) {
       {picker === 'context' && focusedId ? <ContextDialog sessionId={focusedId} onClose={() => { setPicker(null); }} /> : null}
       {picker === 'children' && focusedId ? <ChildrenDialog sessionId={focusedId} onClose={() => { setPicker(null); }} /> : null}
       {moving ? <MoveDialog sessionId={moving} onClose={() => { setMoving(null); }} onDone={(id) => { setMoving(null); onFocusSession(id); }} /> : null}
+      {handingOff ? (
+        <HandoffDialog sessionId={handingOff} onClose={() => { setHandingOff(null); }} onSetup={() => { setHandingOff(null); setPicker('sync'); }} />
+      ) : null}
       {picker === 'mcp' && focusedId ? <McpDialog sessionId={focusedId} onClose={() => { setPicker(null); }} /> : null}
       {picker === 'layout' ? <LayoutDialog onApply={layout.applyRoot} onClose={() => { setPicker(null); }} /> : null}
       {picker === 'sync' ? <SyncDialog onClose={() => { setPicker(null); }} /> : null}
       {deleting ? <DeleteConfirm id={deleting.id} title={deleting.title} onDone={() => { setDeleting(null); }} /> : null}
       <box flexDirection="column" flexShrink={0}>
-        <ZoneLine zone={keyZone} width={width} modal={dialog || deleting !== null || picker !== null} />
+        <ZoneLine zone={keyZone} width={width} modal={modal} />
         <StatusLine
           sessionId={focusedId}
           width={width}
-          onOpenContext={local && !dialog && !deleting && !picker ? () => { setPicker('context'); } : undefined}
+          onOpenContext={local && !modal ? () => { setPicker('context'); } : undefined}
         />
         <NoticeLine />
       </box>

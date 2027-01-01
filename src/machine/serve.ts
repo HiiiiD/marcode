@@ -7,7 +7,7 @@ import { format } from 'node:util';
 import { APP_VERSION } from '../shared/app-version';
 import { runListener, wakeWorkspace } from './listener';
 import { loginShellEnv } from './login-env';
-import { RESTART_EXIT_CODE } from './login-item';
+import { loginItem, RESTART_EXIT_CODE } from './login-item';
 
 const LOG_CAP = 1024 * 1024;
 
@@ -44,6 +44,7 @@ export async function serveMachine(home: string, program: string): Promise<numbe
   const code = await runListener({
     home, version: APP_VERSION, log: log.write, signal: stop.signal,
     wake: (w) => wakeWorkspace(w, APP_VERSION),
+    finished: () => loginItem().forget(),
     // Missing for a moment while the updater swaps it.
     programChanged: async () => { const now = await stamp(program); return now !== undefined && now !== running; },
   });

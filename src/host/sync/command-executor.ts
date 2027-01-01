@@ -1,11 +1,12 @@
 import type { SessionId } from '../../protocol/messages';
-import { type CommandBody, type CommandPayload, type CommandReplyPayload, EXPIRED_REASON } from '../../sync/command-records';
+import { type CommandBody, type CommandPayload, type CommandReplyPayload, EXPIRED_REASON, type SessionCommand } from '../../sync/command-records';
 import { isShareableProject } from '../../sync/memory-records';
 import type { SyncState } from '../../sync/sync-state';
 import type { AgentSession } from '../agent-session';
 import { openOwned } from '../open-owned';
 import type { SessionManager } from '../session-manager';
 import { type ReceivedCommand, readCommands, removeCommand } from './command-inbox';
+import type { Offer } from './move-service';
 import type { SessionPublisher } from './session-publisher';
 
 export interface CommandExecutorDeps {
@@ -18,6 +19,8 @@ export interface CommandExecutorDeps {
   /** Asked for every command: turning a setting off counts at once. */
   settings: () => Promise<{ acceptWork: boolean; allowBypass: boolean }>;
   reveal: (id: SessionId) => Promise<void>;
+  /** Fetching sessions other devices hand off; the fetch is its own job, never waited for here. */
+  receive?: { has(projectId: string): Promise<boolean>; start(offer: Offer): void };
   pollMs?: number;
 }
 
@@ -78,6 +81,7 @@ export class CommandExecutor {
     const reply = (outcome: Outcome): CommandReplyPayload => (
       { type: 'command-reply', v: 1, commandId: payload.commandId, to: from, sessionId: payload.sessionId, ...outcome });
     if (Date.now() > expiresAt) { return this.refuse(payload.commandId, reply(no(EXPIRED_REASON))); }
+    if (payload.body.kind === 'offer') { return this.offer(from, payload, payload.body, reply); }
     if (manager.isYielded(payload.sessionId)) { return this.refuse(payload.commandId, reply(no('This session is moving to another device.'))); }
     const row = manager.publishableSession(payload.sessionId);
     if (!row || !isShareableProject(row.projectId, this.deps.excluded)) { return false; }
@@ -91,13 +95,30 @@ export class CommandExecutor {
     if (!state.claimCommand(payload.commandId)) { return false; }
     let outcome: Outcome;
     try {
-      outcome = await this.act(session, payload.body as CommandBody);
+      outcome = await this.act(session, payload.body as SessionCommand);
     } catch (err) {
       outcome = no(err instanceof Error ? err.message : String(err));
     }
     await this.published(payload.sessionId).catch((err: unknown) => { console.error('[mar-code] sync: could not publish after a command', err); });
     state.setCommandReply(reply(outcome));
     return this.finish(reply(outcome));
+  }
+
+  /** A session that is still another device's. A host without the project leaves it for one that has it. */
+  private async offer(
+    from: string, { commandId, sessionId }: CommandPayload, body: Extract<CommandBody, { kind: 'offer' }>, reply: (o: Outcome) => CommandReplyPayload,
+  ): Promise<boolean> {
+    const { state, manager, receive } = this.deps;
+    if (!receive || !await receive.has(body.projectId)) { return false; }
+    if (state.commandClaimedAt(commandId) !== undefined) { return this.abandoned(commandId, reply(no('Marcode was closed there before it took the session.'))); }
+    const refusal = await this.refusal(body)
+      ?? (isShareableProject(body.projectId, this.deps.excluded) ? undefined : `${this.deps.deviceName} keeps this project out of sync.`)
+      ?? (manager.providerOf(body.providerId) ? undefined : `${this.deps.deviceName} cannot run this session's agent.`);
+    if (refusal) { return this.refuse(commandId, reply(no(refusal))); }
+    if (!state.claimCommand(commandId)) { return false; }
+    state.setCommandReply(reply(OK));
+    receive.start({ sessionId, from, offerId: commandId, prompt: body.prompt, cancelTurn: body.cancelTurn });
+    return this.finish(reply(OK));
   }
 
   private async finish(reply: CommandReplyPayload): Promise<true> {
@@ -139,7 +160,7 @@ export class CommandExecutor {
     return opened.ok ? opened.session : opened.reason;
   }
 
-  private async act(session: AgentSession | undefined, body: CommandBody): Promise<Outcome> {
+  private async act(session: AgentSession | undefined, body: SessionCommand): Promise<Outcome> {
     const { deviceName, manager } = this.deps;
     const provider = manager.catalog().find((p) => p.id === session?.state.providerId);
     switch (body.kind) {

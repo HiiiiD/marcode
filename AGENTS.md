@@ -139,7 +139,13 @@ router. See `docs/daemon.md`.
 | `src/host/sync/session-mirror.ts`, `remote-roster.ts`, `remote-sessions.ts` | The engine's machine-wide mirror of other devices' sessions (`sync/mirror/<device>/`, a `TranscriptStore` root each, idempotent upserts, gap detection by `rev`); its reader; the rows the manager merges for the window's projects and the read-only tail over them |
 | `src/sync/owner-key.ts`, `move-records.ts` | The opaque per-session owner key (HMAC under the oldest sync key); `move-request`/`move-reply`/`thread-chunk`/`attachment` payloads, `chunkFile` and `assemble` |
 | `src/host/sync/thread-publisher.ts`, `thread-paths.ts`, `materialize.ts` | A native thread uploaded at every turn end (incremental, a new generation when the file shrank); cross-OS path rewrite of a moved thread; a mirrored session rebuilt under the target checkout (thread imported, else `buildSeed`) |
-| `src/host/sync/move-responder.ts`, `move-service.ts`, `checkouts.ts`, `wire-moves.ts`, `src/host/project/checkout-state.ts` | The source answering a move (refusals, finish or cancel the turn, yield, reply with `lastRev`); the target's move here, take over and move panel; checkout choice and `git fetch` + `createWorktree`; the wiring in `createHost`; the "all pushed" check |
+| `src/host/sync/move-responder.ts`, `move-service.ts`, `checkouts.ts`, `wire-moves.ts`, `src/host/project/checkout-state.ts` | The source answering a move (refusals, finish or cancel the turn, yield, reply with `lastRev` and the code); the target's move here, take over and move panel; checkout choice and `git fetch` + `createWorktree`; the wiring in `createHost`; the "all pushed" check |
+| `src/host/code/` | Unfinished code between machines, git only: `carry-check.ts` (what cannot travel, what would), `snapshot.ts` (unpushed commits and the changed files as one bundle, through a throwaway index), `land.ts` (that bundle as a new worktree with the changes uncommitted, and its undo), `run-git.ts` |
+| `src/host/sync/arrivals.ts`, `move-holds.ts`, `claim.ts`, `src/sync/move-journal.ts` | Both ends of a move across a crash: the target's journalled stages up to the claim and the prompt; the source's yielded session until somebody's claim settles it; the claim that can tell "lost" from "no answer"; the journal rows |
+| `src/host/sync/handoff-service.ts`, `src/host/machines/` | Handing a session over: the offer, its progress and failures, the dialog's panel; `MachineSource`, the places a session can go (`PairedDevices` today) with why each cannot take it |
+| `src/host/sync/handed-off.ts`, `src/machine/handed-here.ts` | Sessions handed away (a remote row that keeps its pane and gets the finished mark) and received (no pane, not "hidden" either); how many received ones still run, which keeps the listener alive |
+| `src/sync/blobs.ts` | Encrypted files in 1 MB chunks on the sync server, 50 MB at most, gone after 7 days or once landed |
+| `src/client-core/sync/handoff-dialog.ts`, `src/webview/components/handoff/`, `src/tui/ui/handoff-dialog.tsx`, `handoff-lines.tsx` | Every word of the handoff dialog, strip and notice, and their two renderings; opened from the pane menu (`pane-menu.tsx`) and `m` in the TUI roster |
 | `src/sync/command-records.ts`, `src/host/sync/command-inbox.ts`, `command-sender.ts`, `command-executor.ts`, `remote-route.ts` | Commands to another device's session: the `command` / `command-reply` payloads; the engine's files for them in the mirror; the sending side (straight to the server, never the outbox; kept as `SessionState.outgoing` until answered); the running side (one executor per session owner, claimed in `SyncState` before it runs); which client messages become commands and which waiting requests a mirrored transcript still has |
 | `src/client-core/remote-session.ts`, `src/webview/components/outgoing-commands.tsx`, `src/tui/ui/outgoing-lines.tsx` | What a client may do with another device's session (refused text, Stop, labels) and the unconfirmed commands with Retry and Discard |
 | `src/client-core/sync/move-dialog.ts`, `src/history/move-dialog.tsx`, `src/tui/ui/move-dialog.tsx` | The move dialog's slice (`reduceMove`) and every word of it (`moveDialogView`, `moveMessage`), and its two renderings: "Move here…" on a remote History row, `m` in the TUI roster |
@@ -301,9 +307,15 @@ These are not style preferences. Breaking one breaks the design.
   read idle.
 - **Between devices, ownership is the server's owner record, changed only by compare-and-swap.** No record means the
   publishing device owns the session at epoch 0. A move is asked by the target and answered by the source, which yields
-  (read-only, flushed) before replying with its `lastRev`; the target claims only once its mirror holds that rev. A host
+  (read-only, flushed) before replying with its `lastRev`; the target claims only once its mirror holds that rev. Each step is journalled in `SyncState` before it is taken, so a
+  restart ends with one owner: before the claim every failure undoes the landing and leaves the source usable; after an ok
+  reply the source takes the session back only by winning a claim of its own. The prompt of a handoff runs only after the
+  claim, at most once. A host
   that sees another device's record for a session it holds gives it up: anything it never published past the record's
   `baseRev` becomes a fork, its outbox for that session is dropped, and the local row goes.
+- **Unfinished code travels as a git bundle through the sync server, and nothing is ever pushed to origin.** `git fetch origin`
+  (all of it, or one branch) is the only network git command Marcode runs, on both sides of a move. Taking a snapshot leaves
+  the source's HEAD, index, refs and files byte-identical, and landing always makes a new worktree, never touching one.
 - **A command from another device runs at most once.** Its id is claimed on disk before it runs; one found claimed but
   unanswered after a restart is answered "may have run", never run again. One older than ten minutes (by the server's clock) is
   answered, not run. A command goes straight to the server: what cannot be sent now is shown as not sent, never queued for
@@ -313,7 +325,8 @@ These are not style preferences. Breaking one breaks the design.
 - **The listener is not a host.** It opens no workspace store and answers no request: it wakes the workspace's daemon, which
   does. Its locks use the lease host `daemon`, since an older build reads an unknown value as "no lease" and steals it. It
   runs the sync engine with `RemoteMemory` whenever memory is on, because an engine without one skips memory records for good.
-  Only the `marcode` program installs or removes the login item.
+  Only the `marcode` program installs or removes the login item. Turning accept-work off stops it at once, except while a session
+  handed to this machine still runs.
 - **A host never writes a session it does not own.** The lease file is the owner. A session leased
   by another live host is opened over a dormant provider and `TranscriptStore.markForeign` turns
   every append, replace, flush and remove for it into a no-op, so even a mutator that slips past the
@@ -433,7 +446,9 @@ These are not style preferences. Breaking one breaks the design.
   once nothing is queued, parked or running behind the turn; only a client's `mark-seen`, a new turn or closing the pane
   clears it. Clients send `mark-seen` on real input, never on automatic focus, and never derive it from
   `focusedSessionId`. Open means a leaf of the host's layout, not `visible`, which a mounting sidebar briefly empties. It
-  never moves `updatedAt` and never syncs. `client-core/unseen-finished.ts` decides who shows it and who is counted.
+  never moves `updatedAt` and never syncs. A session handed to another machine is the one remote row that carries it: set here
+  when its published `turnEndedAt` is not the one last seen here (compared for equality, never against this clock).
+  `client-core/unseen-finished.ts` decides who shows it and who is counted.
 - **ACP is the protocol layer, not a provider.** `src/providers/acp/` may not
   import anything vendor-specific; a new ACP agent is a spawn recipe plus a
   `map-tools.ts`. Client capabilities stay `false` for fs and terminal — an

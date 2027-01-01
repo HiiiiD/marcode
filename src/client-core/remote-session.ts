@@ -45,3 +45,8 @@ export function gapNotice(summary: Pick<SessionSummary, 'remote'>): string | und
 export function stuckCommand(summary: Pick<SessionSummary, 'outgoing'>): OutgoingCommand | undefined {
   return summary.outgoing?.find((c) => c.state !== 'sending');
 }
+
+/** Whether a waiting session is this window's to answer: its own, or one it handed off to a machine that still listens. */
+export function answerable(summary: Pick<SessionSummary, 'remote'>): boolean {
+  return summary.remote === undefined || (summary.remote.handedOff === true && summary.remote.reach === 'ok');
+}

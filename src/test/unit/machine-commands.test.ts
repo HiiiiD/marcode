@@ -6,6 +6,7 @@ import { suite, test } from 'mocha';
 import { configPath, loadConfig } from '../../host/config-file';
 import type { LoginItemSpec } from '../../machine/login-item';
 import { readProgram, recordProgram } from '../../machine/program-record';
+import { SyncState } from '../../sync/sync-state';
 import { type SyncCredentials, writeCredentials } from '../../sync/credentials';
 import { parseArgs, USAGE } from '../../tui/cli';
 import { namesTheProgram } from '../../tui/self-update/background';
@@ -28,6 +29,7 @@ async function rig(opts: { paired?: boolean; program?: string | null; failing?: 
       installed = spec;
     },
     remove: async () => { installed = undefined; },
+    forget: async () => { installed = undefined; },
     installed: async () => installed !== undefined,
   };
   const io = {
@@ -79,6 +81,21 @@ suite('marcode machine', () => {
     await r.run('enable');
     assert.strictEqual(await r.run('disable'), 0);
     assert.deepStrictEqual([await r.accepts(), r.installed(), r.lines.at(-1)], [false, undefined, 'This PC no longer accepts work.']);
+  });
+
+  test('disable leaves it listening for sessions handed to this machine', async () => {
+    const r = await rig();
+    await r.run('enable');
+    const workspace = path.join(r.home, 'workspaces', 'repo');
+    await fs.mkdir(workspace, { recursive: true });
+    await fs.mkdir(path.join(r.home, 'sync'), { recursive: true });
+    const state = new SyncState(path.join(r.home, 'sync', 'state.sqlite'));
+    state.receive('s1', workspace);
+    state.close();
+    assert.strictEqual(await r.run('disable'), 0);
+    assert.deepStrictEqual([await r.accepts(), r.installed() !== undefined, r.lines.at(-1)], [
+      false, true, 'This PC no longer accepts work. 1 session handed to it is still here, so it keeps listening until that is closed or moved back.',
+    ]);
   });
 
   test('status says what is on, and fails unless it all is', async () => {

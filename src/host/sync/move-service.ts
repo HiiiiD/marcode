@@ -1,16 +1,22 @@
 import { randomBytes } from 'node:crypto';
+import * as path from 'node:path';
 import type { MovePanel, MoveStatus, MoveTarget, SessionId, SessionState } from '../../protocol/messages';
 import { readCredentials, type SyncCredentials } from '../../sync/credentials';
+import { CARRIES_CODE } from '../../sync/command-records';
+import type { Arrival } from '../../sync/move-journal';
 import type { MoveReplyPayload } from '../../sync/move-records';
+import { isShareableProject } from '../../sync/memory-records';
 import { ownerKey } from '../../sync/owner-key';
 import { SyncClient, type SyncClientOptions } from '../../sync/sync-client';
 import type { SyncState } from '../../sync/sync-state';
 import type { ProjectResolver } from '../project/project-resolver';
+import type { LeaseHost } from '../lease';
 import type { SessionManager } from '../session-manager';
+import { SessionOwnership } from '../session-ownership';
 import { gitBranch } from '../project/git-branch';
+import { Arrivals, type Arrived, MoveFailed } from './arrivals';
 import { checkoutsFor, defaultCheckout, ensureWorktree } from './checkouts';
-import { materialize } from './materialize';
-import { readInbox, readRemoteRoster, readThread, removeInbox } from './remote-roster';
+import { readInbox, readMachines, readRemoteRoster, readThread, removeInbox } from './remote-roster';
 
 export type { MoveStatus, MoveTarget };
 
@@ -18,6 +24,10 @@ export interface MoveServiceDeps {
   manager: SessionManager;
   state: SyncState;
   home: string;
+  hostKind: LeaseHost;
+  workspace: string;
+  allowBypass: () => Promise<boolean>;
+  retryMs?: number;
   mirrorRoot: string;
   roots: () => string[];
   projects: ProjectResolver;
@@ -28,16 +38,30 @@ export interface MoveServiceDeps {
   now?: () => number;
   client?: (creds: SyncCredentials) => SyncClient;
   clientOptions?: SyncClientOptions;
+  excluded?: string[];
 }
 
-class MoveFailed extends Error {}
+export interface Offer { sessionId: SessionId; from: string; offerId: string; prompt: string; cancelTurn: boolean }
+interface Ask { target: MoveTarget; cancelTurn: boolean; code: 'if-needed' | 'always'; verb: string; offerId?: string; prompt?: string }
 
+const reasonOf = (err: unknown): string => (err instanceof MoveFailed ? err.message : `The move failed: ${err instanceof Error ? err.message : String(err)}`);
 const pad = (n: number): string => String(n).padStart(2, '0');
 const clock = (ts: number): string => { const d = new Date(ts); return `${pad(d.getHours())}:${pad(d.getMinutes())}`; };
 
 /** The target half of a move: asks the owner for a session, or takes it over, and makes it local here. */
 export class MoveService {
-  constructor(private readonly deps: MoveServiceDeps) {}
+  private readonly lock: SessionOwnership;
+  private readonly arrivals: Arrivals;
+  private timer: NodeJS.Timeout | undefined;
+
+  constructor(private readonly deps: MoveServiceDeps) {
+    this.lock = new SessionOwnership(path.join(deps.home, 'sync', 'arrivals'), deps.hostKind);
+    this.arrivals = new Arrivals({
+      manager: deps.manager, state: deps.state, mirrorRoot: deps.mirrorRoot, workspace: deps.workspace, lock: this.lock,
+      client: async () => { const creds = await readCredentials(deps.home); return creds && this.client(creds); },
+      allowBypass: deps.allowBypass, ...(deps.retryMs !== undefined ? { retryMs: deps.retryMs } : {}),
+    });
+  }
 
   private now(): number { return (this.deps.now ?? Date.now)(); }
 
@@ -56,7 +80,10 @@ export class MoveService {
       thread: provider?.importThread ? 'restored' as const : 'restarted' as const, ownerName: remote.deviceName, lastSeenAt: remote.lastSeenAt,
     };
     if (!provider) { return { ...base, mode: 'unavailable', reason: `This device has no ${row.providerId} provider, so the session cannot run here.` }; }
-    if (remote.online) { return { ...base, mode: 'move' }; }
+    if (remote.online) {
+      const commands = (await readMachines(this.deps.mirrorRoot))[remote.deviceId]?.commands ?? 0;
+      return { ...base, mode: 'move', ...(commands >= CARRIES_CODE && checkouts.some((c) => c.main) ? { carries: true as const } : {}) };
+    }
     if (this.canTakeOver(id)) { return { ...base, mode: 'take-over' }; }
     const minutes = Math.round(this.deps.takeOverAfterMs / 60_000);
     return { ...base, mode: 'unavailable', reason: `${remote.deviceName} is offline. It can be taken over ${minutes} minutes after it was last seen (${clock(remote.lastSeenAt)}).` };
@@ -68,45 +95,121 @@ export class MoveService {
   }
 
   async moveHere(id: SessionId, target: MoveTarget, opts: { cancelTurn: boolean }, onStatus: (s: MoveStatus) => void): Promise<void> {
-    await this.run(onStatus, async () => {
-      const row = this.row(id);
-      const root = await this.targetRoot(row, target);
-      const creds = await this.creds();
-      const requestId = randomBytes(12).toString('hex');
-      this.deps.state.enqueue({ type: 'move-request', v: 1, sessionId: id, requestId, to: creds.deviceId, cancelTurn: opts.cancelTurn });
-      onStatus({ state: 'waiting', step: 'reply' });
-      const reply = await this.awaitReply(requestId, row);
-      if (!reply.ok) { throw new MoveFailed(reply.reason); }
-      onStatus({ state: 'waiting', step: 'transcript' });
-      await this.awaitMirror(row, reply.lastRev, reply.thread?.generation);
-      onStatus({ state: 'waiting', step: 'thread' });
-      const ready = await this.prepare(row, root);
-      onStatus({ state: 'waiting', step: 'claim' });
-      await this.claim(creds, row, reply.lastRev);
-      return this.finish(row, root, ready, `Moved here from ${row.remote!.deviceName}.`);
-    });
+    await this.run(onStatus, () => this.receive(id, { target, cancelTurn: opts.cancelTurn, code: 'if-needed', verb: 'Moved here' }, onStatus));
   }
 
   async takeOver(id: SessionId, target: MoveTarget, onStatus: (s: MoveStatus) => void): Promise<void> {
-    await this.run(onStatus, async () => {
-      const row = this.row(id);
+    await this.run(onStatus, () => this.arriving(id, { requestId: '', verb: 'Taken over', seen: true }, async (a, row) => {
       if (!this.canTakeOver(id)) { throw new MoveFailed(`${row.remote!.deviceName} was seen too recently to take this session over.`); }
       const root = await this.targetRoot(row, target);
-      const creds = await this.creds();
       const mirrored = (await readRemoteRoster(this.deps.mirrorRoot)).rows.find((r) => r.deviceId === row.remote!.deviceId && r.state.id === id);
-      onStatus({ state: 'waiting', step: 'thread' });
-      const ready = await this.prepare(row, root);
-      onStatus({ state: 'waiting', step: 'claim' });
-      await this.claim(creds, row, mirrored?.rev ?? 0);
-      return this.finish(row, root, ready, `Taken over from ${row.remote!.deviceName} (last seen ${clock(row.remote!.lastSeenAt)}).`);
+      this.arrivals.save(a, { root, expect: await this.ownerEpoch(id), baseRev: mirrored?.rev ?? 0 });
+      return this.complete(a, row, onStatus);
+    }));
+  }
+
+  /** Fetches a session another device is handing off. The outcome reaches that device, whichever it is. */
+  async receiveOffer(offer: Offer): Promise<void> {
+    const known = await this.until(this.deps.mirrorTimeoutMs ?? 2 * 60_000, async () => this.deps.manager.remoteRow(offer.sessionId));
+    await this.run((status) => {
+      // One still in the journal may have been claimed: `settle` decides, and the owner sees who has it.
+      if (status.state !== 'failed' || this.deps.state.arrivals(this.deps.workspace).some((a) => a.sessionId === offer.sessionId)) { return; }
+      this.deps.state.enqueue({ type: 'move-abort', v: 1, sessionId: offer.sessionId, requestId: offer.offerId, reason: status.reason });
+    }, async () => {
+      if (!known) { throw new MoveFailed('The session never showed up there.'); }
+      const main = await this.mainCheckout(known);
+      if (!main) { throw new MoveFailed('No checkout of this project was found there.'); }
+      return this.receive(offer.sessionId, {
+        target: { root: main }, cancelTurn: offer.cancelTurn, code: 'always', verb: 'Handed off', offerId: offer.offerId, prompt: offer.prompt,
+      }, () => undefined);
     });
   }
 
-  private async run(onStatus: (s: MoveStatus) => void, work: () => Promise<{ sessionId: SessionId; thread: 'restored' | 'restarted' }>): Promise<void> {
+  /** Sessions on their way here. */
+  active(): number { return this.arrivals.active(); }
+  settle(): Promise<void> { return this.arrivals.settle(); }
+
+  start(): void {
+    void this.settle();
+    this.timer = setInterval(() => { void this.settle(); }, this.deps.pollMs ?? 2000);
+    this.timer.unref();
+  }
+
+  async dispose(): Promise<void> {
+    if (this.timer) { clearInterval(this.timer); }
+    await this.lock.dispose();
+  }
+
+  private async receive(id: SessionId, ask: Ask, onStatus: (s: MoveStatus) => void): Promise<Arrived> {
+    const requestId = randomBytes(12).toString('hex');
+    return this.arriving(id, { requestId, verb: ask.verb, prompt: ask.prompt, offer: ask.offerId !== undefined }, async (a, row) => {
+      const main = await this.mainCheckout(row);
+      // What can be wrong with the choice is said before the other device is asked for anything.
+      if (ask.code === 'if-needed') { await this.checkTarget(row, ask.target, main); }
+      const creds = await this.creds();
+      this.deps.state.enqueue({
+        type: 'move-request', v: 1, sessionId: id, requestId, to: creds.deviceId, cancelTurn: ask.cancelTurn,
+        ...(main ? { code: ask.code } : {}), ...(ask.offerId ? { offerId: ask.offerId } : {}),
+      });
+      onStatus({ state: 'waiting', step: 'reply' });
+      const reply = await this.awaitReply(requestId, row);
+      if (!reply.ok) { a.requestId = ''; throw new MoveFailed(reply.reason); }
+      onStatus({ state: 'waiting', step: 'transcript' });
+      await this.awaitMirror(row, reply.lastRev, reply.thread?.generation);
+      this.arrivals.save(a, { expect: reply.epoch ?? await this.ownerEpoch(id), baseRev: reply.lastRev });
+      if (reply.code && main) {
+        onStatus({ state: 'waiting', step: 'code' });
+        await this.arrivals.land(a, main, reply.code, row.remote!.deviceName);
+      } else {
+        this.arrivals.save(a, { root: await this.targetRoot(row, ask.target) });
+      }
+      return this.complete(a, row, onStatus);
+    });
+  }
+
+  /** The journal around one arrival: what fails before the claim is undone, what may have been claimed is not. */
+  private async arriving(
+    id: SessionId, how: { requestId: string; verb: string; prompt?: string; offer?: boolean; seen?: true }, work: (a: Arrival, row: SessionState) => Promise<Arrived>,
+  ): Promise<Arrived> {
+    const done = await this.arrivals.exclusive(id, async () => {
+      // An earlier try may have won the session already: a new one must not forget that.
+      if (await this.arrivals.settleNow(id)) { throw new MoveFailed('This session is already on its way here. The move finishes by itself once the sync server can be reached.'); }
+      if (this.deps.manager.publishableSession(id)) { return { sessionId: id, thread: 'restarted' as const }; }
+      const row = this.row(id);
+      if (row.projectId && !isShareableProject(row.projectId, this.deps.excluded ?? [])) { throw new MoveFailed('This project is kept out of sync here, so its sessions cannot move here.'); }
+      const { deviceId, deviceName, lastSeenAt } = row.remote!;
+      const a: Arrival = {
+        sessionId: id, workspace: this.deps.workspace, from: deviceId, requestId: how.requestId, stage: 'landing', expect: 0, baseRev: 0, root: '',
+        notes: [`${how.verb} from ${deviceName}${how.seen ? ` (last seen ${clock(lastSeenAt)})` : ''}.`],
+        ...(how.offer ? { offer: true as const } : {}), ...(how.prompt ? { prompt: how.prompt } : {}),
+      };
+      this.arrivals.save(a);
+      try {
+        return await work(a, row);
+      } catch (err) {
+        // Won already: the session is this device's, and `settle` puts it here.
+        const kept = Arrivals.undecided(err) || a.stage === 'claimed' || a.stage === 'adopted' || a.stage === 'prompted';
+        if (!kept) { await this.arrivals.giveUp(a, reasonOf(err)); }
+        throw err;
+      }
+    });
+    if (!done) { throw new MoveFailed('This session is already on its way here.'); }
+    return done;
+  }
+
+  private async complete(a: Arrival, row: SessionState, onStatus: (s: MoveStatus) => void): Promise<Arrived> {
+    onStatus({ state: 'waiting', step: 'thread' });
+    const ready = await this.arrivals.prepare(a, row);
+    onStatus({ state: 'waiting', step: 'claim' });
+    await this.arrivals.claim(a, row);
+    return this.arrivals.finish(a, row, ready);
+  }
+
+  private async run(onStatus: (s: MoveStatus) => void, work: () => Promise<Arrived>): Promise<void> {
     try {
       onStatus({ state: 'done', ...(await work()) });
     } catch (err) {
-      onStatus({ state: 'failed', reason: err instanceof MoveFailed ? err.message : `The move failed: ${err instanceof Error ? err.message : String(err)}` });
+      onStatus({ state: 'failed', reason: reasonOf(err) });
     }
   }
 
@@ -123,18 +226,27 @@ export class MoveService {
     return creds;
   }
 
-  private async targetRoot(row: SessionState, target: MoveTarget): Promise<string> {
-    if ('root' in target) {
-      const wanted = row.remote?.branch;
-      const actual = await gitBranch(target.root);
-      if (wanted && actual && actual !== wanted) {
-        throw new MoveFailed(`${target.root} is on ${actual}, not ${wanted}. Pick a checkout on ${wanted} or create a worktree for it.`);
-      }
-      return target.root;
+  private async mainCheckout(row: SessionState): Promise<string | undefined> {
+    return (await checkoutsFor(row.projectId ?? '', this.deps.roots(), this.deps.projects)).find((c) => c.main)?.root;
+  }
+
+  private async checkTarget(row: SessionState, target: MoveTarget, main: string | undefined): Promise<void> {
+    if ('createWorktree' in target) {
+      if (!main) { throw new MoveFailed('No checkout of this project is open here to add a worktree to.'); }
+      return;
     }
-    const main = (await checkoutsFor(row.projectId ?? '', this.deps.roots(), this.deps.projects)).find((c) => c.main);
-    if (!main) { throw new MoveFailed('No checkout of this project is open here to add a worktree to.'); }
-    const made = await ensureWorktree(main.root, target.createWorktree);
+    const wanted = row.remote?.branch;
+    const actual = await gitBranch(target.root);
+    if (wanted && actual && actual !== wanted) {
+      throw new MoveFailed(`${target.root} is on ${actual}, not ${wanted}. Pick a checkout on ${wanted} or create a worktree for it.`);
+    }
+  }
+
+  private async targetRoot(row: SessionState, target: MoveTarget): Promise<string> {
+    const main = await this.mainCheckout(row);
+    await this.checkTarget(row, target, main);
+    if ('root' in target) { return target.root; }
+    const made = await ensureWorktree(main!, target.createWorktree);
     if (!made.ok) { throw new MoveFailed(made.reason); }
     return made.root;
   }
@@ -149,7 +261,7 @@ export class MoveService {
   }
 
   private async awaitReply(requestId: string, row: SessionState): Promise<MoveReplyPayload> {
-    const reply = await this.until(this.deps.replyTimeoutMs ?? 5 * 60_000, async () =>
+    const reply = await this.until(this.deps.replyTimeoutMs ?? 15 * 60_000, async () =>
       (await readInbox(this.deps.mirrorRoot)).find((m) => m.payload.type === 'move-reply' && m.payload.requestId === requestId)?.payload as MoveReplyPayload | undefined);
     await removeInbox(this.deps.mirrorRoot, requestId);
     if (!reply) { throw new MoveFailed(`${row.remote!.deviceName} did not answer. Is it running Marcode and online?`); }
@@ -168,34 +280,12 @@ export class MoveService {
     if (!ready) { throw new MoveFailed(`The transcript from ${row.remote!.deviceName} did not arrive in time.`); }
   }
 
-  private async claim(creds: SyncCredentials, row: SessionState, baseRev: number): Promise<void> {
-    const client = this.deps.client?.(creds) ?? new SyncClient(creds, this.deps.clientOptions);
-    const owners = await client.owners();
+  private async ownerEpoch(id: SessionId): Promise<number> {
+    const creds = await this.creds();
+    const owners = await this.client(creds).owners();
     if (!owners.ok) { throw new MoveFailed(`Cannot reach the sync server, so nothing moved: ${owners.error}`); }
-    const expect = owners.value.find((o) => o.key === ownerKey(creds, row.id))?.epoch ?? 0;
-    const won = await client.claimOwner(row.id, { epoch: expect + 1, expect, baseRev });
-    if (!won.ok) { throw new MoveFailed(`Cannot reach the sync server, so nothing moved: ${won.error}`); }
-    if (!('conflict' in won.value)) { this.deps.state.setHeldEpoch(row.id, won.value.epoch); }
-    if ('conflict' in won.value) {
-      const winner = won.value.conflict.deviceId === row.remote!.deviceId ? row.remote!.deviceName : 'another device';
-      throw new MoveFailed(`Moved to ${winner} by another request.`);
-    }
+    return owners.value.find((o) => o.key === ownerKey(creds, id))?.epoch ?? 0;
   }
 
-  /** Everything that can fail without changing who owns the session, done before the claim. */
-  private prepare(row: SessionState, root: string): ReturnType<typeof materialize> {
-    return materialize({ row, root, mirrorRoot: this.deps.mirrorRoot, provider: this.deps.manager.providerOf(row.providerId) });
-  }
-
-  private async finish(
-    row: SessionState, root: string, ready: Awaited<ReturnType<typeof materialize>>, lead: string,
-  ): Promise<{ sessionId: SessionId; thread: 'restored' | 'restarted' }> {
-    const { state: next, items, seed, thread, attachments } = ready;
-    const notice = thread === 'restored'
-      ? `${lead} Agent thread restored.`
-      : `${lead} The agent restarted from the transcript; earlier tool output is not in its context.`;
-    if (row.projectId) { this.deps.state.setLastCheckout(row.projectId, root); }
-    await this.deps.manager.adoptMoved({ state: next, items, ...(seed ? { seed } : {}), notice, attachments });
-    return { sessionId: row.id, thread };
-  }
+  private client(creds: SyncCredentials): SyncClient { return this.deps.client?.(creds) ?? new SyncClient(creds, this.deps.clientOptions); }
 }

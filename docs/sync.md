@@ -4,7 +4,7 @@ Marcode can sync between your machines through a server **you** run. The server 
 encrypted data: it never sees a transcript, a digest, a key or a pairing secret.
 
 Once paired, your memory follows you to every machine, other machines' sessions show up
-live, and a session can move to another machine and continue there.
+live, and a session can move to another machine and continue there, or be handed to one with its unfinished code.
 
 ## Set up in 5 minutes
 
@@ -114,14 +114,31 @@ Open another device's session and, if that device accepts work (see [below](#rea
 - Keep the extension and the terminal program on the same version on a machine you work with this way: an older one running beside a newer one can drop what other devices send.
 - Bypass permissions cannot be turned on from another device unless that machine sets `sync.allowBypass` in its `config.json`.
 
+## Handing a session to another machine
+
+Start something here and let another machine finish it: open the pane menu and pick **Hand off to another machine…**, or press `m` on the session in the terminal roster. Choose the machine, write what it should do next (or leave it empty to only move the session), and hand it off.
+
+The other machine has to be on, [accept work](#reach-a-pc-while-marcode-is-closed), have a clone of the project and have the same agent. Nothing has to be open on it. A machine that cannot take the session is listed with the reason.
+
+**Your unfinished code goes along.** Commits you did not push and changes you did not commit travel encrypted through your sync server, and land in a new worktree on the other machine, on the same branch (or `<branch>-2` when that name is taken there). Nothing is pushed to `origin`, and your own checkout is left exactly as it is. Good to know:
+
+- Staged and unstaged changes arrive as plain uncommitted changes. Ignored files, stashes and nested repositories stay here.
+- It refuses during a merge, a rebase or with conflicts, and when the code takes more than 50 MB. A submodule with changes of its own refuses too.
+- The server deletes the code after it has landed, or after seven days.
+- An older sync server cannot carry code. The dialog says so; update it with `docker compose pull && docker compose up -d`.
+
+If the session is in the middle of a turn, the handoff waits for it to end, or stops it if you ask. The pane shows how far it got. Until the other machine starts on it you can call it off, and if anything goes wrong the session stays here, usable, with the reason and your message kept for another try. Once it says **You can close this computer**, you can.
+
+The pane stays where it was. It follows the session live, you can [message it](#working-with-another-devices-session), and it gets the finished mark when the other machine is done. A session handed to this machine does not open a pane here; you find it in History and in the roster. While this machine has handed-over work running, its background process stays up until that work ends.
+
 ## Moving a session
 
 A session can move to another paired machine and continue there. The move starts on the machine that should run it: **Move here…** on the other device's row in the History tab, or `m` on it in the terminal roster. The dialog lists this machine's checkouts of the project (folder and branch), says whether the agent thread comes along, shows the progress, and opens the session in a pane once it has landed.
 
-- **Move here** (the owner is online): the owner finishes its current turn, or stops it if you ask, then hands the session over. It refuses while the checkout has uncommitted changes, commits that are not on the remote, or no upstream ("Push your changes on PC-desk first"). It also refuses while the session has running subagents or an open side chat.
+- **Move here** (the owner is online): the owner finishes its current turn, or stops it if you ask, then hands the session over. Unfinished code comes along, under [the same rules](#handing-a-session-to-another-machine) as a handoff. It refuses while the session has running subagents or an open side chat.
 - **Take over** (the owner has been offline for `sync.takeOverAfterMinutes`, 10 by default): the session continues from the last state that reached the server. A turn that was running on the dead machine is lost. Code that was not pushed from that machine is not here.
 
-You pick the checkout it lands in: one already on the session's branch, the last one you picked, or a new worktree for that branch. Making a worktree runs `git fetch origin <branch>`, the only network git command Marcode runs.
+You pick the checkout it lands in: one already on the session's branch, the last one you picked, or a new worktree for that branch. When there is unfinished code to carry it is always a new worktree. Both machines run `git fetch origin` for this, the only network git command Marcode runs.
 
 Claude sessions keep their agent thread: it is uploaded at every turn end, and its paths are rewritten for the new checkout and operating system. Codex and OpenCode sessions restart from the transcript, and a note in the transcript says which of the two happened. Attachments come along on a move; a take over finds only what the owner uploaded before it went offline, so attachments may be missing.
 

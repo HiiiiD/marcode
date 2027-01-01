@@ -6,6 +6,7 @@ import { suite, teardown, test } from 'mocha';
 import { SessionManager } from '../../host/session-manager';
 import { CommandExecutor } from '../../host/sync/command-executor';
 import { fileCommand, readCommands } from '../../host/sync/command-inbox';
+import type { Offer } from '../../host/sync/move-service';
 import { SessionPublisher } from '../../host/sync/session-publisher';
 import { TranscriptStore } from '../../host/transcript-store';
 import { FakeProvider } from '../../providers/fake/fake-provider';
@@ -37,7 +38,11 @@ async function rig(opts: { acceptWork?: boolean; allowBypass?: boolean } = {}) {
   manager.setPersistListener((s) => { void sessions.publishMeta(s); });
   const settings = { acceptWork: true, allowBypass: false, ...opts };
   const revealed: string[] = [];
+  const received: Offer[] = [];
+  const here = { project: true };
+  const receive = { has: async (projectId: string) => here.project && projectId === PROJECT, start: (o: Offer) => { received.push(o); } };
   const executor = () => new CommandExecutor({
+    receive,
     manager, state, sessions, mirrorRoot, deviceName: 'desk', excluded: [], settings: async () => settings, reveal: async (id) => { revealed.push(id); },
   });
   const session = await manager.create('fake', dir);
@@ -57,7 +62,7 @@ async function rig(opts: { acceptWork?: boolean; allowBypass?: boolean } = {}) {
   const exec = executor();
   const run = async (body: CommandBody | { kind: 'unknown' }) => { const before = replies().length; await ask(body); await exec.tick(); return replies().slice(before); };
   const texts = () => provider.sent.map((s) => s.text);
-  return { dir, mirrorRoot, provider, store, manager, state, session, id, settings, exec, executor, ask, run, outbox, replies, revealed, texts, sessionsSettled: () => sessions.settled(id) };
+  return { dir, mirrorRoot, provider, store, manager, state, session, id, settings, exec, executor, ask, run, outbox, replies, revealed, received, here, texts, sessionsSettled: () => sessions.settled(id) };
 }
 
 suite('CommandExecutor', () => {
@@ -233,5 +238,30 @@ suite('CommandExecutor', () => {
     assert.deepStrictEqual([r.replies(), (await readCommands(r.mirrorRoot)).length], [[], 1]);
     await r.manager.yieldSession(r.id);
     assert.deepStrictEqual(await r.run({ kind: 'send', text: 'x' }), ['This session is moving to another device.']);
+  });
+
+  const OFFER = { kind: 'offer' as const, projectId: PROJECT, providerId: 'fake', prompt: 'go on', cancelTurn: false };
+
+  test('two hosts with the project find one offer: one of them takes it', async () => {
+    const r = await rig();
+    await r.ask(OFFER, { commandId: 'o1', sessionId: 'theirs' });
+    await Promise.all([r.exec.tick(), r.executor().tick()]);
+    await r.exec.tick();
+    assert.deepStrictEqual(r.received, [{ sessionId: 'theirs', from: 'laptop', offerId: 'o1', prompt: 'go on', cancelTurn: false }]);
+    assert.strictEqual(new Set(r.replies()).size === 1 && r.replies()[0] === 'ok', true);
+  });
+
+  test('an offer is refused with its reason, and left alone by a host without the project', async () => {
+    const r = await rig();
+    r.here.project = false;
+    assert.deepStrictEqual(await r.run(OFFER), []);
+    assert.strictEqual((await readCommands(r.mirrorRoot)).length, 1);
+    r.here.project = true;
+    r.settings.acceptWork = false;
+    await r.exec.tick();
+    assert.deepStrictEqual(r.replies(), ['desk does not accept work from other devices.']);
+    r.settings.acceptWork = true;
+    assert.deepStrictEqual(await r.run({ ...OFFER, providerId: 'codex' }), ["desk cannot run this session's agent."]);
+    assert.deepStrictEqual(r.received, []);
   });
 });

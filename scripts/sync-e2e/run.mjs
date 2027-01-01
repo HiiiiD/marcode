@@ -25,12 +25,12 @@ async function call(base, method, route, body) {
 const get = (b, r) => call(b, 'GET', r);
 const post = (b, r, body = {}) => call(b, 'POST', r, body);
 
-async function until(what, probe, ms = 30_000) {
+async function until(what, probe, ms = 30_000, gap = 500) {
   const deadline = Date.now() + ms;
   let last;
   while (Date.now() < deadline) {
     try { last = await probe(); if (last) { return last; } } catch (err) { last = err.message; }
-    await sleep(500);
+    await sleep(gap);
   }
   throw new Error(`timed out: ${what} (last: ${JSON.stringify(last)})`);
 }
@@ -157,6 +157,61 @@ try {
       return last?.state === 'done';
     }, 60_000);
     if (!(await get(desk, '/health')).started) { throw new Error('desk was never woken'); }
+  });
+
+  // From the laptop to the desk, with an unpushed commit and an uncommitted file.
+  const handOver = async (branch, prompt) => {
+    const { id } = await post(laptop, '/unfinished', { branch });
+    const machine = await until('the desk can take it', async () => {
+      const panel = await get(laptop, `/machines?id=${id}`);
+      const m = panel.machines.find((x) => x.name === 'desk' && !x.refusal);
+      if (!m) { throw new Error(JSON.stringify(panel)); }
+      return m;
+    }, 90_000);
+    await client({ t: 'hand-off', id, deviceId: machine.id, prompt, cancelTurn: false });
+    return id;
+  };
+  const ours = async (id) => {
+    const r = await row(laptop, id);
+    if (r?.handoff?.failed) { throw new Error(r.handoff.failed); }
+    return r;
+  };
+  const onDesk = async (id, branch, prompt, ms = 90_000) => {
+    await until('the desk has it and the laptop knows', async () => (await ours(id))?.remote?.handedOff && (await row(desk, id)) && !(await row(desk, id)).remote, ms);
+    await until('the message ran once', async () => (await row(desk, id)).status === 'idle' && await count(desk, id, prompt) === 1, 30_000);
+    const tree = await get(desk, `/tree?id=${id}`);
+    if (tree.head !== branch || tree.status !== '?? loose.txt') { throw new Error(JSON.stringify(tree)); }
+    const here = await get(laptop, '/tree');
+    if (here.head !== branch || here.status !== '?? loose.txt') { throw new Error(`the laptop's files changed: ${JSON.stringify(here)}`); }
+    await sleep(3000);
+    if (await count(desk, id, prompt) !== 1) { throw new Error('the message ran twice'); }
+    await post(laptop, '/clean');
+  };
+
+  await step('a session with unfinished code goes to a desk with no project open, and says when it finished', async () => {
+    await post(desk, '/listen-only');
+    const id = await handOver('closed-desk', 'finish it over there');
+    await onDesk(id, 'closed-desk', 'finish it over there');
+    await until('the laptop marks it finished', async () => (await row(laptop, id)).finishedAt);
+  });
+
+  await step('desk is killed once the code landed; it still arrives, once', async () => {
+    const trees = await get(desk, '/worktrees');
+    const id = await handOver('killed-desk', 'survive the desk');
+    await until('the code landed', async () => (await ours(id)).remote || await get(desk, '/worktrees') > trees, 60_000, 30);
+    compose('kill', 'desk');
+    compose('start', 'desk');
+    await until('desk driver back', async () => (await get(desk, '/health')).started, 60_000);
+    await onDesk(id, 'killed-desk', 'survive the desk', 180_000);
+  });
+
+  await step('laptop is killed after it let go; the desk still gets it, once', async () => {
+    const id = await handOver('killed-laptop', 'survive the laptop');
+    await until('the laptop let go', async () => { const r = await ours(id); return r.remote || r.handoff?.step === 'landing'; }, 60_000, 30);
+    compose('kill', 'laptop');
+    compose('start', 'laptop');
+    await until('laptop driver back', async () => (await get(laptop, '/health')).started, 60_000);
+    await onDesk(id, 'killed-laptop', 'survive the laptop', 180_000);
   });
 
   let taken;

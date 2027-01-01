@@ -1,19 +1,33 @@
-import type { SessionId, SessionState } from '../../protocol/messages';
-import type { MoveReplyPayload, MoveRequestPayload } from '../../sync/move-records';
+import * as fs from 'node:fs/promises';
+import * as os from 'node:os';
+import * as path from 'node:path';
+import type { SessionId } from '../../protocol/messages';
+import type { BlobRef } from '../../sync/blobs';
+import type { CodeInfo, MoveReplyPayload, MoveRequestPayload } from '../../sync/move-records';
+import { ownerKey } from '../../sync/owner-key';
+import type { SyncClient } from '../../sync/sync-client';
 import type { SyncState } from '../../sync/sync-state';
+import { codePreview } from '../code/carry-check';
+import { topLevel } from '../code/run-git';
+import { takeSnapshot } from '../code/snapshot';
 import { pushedState } from '../project/checkout-state';
-import { readInbox, removeInbox } from './remote-roster';
+import type { HeldSessions, MoveHolds } from './move-holds';
+import { type InboxMessage, readInbox, removeInbox } from './remote-roster';
 import type { SessionPublisher } from './session-publisher';
 import type { ThreadPublisher } from './thread-publisher';
 
-export interface MoveSource {
-  publishableSession(id: SessionId): SessionState | undefined;
+export interface MoveSource extends HeldSessions {
   moveBlocker(id: SessionId): 'subagents' | 'side' | undefined;
   finishTurn(id: SessionId, cancel: boolean): Promise<boolean>;
-  yieldSession(id: SessionId): Promise<void>;
-  unyield(id: SessionId): Promise<void>;
-  isYielded(id: SessionId): boolean;
+  yieldIfQuiet(id: SessionId): Promise<boolean>;
   attachmentFiles(id: SessionId): Promise<Array<{ attachmentId: string; name: string; mime: string; path: string }>>;
+}
+
+/** The handoffs this host has offered and is waiting on. */
+export interface OfferBook {
+  expects(offerId: string, sessionId: SessionId, from: string): boolean;
+  step(offerId: string, step: 'turn' | 'code' | 'landing'): void;
+  failed(offerId: string, reason: string): void;
 }
 
 export interface MoveResponderDeps {
@@ -21,15 +35,18 @@ export interface MoveResponderDeps {
   state: SyncState;
   sessions: SessionPublisher;
   threads: ThreadPublisher;
+  holds: MoveHolds;
   mirrorRoot: string;
   deviceName: string;
+  client: () => Promise<Pick<SyncClient, 'owners' | 'hasBlobs' | 'putBlob' | 'credentials'> | undefined>;
+  offers?: OfferBook;
   pollMs?: number;
-  /** How long a handed-over session waits for the other device to claim it before this host takes it back. */
-  claimTimeoutMs?: number;
-  selfDeviceId?: string;
-  /** The server's owner record for a session, asked before taking a hand-over back. */
-  ownerOf?: (sessionId: SessionId) => Promise<{ deviceId: string } | undefined>;
 }
+
+/** Each is a whole turn somebody started while the session was being got ready. */
+const MAX_ROUNDS = 10;
+class Refused extends Error {}
+const UNREACHABLE = 'could not reach the sync server';
 
 const count = (n: number, one: string): string => `${n} ${one}${n === 1 ? '' : 's'}`;
 
@@ -46,9 +63,8 @@ export function pushFirstReason(deviceName: string, pushed: { modified: number; 
 /** The source half of a move: answers other devices' requests for sessions this host owns. */
 export class MoveResponder {
   private timer: NodeJS.Timeout | undefined;
-  private busy = false;
-  private readonly handled = new Set<string>();
-  private readonly reclaim = new Map<SessionId, NodeJS.Timeout>();
+  private reading = false;
+  private readonly jobs = new Map<SessionId, Promise<void>>();
 
   constructor(private readonly deps: MoveResponderDeps) {}
 
@@ -57,78 +73,160 @@ export class MoveResponder {
     this.timer.unref();
   }
 
-  dispose(): void {
-    if (this.timer) { clearInterval(this.timer); }
-    for (const t of this.reclaim.values()) { clearTimeout(t); }
-    this.reclaim.clear();
-  }
+  dispose(): void { if (this.timer) { clearInterval(this.timer); } }
+
+  /** Sessions being handed over, or handed over and not claimed yet. */
+  active(): number { return this.jobs.size + this.deps.holds.active(); }
 
   private async tick(): Promise<void> {
-    if (this.busy) { return; }
-    this.busy = true;
+    if (this.reading) { return; }
+    this.reading = true;
     try {
-      for (const { payload } of await readInbox(this.deps.mirrorRoot)) {
-        if (payload.type !== 'move-request' || this.handled.has(payload.requestId)) { continue; }
-        const yielded = this.deps.manager.isYielded(payload.sessionId);
-        // Another host on this machine may own it; that host answers.
-        if (!yielded && !this.deps.manager.publishableSession(payload.sessionId)) { continue; }
-        this.handled.add(payload.requestId);
-        if (yielded) {
-          this.reply(payload, { ok: false, reason: `${this.deps.deviceName} already handed this session to another device.` });
-        } else {
-          await this.answer(payload).catch((err: unknown) => { console.error('[mar-code] sync: move request failed', err); });
-        }
-        await removeInbox(this.deps.mirrorRoot, payload.requestId);
-      }
+      const inbox = await readInbox(this.deps.mirrorRoot);
+      for (const message of inbox) { await this.take(message, inbox); }
+      await this.deps.holds.tick(inbox);
     } catch (err) {
       console.error('[mar-code] sync: move inbox unreadable', err);
     } finally {
-      this.busy = false;
+      this.reading = false;
     }
   }
 
-  /** Unclaimed after the wait: back to this host, unless the server says another device holds it. */
-  private async takeBack(id: SessionId): Promise<void> {
-    if (!this.deps.manager.isYielded(id)) { return; }
-    const record = await this.deps.ownerOf?.(id).catch(() => ({ deviceId: '?' }));
-    if (record && record.deviceId !== this.deps.selfDeviceId) { return; }
-    await this.deps.manager.unyield(id);
+  private async take({ from, payload }: InboxMessage, inbox: InboxMessage[]): Promise<void> {
+    const { manager, state, mirrorRoot } = this.deps;
+    const id = payload.sessionId;
+    // One job per session; what else came for it waits in the inbox. Others are not held up.
+    if (payload.type === 'move-reply' || this.jobs.has(id)) { return; }
+    const yielded = manager.isYielded(id);
+    // Another host on this machine may own it; that host answers.
+    if (!yielded && !manager.publishableSession(id)) { return; }
+    const answered = state.hold(id)?.requestId === payload.requestId;
+    if (payload.type === 'move-abort') {
+      if (answered) { return; }
+      // Given up before the session was asked for: it names the offer.
+      this.deps.offers?.failed(payload.requestId, payload.reason);
+      await removeInbox(mirrorRoot, payload.requestId);
+      return;
+    }
+    if (answered || inbox.some((m) => m.payload.type === 'move-abort' && m.payload.requestId === payload.requestId && m.from === from)) {
+      await removeInbox(mirrorRoot, payload.requestId, ['request']);
+      return;
+    }
+    if (yielded) {
+      this.refuse(payload, `${this.deps.deviceName} already handed this session to another device.`);
+      await removeInbox(mirrorRoot, payload.requestId, ['request']);
+      return;
+    }
+    const job = this.answer(from, payload)
+      .catch((err: unknown) => {
+        if (!(err instanceof Refused)) { console.error('[mar-code] sync: move request failed', err); }
+        this.refuse(payload, err instanceof Refused ? err.message : `${this.deps.deviceName} could not prepare the session: ${err instanceof Error ? err.message : String(err)}`);
+      })
+      .then(() => removeInbox(mirrorRoot, payload.requestId, ['request']))
+      .catch((err: unknown) => { console.error('[mar-code] sync: move answer failed', err); })
+      .finally(() => { this.jobs.delete(id); });
+    this.jobs.set(id, job);
   }
 
-  private reply(request: MoveRequestPayload, body: { ok: true; lastRev: number; thread?: { generation: number; bytes: number } } | { ok: false; reason: string }): void {
-    const reply = { type: 'move-reply', v: 1, sessionId: request.sessionId, requestId: request.requestId, ...body } as MoveReplyPayload;
+  private refuse(request: MoveRequestPayload, reason: string): void {
+    const reply: MoveReplyPayload = { type: 'move-reply', v: 1, sessionId: request.sessionId, requestId: request.requestId, ok: false, reason };
     this.deps.state.enqueue(reply);
+    if (request.offerId) { this.deps.offers?.failed(request.offerId, reason); }
   }
 
-  private async answer(request: MoveRequestPayload): Promise<void> {
-    const { manager, deviceName } = this.deps;
-    const id = request.sessionId;
-    const blocker = manager.moveBlocker(id);
-    if (blocker) {
-      this.reply(request, { ok: false, reason: blocker === 'subagents' ? `This session has running subagents on ${deviceName}.` : `This session has an open side chat on ${deviceName}.` });
-      return;
+  private async answer(from: string, request: MoveRequestPayload): Promise<void> {
+    const { manager, deviceName, state: sync, offers } = this.deps;
+    const { sessionId: id, offerId } = request;
+    const refuseBlocked = () => {
+      const blocker = manager.moveBlocker(id);
+      if (blocker) { throw new Refused(blocker === 'subagents' ? `This session has running subagents on ${deviceName}.` : `This session has an open side chat on ${deviceName}.`); }
+    };
+    refuseBlocked();
+    if (offerId && !offers?.expects(offerId, id, from)) { throw new Refused(`${deviceName} is no longer handing this session off.`); }
+    const cwdNow = (): string => manager.publishableSession(id)!.cwd;
+    // Before the turn is touched: a request that cannot work must cost nothing.
+    await this.sendsCode(request, cwdNow());
+
+    if (offerId) { offers?.step(offerId, 'turn'); }
+    let thread: Awaited<ReturnType<ThreadPublisher['turnEnded']>>;
+    let cwd: string;
+    for (let n = 1; ; n++) {
+      // Only the turn that was running when it was asked for is stopped, not a message typed since.
+      if (!(await manager.finishTurn(id, request.cancelTurn && n === 1)) || n > MAX_ROUNDS) { throw new Refused(`The turn running on ${deviceName} did not finish in time.`); }
+      // Again: the turn may have started some.
+      refuseBlocked();
+      // Ahead of the reply in this device's stream, so the target has them by the time it reads the reply.
+      await this.deps.threads.attachments(id, await manager.attachmentFiles(id));
+      // Uploaded while still ours: once yielded, the thread publisher no longer counts it as this host's.
+      thread = await this.deps.threads.turnEnded(id);
+      // Only now: a move to another folder can have been waiting for the turn to end.
+      cwd = cwdNow();
+      // Flushed and read-only before the rev is read: nothing written after it could be missed by the target.
+      if (await manager.yieldIfQuiet(id)) { break; }
     }
-    const state = manager.publishableSession(id);
-    if (!state) { return; }
-    const refusal = pushFirstReason(deviceName, await pushedState(state.cwd));
-    if (refusal) { this.reply(request, { ok: false, reason: refusal }); return; }
-    if (!(await manager.finishTurn(id, request.cancelTurn))) {
-      this.reply(request, { ok: false, reason: `The turn running on ${deviceName} did not finish in time.` });
-      return;
+    try {
+      await this.deps.sessions.settled(id);
+      if (offerId) { offers?.step(offerId, 'code'); }
+      const code = await this.sendsCode(request, cwd) ? await this.sendCode(cwd) : undefined;
+      const epoch = await this.epochOf(id);
+      if (offerId) { offers?.step(offerId, 'landing'); }
+      sync.holdAndReply(
+        { sessionId: id, requestId: request.requestId, to: from, epoch, at: Date.now(), ...(offerId ? { offer: true } : {}), ...(code ? { code: { ...code.info, root: code.root } } : {}) },
+        {
+          type: 'move-reply', v: 1, sessionId: id, requestId: request.requestId, ok: true, lastRev: sync.publishedRev(id), epoch,
+          ...(thread ? { thread } : {}), ...(code ? { code: { ...code.info, blob: code.blob } } : {}),
+        },
+      );
+    } catch (err) {
+      // No answer has gone out, so nobody can claim it yet.
+      await manager.unyield(id);
+      throw err;
     }
-    // Ahead of the reply in this device's stream, so the target has them by the time it reads the reply.
-    await this.deps.threads.attachments(id, await manager.attachmentFiles(id));
-    // Uploaded while still ours: once yielded, the thread publisher no longer counts it as this host's.
-    const thread = await this.deps.threads.turnEnded(id);
-    // Flushed and read-only before the rev is read: nothing written after it could be missed by the target.
-    await manager.yieldSession(id);
-    await this.deps.sessions.settled(id);
-    this.reply(request, { ok: true, lastRev: this.deps.state.publishedRev(id), ...(thread ? { thread } : {}) });
-    const timer = setTimeout(() => {
-      this.reclaim.delete(id);
-      void this.takeBack(id);
-    }, this.deps.claimTimeoutMs ?? 10 * 60_000);
-    timer.unref();
-    this.reclaim.set(id, timer);
+  }
+
+  /** Whether code has to travel for this request; refuses when it has to and cannot. */
+  private async sendsCode({ code }: MoveRequestPayload, cwd: string): Promise<boolean> {
+    const pushed = await pushedState(cwd);
+    if (!code) {
+      const pushFirst = pushFirstReason(this.deps.deviceName, pushed);
+      if (pushFirst) { throw new Refused(pushFirst); }
+      return false;
+    }
+    const { unpushed, files, refusal } = await codePreview(cwd);
+    if (code === 'if-needed' && pushed.upstream && unpushed === 0 && files === 0) { return false; }
+    if (refusal) { throw new Refused(refusal); }
+    const blobs = await (await this.server()).hasBlobs();
+    if (!blobs.ok) { throw new Refused(`${this.deps.deviceName} ${UNREACHABLE}: ${blobs.error}`); }
+    if (!blobs.value) { throw new Refused('The sync server needs an update before it can carry code. Until then, push the branch and move the session without it.'); }
+    return true;
+  }
+
+  private async sendCode(cwd: string): Promise<{ info: CodeInfo; root: string; blob: BlobRef }> {
+    const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'marcode-out-'));
+    try {
+      const taken = await takeSnapshot(cwd, tmp);
+      if (!taken.ok) { throw new Refused(taken.reason); }
+      const blob = await (await this.server()).putBlob(taken.bundle);
+      if (!blob.ok) { throw new Refused(`${this.deps.deviceName} could not upload the code: ${blob.error}`); }
+      return { info: taken.code, root: (await topLevel(cwd))!, blob: blob.value };
+    } finally {
+      await fs.rm(tmp, { recursive: true, force: true });
+    }
+  }
+
+  /** The owner record it is handed over under, as the server has it now. */
+  private async epochOf(id: SessionId): Promise<number> {
+    const server = await this.server();
+    const owners = await server.owners();
+    if (!owners.ok) { throw new Refused(`${this.deps.deviceName} ${UNREACHABLE}: ${owners.error}`); }
+    const record = owners.value.find((o) => o.key === ownerKey(server.credentials, id));
+    if (record && record.deviceId !== server.credentials.deviceId) { throw new Refused('This session already belongs to another device.'); }
+    return record?.epoch ?? 0;
+  }
+
+  private async server() {
+    const client = await this.deps.client();
+    if (!client) { throw new Refused(`${this.deps.deviceName} left sync.`); }
+    return client;
   }
 }

@@ -43,16 +43,15 @@ suite('BringBackDialog', () => {
     assert.strictEqual(asked[0].t === 'request-bring-back' && asked[0].id, 'a');
   });
 
-  test('no door until the host has answered', () => {
+  test('no door until the host has answered', async () => {
     renderApp();
     hydrateInWorktree();
-    // The pane menu's only item is the bring-back door, so with no plan yet
-    // (canBringBack false) the menu itself doesn't mount — an overflow menu
-    // that opens onto nothing teaches the user it is empty.
-    assert.strictEqual(screen.queryByLabelText('More pane actions for Session a') === null, true);
+    await userEvent.click(screen.getByLabelText('More pane actions for Session a'));
+    await screen.findByRole('menuitem', { name: /Hand off/ });
+    assert.strictEqual(screen.queryByRole('menuitem', { name: /Bring branch back/ }) === null, true);
   });
 
-  test('no door for a session that is not in a worktree', () => {
+  test('no door for a session that is not in a worktree', async () => {
     renderApp();
     hydrateInWorktree();
     sendFromHost({
@@ -60,7 +59,9 @@ suite('BringBackDialog', () => {
       id: 'a',
       plan: { ok: false, isWorktree: false, reason: 'This directory is the main working tree.' },
     });
-    assert.strictEqual(screen.queryByLabelText('More pane actions for Session a') === null, true);
+    await userEvent.click(screen.getByLabelText('More pane actions for Session a'));
+    await screen.findByRole('menuitem', { name: /Hand off/ });
+    assert.strictEqual(screen.queryByRole('menuitem', { name: /Bring branch back/ }) === null, true);
   });
 
   test('the dialog names both steps and the branch they act on', async () => {

@@ -64,10 +64,10 @@ export class SessionMirror {
 
   /** Thread and attachment chunks land as one file each (idempotent, any order); move messages go to the inbox. */
   async applyMove(deviceId: string, payload: MovePayload): Promise<void> {
-    if (payload.type === 'move-request' || payload.type === 'move-reply') {
+    if (payload.type === 'move-request' || payload.type === 'move-reply' || payload.type === 'move-abort') {
       const dir = path.join(this.root, INBOX_DIR);
       await fs.mkdir(dir, { recursive: true });
-      const kind = payload.type === 'move-request' ? 'request' : 'reply';
+      const kind = payload.type.slice('move-'.length);
       await writeFileAtomic(path.join(dir, `${encodeURIComponent(payload.requestId)}.${kind}.json`), JSON.stringify({ from: deviceId, payload }));
       return;
     }
