@@ -313,6 +313,31 @@ suite('SyncEngine', function () {
     await until(async () => (await aOnline()) === false);
   });
 
+  test('an answer about who is online that comes late never replaces a newer one', async () => {
+    const w = await world();
+    const b = await w.join('laptop');
+    const late: Array<() => void> = [];
+    let hold = false;
+    const eb = b.engine({ fetch: (async (url: string, init?: RequestInit) => {
+      const res = await fetch(url, init);
+      if (hold && String(url).endsWith('/v1/devices')) { await new Promise<void>((r) => { late.push(r); }); }
+      return res;
+    }) as typeof fetch });
+    const aOnline = async () => (await readRemoteRoster(b.mirrorRoot)).devices.find((d) => d.deviceId === w.a.deviceId)?.online;
+    eb.start();
+    await until(async () => (await aOnline()) === false);
+    hold = true;
+    const ea = w.a.engine(); ea.start();
+    // The engine asks, and so does its key check.
+    await until(() => late.length > 1);
+    hold = false;
+    await ea.dispose();
+    await new Promise((r) => setTimeout(r, 200));
+    for (const answer of late) { answer(); }
+    await new Promise((r) => setTimeout(r, 200));
+    assert.strictEqual(await aOnline(), false);
+  });
+
   test('an engine that gains the lease drops whatever its mirror had cached', async () => {
     const w = await world();
     let resets = 0;
