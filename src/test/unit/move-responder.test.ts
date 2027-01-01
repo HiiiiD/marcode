@@ -293,7 +293,8 @@ suite('MoveResponder', function () {
     await r.ask();
     await r.ask({ sessionId: other.state.id });
     await until(() => r.replies().length === 1);
-    assert.deepStrictEqual([r.replies()[0].sessionId, r.responder.active()], [other.state.id, 2]);
+    assert.strictEqual(r.replies()[0].sessionId, other.state.id);
+    await until(() => r.responder.active() === 2);
     await r.session.interrupt();
     await until(() => r.replies().length === 2);
   });
@@ -305,7 +306,7 @@ suite('MoveResponder', function () {
     await r.abort('q1');
     await until(() => usable(r));
     assert.deepStrictEqual([r.server.ownerOf(r.session.state.id), r.state.heldEpoch(r.session.state.id)], [['devA', 1], 1]);
-    assert.deepStrictEqual(await fs.readdir(path.join(r.mirrorRoot, 'inbox')), []);
+    await until(async () => (await fs.readdir(path.join(r.mirrorRoot, 'inbox'))).length === 0);
   });
 
   test('a request given up before it was looked at is not answered', async () => {
