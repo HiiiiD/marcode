@@ -54,6 +54,19 @@ suite('tui cli', () => {
   test('a prompt that begins with a login-like word needs --', () => {
     assert.deepStrictEqual(parseArgs(['--', 'login', 'page']), { kind: 'run', prompt: 'login page', forceNew: false });
   });
+  test('sandbox subcommands, and sentences that only begin like one', () => {
+    const sandbox = (...args: string[]) => parseArgs(['sandbox', ...args]);
+    assert.deepStrictEqual(sandbox('add', 'boat', '--name', 'mine', '--environment', 'work'), { kind: 'sandbox', action: 'add', name: 'mine', environment: 'work' });
+    assert.deepStrictEqual(sandbox('test'), { kind: 'sandbox', action: 'test' });
+    assert.deepStrictEqual(sandbox('test', 'boat'), { kind: 'sandbox', action: 'test', name: 'boat' });
+    assert.deepStrictEqual(sandbox('list'), { kind: 'sandbox', action: 'list' });
+    assert.deepStrictEqual(sandbox('stop', 'b1'), { kind: 'sandbox', action: 'stop', name: 'b1' });
+    assert.deepStrictEqual(sandbox('delete', 'b1', '--yes'), { kind: 'sandbox', action: 'delete', name: 'b1', yes: true });
+    for (const bad of [[], ['add'], ['stop'], ['delete'], ['add', 'boat', '--name']]) { assert.strictEqual(sandbox(...bad).kind, 'error', bad.join(' ')); }
+    for (const words of [['the', 'parser'], ['test', 'the', 'parser'], ['add', 'limits'], ['list', 'files']]) {
+      assert.deepStrictEqual(sandbox(...words), { kind: 'run', prompt: `sandbox ${words.join(' ')}`, forceNew: false });
+    }
+  });
   test('sync-server passes its flags through', () => {
     assert.deepStrictEqual(parseArgs(['sync-server', '--data', '/d', '--port', '9000']), { kind: 'sync-server', args: ['--data', '/d', '--port', '9000'] });
   });

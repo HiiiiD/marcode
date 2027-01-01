@@ -49,6 +49,8 @@ export class SyncEngine {
   private pushing = false;
   private pulling: Promise<void> | undefined;
   private pullAgain = false;
+  private telling: Promise<boolean> | undefined;
+  private tellAgain: Promise<boolean> | undefined;
   private pullFailures = 0;
   private pullRetry: NodeJS.Timeout | undefined;
   /** Every device seen so far, and whether it is a sandbox held to one session. Fixed for a device's life. */
@@ -115,7 +117,15 @@ export class SyncEngine {
   }
 
   /** Who is online, for the roster's device labels. False when it could not be told: the last known state stays. */
-  private async presence(): Promise<boolean> {
+  private presence(): Promise<boolean> {
+    // One at a time: of two answers on their way, the older one can arrive last. Whoever asks meanwhile gets the next.
+    if (this.telling) { return this.tellAgain ??= this.telling.then(() => this.presence()); }
+    this.tellAgain = undefined;
+    this.telling = this.tellPresence().finally(() => { this.telling = undefined; });
+    return this.telling;
+  }
+
+  private async tellPresence(): Promise<boolean> {
     if (!this.holding || !this.deps.mirror) { return true; }
     try {
       const session = await this.client();

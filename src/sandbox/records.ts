@@ -1,0 +1,36 @@
+import * as fs from 'node:fs/promises';
+import * as path from 'node:path';
+import { writeFileAtomic } from '../shared/atomic-file';
+
+/** A machine this PC asked for, written down before it is made, so none is ever forgotten. */
+export interface SandboxRecord {
+  key: string;
+  /** What it is called in `config.json`. */
+  provider: string;
+  name: string;
+  createdAt: number;
+  /** Whose machine it is, as `describe` said. */
+  account?: string;
+  /** Absent until the provider answered. The machine may exist all the same: `find` with the same key tells. */
+  id?: string;
+  /** Made by `marcode sandbox test`, by this process: with it gone, nobody will delete the machine. */
+  test?: { pid: number };
+}
+
+const dirOf = (home: string): string => path.join(home, 'sandboxes', 'machines');
+const fileOf = (home: string, key: string): string => path.join(dirOf(home), `${encodeURIComponent(key)}.json`);
+
+export async function readRecords(home: string): Promise<SandboxRecord[]> {
+  const names = await fs.readdir(dirOf(home)).catch((err: NodeJS.ErrnoException) => { if (err.code === 'ENOENT') { return [] as string[]; } throw err; });
+  const out: SandboxRecord[] = [];
+  for (const name of names.filter((n) => n.endsWith('.json'))) {
+    const file = path.join(dirOf(home), name);
+    try { out.push(JSON.parse(await fs.readFile(file, 'utf8')) as SandboxRecord); } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== 'ENOENT') { throw new Error(`${file} cannot be read. It stands for a sandbox that may still run.`); }
+    }
+  }
+  return out.sort((a, b) => a.createdAt - b.createdAt);
+}
+
+export const saveRecord = (home: string, record: SandboxRecord): Promise<void> => writeFileAtomic(fileOf(home, record.key), `${JSON.stringify(record, null, 2)}\n`);
+export const removeRecord = (home: string, key: string): Promise<void> => fs.rm(fileOf(home, key), { force: true });

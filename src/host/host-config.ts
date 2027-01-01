@@ -1,4 +1,5 @@
 import { checkServerUrl } from '../sync/server-url';
+import { parseSandboxes, type SandboxConfig } from '../sandbox/config';
 import * as path from 'node:path';
 import type { UsageMirror } from '../providers/types';
 import { DEFAULT_PROVIDER_IDS, KNOWN_PROVIDER_IDS } from '../shared/settings';
@@ -37,6 +38,8 @@ export interface HostConfig {
   spawn: { preference: SpawnPreference };
   /** Terminal client only: whether a released `marcode` installs new releases on its own. */
   update: { auto: boolean };
+  /** Where new sandboxes can be made, by the user's own names; what each needs to log in is in `sandboxes/credentials.json`. */
+  sandboxes: Record<string, SandboxConfig>;
 }
 
 export const MOVED_SETTING_IDS: readonly string[] = [
@@ -64,6 +67,7 @@ export function defaultHostConfig(): HostConfig {
     claude: { claudeAiConnectors: false },
     spawn: { preference: 'auto' },
     update: { auto: true },
+    sandboxes: {},
   };
 }
 
@@ -246,6 +250,8 @@ export function parseHostConfig(raw: unknown): { config: HostConfig; warnings: s
   config.theme = themed.theme;
   warnings.push(...themed.warnings);
 
+  config.sandboxes = parseSandboxes(raw.sandboxes, warnings);
+
   const transcript = parseTranscriptSettings(raw.transcript);
   config.transcript.density = transcript.density;
   warnings.push(...transcript.warnings);
@@ -254,7 +260,7 @@ export function parseHostConfig(raw: unknown): { config: HostConfig; warnings: s
 }
 
 export function reloadSignature(config: HostConfig): string {
-  // `update` never reaches a host, and these two `sync` settings are read from disk when they matter: none may replace a daemon.
-  const { favoriteModels: _favorites, update: _update, sync: { acceptWork: _acceptWork, allowBypass: _allowBypass, ...sync }, ...rest } = config;
+  // `update` never reaches a host, and `sandboxes` and these two `sync` settings are read from disk when they matter: none may replace a daemon.
+  const { favoriteModels: _favorites, update: _update, sandboxes: _sandboxes, sync: { acceptWork: _acceptWork, allowBypass: _allowBypass, ...sync }, ...rest } = config;
   return JSON.stringify({ ...rest, sync });
 }
