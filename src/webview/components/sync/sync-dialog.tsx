@@ -12,6 +12,7 @@ import { SyncConnectForm } from "./sync-connect-form";
 import { SyncDeviceList } from "./sync-device-list";
 import { SyncPairingCode } from "./sync-pairing-code";
 import { SyncProjects } from "./sync-projects";
+import { SyncSandboxList } from "./sync-sandbox-list";
 
 type Paired = Extract<SyncPanel, { state: "paired" }>;
 
@@ -94,6 +95,14 @@ function PairedBody({ panel }: { panel: Paired }) {
           </Button>
         )}
       </Section>
+      {panel.sandboxes && (
+        <>
+          <Separator />
+          <Section title="Sandboxes">
+            <SyncSandboxList sandboxes={panel.sandboxes} onAct={(sandbox, act) => post({ t: "sync-sandbox", sandbox, act })} />
+          </Section>
+        </>
+      )}
       <Separator />
       <Section title="Project memory">
         <SyncProjects projects={panel.projects} onChoose={(path, choice) => post({ t: "sync-project", path, choice })} />

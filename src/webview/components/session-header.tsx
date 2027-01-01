@@ -10,6 +10,7 @@ import { usualCwd } from "../lib/usual-cwd";
 import type { PaneShell } from "../lib/client-store";
 import { useStore } from "../store";
 import { BringBackDialog } from "./bring-back-dialog";
+import { DeleteSandboxDialog } from "./handoff/delete-sandbox-dialog";
 import { closeSession, leafSessionIds } from "./layout-tree";
 import { usePaneDrag } from "./pane-drag-context";
 import { usePaneDensity } from "./pane-density";
@@ -44,6 +45,7 @@ export function SessionHeader({ pane, accessibleTitle }: SessionHeaderProps) {
   // Shown only when there's more than one provider to distinguish between —
   // with a single backend configured, naming it on every pane is noise.
   const [bringBackOpen, setBringBackOpen] = useState(false);
+  const [deletingSandbox, setDeletingSandbox] = useState(false);
   const [replaceOpen, setReplaceOpen] = useState(false);
   // The name field, edited inline right here instead of through a dialog —
   // `name` (not `title`) is what `SessionManager.rename()` actually governs
@@ -209,11 +211,13 @@ export function SessionHeader({ pane, accessibleTitle }: SessionHeaderProps) {
         compact={compact}
         onRename={startEditingName}
         onReplace={() => setReplaceOpen(true)}
+        onDeleteSandbox={() => setDeletingSandbox(true)}
         {...(canBringBack ? { onBringBack: () => setBringBackOpen(true) } : {})}
       />
       {canBringBack && (
         <BringBackDialog pane={pane} open={bringBackOpen} onOpenChange={setBringBackOpen} />
       )}
+      {s.remote?.inSandbox && <DeleteSandboxDialog session={s} open={deletingSandbox} onOpenChange={setDeletingSandbox} />}
       {!compact && <PinButton session={s} accessibleTitle={accessibleTitle} />}
       {/*
         Grab handle for drag-to-split: its own control rather than making the

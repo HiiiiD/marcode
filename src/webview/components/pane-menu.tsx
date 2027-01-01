@@ -1,7 +1,8 @@
-import { ArrowLeftRightIcon, GitMergeIcon, Maximize2Icon, Minimize2Icon, MonitorDownIcon, MonitorUpIcon, MoreHorizontalIcon, PencilIcon, PinIcon } from "lucide-react";
+import { ArrowLeftRightIcon, GitMergeIcon, Maximize2Icon, Minimize2Icon, MonitorDownIcon, MonitorUpIcon, MoreHorizontalIcon, PencilIcon, PinIcon, Trash2Icon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { canHandOff, canMoveBack } from "../../client-core/sync/handoff-dialog";
+import { canDeleteSandbox } from "../../client-core/sync/sandbox-view";
 import type { SessionSummary } from "../../protocol/messages";
 import { useStore } from "../store";
 import { leafSessionIds } from "./layout-tree";
@@ -10,7 +11,7 @@ import { leafSessionIds } from "./layout-tree";
  * The pane header's overflow menu. A comfortable header shows the everyday actions as buttons, so there it holds
  * only the rare ones, and is left out rather than opening onto nothing.
  */
-export function PaneMenu({ session: s, accessibleTitle, compact, onRename, onReplace, onBringBack }: {
+export function PaneMenu({ session: s, accessibleTitle, compact, onRename, onReplace, onBringBack, onDeleteSandbox }: {
   session: SessionSummary;
   accessibleTitle: string;
   compact: boolean;
@@ -18,6 +19,7 @@ export function PaneMenu({ session: s, accessibleTitle, compact, onRename, onRep
   onReplace: () => void;
   /** Absent when the session is not in a linked worktree. */
   onBringBack?: () => void;
+  onDeleteSandbox: () => void;
 }) {
   const { state, post, toggleMaximize, openHandoff, openMoveBack } = useStore();
   const handoff = canHandOff(s);
@@ -72,6 +74,12 @@ export function PaneMenu({ session: s, accessibleTitle, compact, onRename, onRep
           <DropdownMenuItem onClick={onBringBack}>
             <GitMergeIcon aria-hidden />
             Bring branch back…
+          </DropdownMenuItem>
+        )}
+        {canDeleteSandbox(s) && (
+          <DropdownMenuItem variant="destructive" onClick={onDeleteSandbox}>
+            <Trash2Icon aria-hidden />
+            Delete sandbox…
           </DropdownMenuItem>
         )}
       </DropdownMenuContent>

@@ -1,14 +1,16 @@
-import type { HandoffProgress, RemoteReach } from '../protocol/messages';
+import type { HandoffProgress, RemoteReach, SandboxView } from '../protocol/messages';
 import { handoffStrip, isLeaving } from './sync/handoff-dialog';
 
 interface OwnedBy {
   owner?: { host: string; pid: number };
   handoff?: HandoffProgress;
-  remote?: { deviceName: string; gap?: true; newerFormat?: true; reach?: RemoteReach };
+  remote?: { deviceName: string; gap?: true; newerFormat?: true; reach?: RemoteReach; sandbox?: SandboxView };
 }
 
-function remoteReason({ deviceName, newerFormat, reach }: NonNullable<OwnedBy['remote']>): string | undefined {
+function remoteReason({ deviceName, newerFormat, reach, sandbox }: NonNullable<OwnedBy['remote']>): string | undefined {
   if (newerFormat) { return `A newer Marcode on ${deviceName} wrote data this one can't read; update.`; }
+  if (sandbox?.gone) { return 'Its sandbox is gone. You can read this, or take the session over to go on here.'; }
+  if (sandbox?.elsewhere) { return `${deviceName} is not running. Start it from a computer that has ${deviceName} set up, by writing there.`; }
   switch (reach) {
     case 'ok':
     case 'stopped': return undefined;

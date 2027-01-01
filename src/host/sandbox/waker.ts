@@ -37,6 +37,11 @@ export class SandboxWaker {
   /** Since when one says that it is off and is not. */
   private readonly askedToStop = new Map<string, number>();
   private readonly waking = new Map<string, Promise<void>>();
+  /** Something else is being done with one: it is started after that. */
+  private readonly holding = new Map<string, Promise<void>>();
+  private looked = false;
+  /** This computer's that are not needed any more and still exist. */
+  private leaving = new Set<string>();
   private readonly accounts = new Map<string, string>();
   private disposed = false;
 
@@ -45,6 +50,23 @@ export class SandboxWaker {
   dispose(): void { this.disposed = true; }
 
   has(deviceId: string): boolean { return this.known.has(deviceId) && !this.gone.has(deviceId); }
+  /** Whether it is known which ones there are. */
+  get ready(): boolean { return this.looked; }
+  isGone(deviceId: string): boolean { return this.gone.has(deviceId); }
+  isLeaving(deviceId: string): boolean { return this.leaving.has(deviceId); }
+  nowGone(deviceId: string): void { this.gone.add(deviceId); }
+  /** Also one that is gone, as long as somebody lists it. One without a `key` was made by another computer. */
+  record(deviceId: string): SandboxRecord | undefined { return this.known.get(deviceId); }
+  all(): SandboxRecord[] { return [...this.known.values()]; }
+
+  /** Does `work` while nothing starts or stops this one. */
+  hold<T>(deviceId: string, work: () => Promise<T>): Promise<T> {
+    const run = Promise.allSettled([this.holding.get(deviceId), this.waking.get(deviceId)]).then(work);
+    const done: Promise<void> = run.then(() => {}, () => {}).finally(() => { if (this.holding.get(deviceId) === done) { this.holding.delete(deviceId); } });
+    this.holding.set(deviceId, done);
+    return run;
+  }
+
   /** Why it could not be started a moment ago. */
   failure(deviceId: string): string | undefined {
     const last = this.failures.get(deviceId);
@@ -55,6 +77,7 @@ export class SandboxWaker {
   async refresh(): Promise<void> {
     try {
       this.known = await this.look();
+      this.looked = true;
       await this.stopStuck();
     } catch (err) {
       console.error('[mar-code] sandboxes: could not tell which ones there are', err);
@@ -64,17 +87,20 @@ export class SandboxWaker {
   private async look(): Promise<Map<string, SandboxRecord>> {
     const { all, config } = await this.deps.open();
     const next = new Map<string, SandboxRecord>();
-    for (const record of await all.records()) {
-      const taken = record.stage === 'offered' || record.stage === 'given';
-      if (taken && record.deviceId && record.id && !record.gone && Object.hasOwn(config, record.provider)) { next.set(record.deviceId, record); }
-    }
-    const self = (await readCredentials(this.deps.home))?.deviceId;
     const devices = new Map((await readDevices(this.deps.mirrorRoot) ?? []).map((d) => [d.deviceId, d]));
+    const leaving = new Set<string>();
+    for (const record of await all.records()) {
+      if (record.deviceId && record.gone) { this.gone.add(record.deviceId); } else if (record.deviceId && record.stage === 'done') { leaving.add(record.deviceId); }
+      const taken = record.stage === 'offered' || record.stage === 'given';
+      if (taken && record.deviceId && !devices.get(record.deviceId)?.revoked && record.id && !record.gone && Object.hasOwn(config, record.provider)) { next.set(record.deviceId, record); }
+    }
+    this.leaving = leaving;
+    const self = (await readCredentials(this.deps.home))?.deviceId;
     for (const [maker, { sandboxes = [] }] of Object.entries(await readMachines(this.deps.mirrorRoot))) {
       const from = devices.get(maker);
       if (maker === self || !from || from.restricted || from.revoked) { continue; }
       for (const { deviceId, type, account, id, name, sessionId, createdAt } of sandboxes) {
-        if (next.has(deviceId)) { continue; }
+        if (next.has(deviceId) || devices.get(deviceId)?.revoked) { continue; }
         const provider = await this.providerFor(all, config, type, account);
         // Never saved here: the computer that made it looks after it. `root`: it was prepared, so it needs its boot script.
         if (provider) { next.set(deviceId, { key: '', provider, name, createdAt, account, id, deviceId, root: '.', session: { id: sessionId, workspace: '' } }); }
@@ -88,7 +114,7 @@ export class SandboxWaker {
     const devices = new Map((await readDevices(this.deps.mirrorRoot) ?? []).map((d) => [d.deviceId, d]));
     const machines = await readMachines(this.deps.mirrorRoot);
     for (const [deviceId, record] of this.known) {
-      const stuck = devices.get(deviceId)?.online === true && machines[deviceId]?.stopped === true && !this.waking.has(deviceId);
+      const stuck = devices.get(deviceId)?.online === true && machines[deviceId]?.stopped === true && !this.waking.has(deviceId) && !this.holding.has(deviceId);
       if (!stuck) { this.askedToStop.delete(deviceId); continue; }
       const since = this.askedToStop.get(deviceId) ?? Date.now();
       this.askedToStop.set(deviceId, since);
@@ -114,7 +140,7 @@ export class SandboxWaker {
   wake(deviceId: string): Promise<void> {
     let work = this.waking.get(deviceId);
     if (!work) {
-      work = this.start(deviceId).then(
+      work = (this.holding.get(deviceId) ?? Promise.resolve()).then(() => this.start(deviceId)).then(
         () => { this.failures.delete(deviceId); },
         (err: unknown) => { if (!(err instanceof NotTried)) { this.failures.set(deviceId, { at: Date.now(), reason: reasonOf(err) }); } throw err; },
       ).finally(() => { this.waking.delete(deviceId); });

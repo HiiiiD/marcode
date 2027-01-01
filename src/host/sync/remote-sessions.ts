@@ -1,5 +1,5 @@
 import * as path from 'node:path';
-import type { RemoteReach, SessionId, SessionState, TranscriptPatch } from '../../protocol/messages';
+import type { RemoteReach, SandboxView, SessionId, SessionState, TranscriptPatch } from '../../protocol/messages';
 import { ForeignTail } from '../foreign-tail';
 import { TranscriptStore } from '../transcript-store';
 import type { SyncState } from '../../sync/sync-state';
@@ -14,6 +14,7 @@ export interface RemoteSessionsDeps {
   handedOff?: HandedOff;
   /** Whether it is a sandbox that can be started from here. */
   wakeable?: (deviceId: string) => boolean;
+  sandbox?: (deviceId: string, now: { online: boolean; revoked: boolean }) => SandboxView | undefined;
   /** Ownership between devices; absent when this device is not paired. */
   owners?: { key: (sessionId: string) => string | undefined; self: { deviceId: string; deviceName: string }; sync: SyncState };
 }
@@ -81,6 +82,7 @@ export class RemoteSessions {
       // One that is turning itself off is still connected for a moment.
       const online = device?.online === true && !machine?.stopped;
       const reach = reachOf(device, machine, this.deps.wakeable?.(row.deviceId) === true);
+      const sandbox = device?.restricted ? this.deps.sandbox?.(row.deviceId, { online, revoked: device.revoked === true }) : undefined;
       const plain: SessionState = {
         ...row.state,
         // An offline owner runs nothing: its last mirrored "running" is a stale word.
@@ -88,6 +90,7 @@ export class RemoteSessions {
         remote: {
           deviceId: row.deviceId, deviceName: device?.name ?? row.deviceId, online, reach, ...(reach === 'stopped' && !machine?.stopped ? { lost: true as const } : {}), lastSeenAt: device?.lastSeenAt ?? 0, relCwd: row.relCwd,
           ...(row.branch ? { branch: row.branch } : {}), ...(row.gap ? { gap: true as const } : {}),
+          ...(device?.restricted ? { inSandbox: true as const } : {}), ...(sandbox ? { sandbox } : {}),
           ...(device?.newerFormat ? { newerFormat: true as const } : {}),
         },
       };

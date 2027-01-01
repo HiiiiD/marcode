@@ -109,3 +109,13 @@ test('without the marcode program it can be turned off but not on', async () => 
   await m!.press('a');
   expect(m!.posted.at(-1)).toEqual({ t: 'sync-accept-work', on: false });
 });
+
+test('a sandbox is deleted from the list after asking', async () => {
+  await open({ ...PAIRED, sandboxes: [{ id: 's1', name: 'Add CSV export', provider: 'Boat', state: 'stopped', expiresAt: NOW + 86_400_000 }] });
+  expect(m!.frame()).toContain('Sandboxes');
+  expect(m!.frame()).toContain('Boat · stopped, kept until');
+  await m!.pressMany(['down', 'down', 'd']);
+  expect(m!.frame()).toContain('Code you have not moved back is lost');
+  await m!.press('y');
+  expect(m!.posted.at(-1)).toEqual({ t: 'sync-sandbox', sandbox: 's1', act: 'delete' });
+});

@@ -114,6 +114,7 @@ export class MoveService {
     const remote = this.deps.manager.remoteRow(id)?.remote;
     // One that can be started has nothing to lose its work for.
     const asleep = remote?.reach === 'stopped' && this.deps.waker?.failure(remote.deviceId) === undefined;
+    if (remote?.sandbox?.gone) { return true; }
     return remote !== undefined && !remote.online && !asleep && this.now() - remote.lastSeenAt >= this.deps.takeOverAfterMs;
   }
 

@@ -151,7 +151,7 @@ export async function createHost(opts: CreateHostOptions): Promise<HostHandle> {
     ? new SyncService({
       home: opts.marcodeHome, configFile: configPath(opts.marcodeHome), roots: opts.workspaceRoots,
       overrides: config.projects.overrides, resolve: (cwd) => projects.resolve(cwd), broadcast: opts.emit,
-      machine: machineControl(opts.marcodeHome), machines: () => readMachines(mirrorRoot),
+      machine: machineControl(opts.marcodeHome), machines: () => readMachines(mirrorRoot), sandboxes: () => moves?.sandboxes,
     })
     : undefined;
   if (sync) {

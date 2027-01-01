@@ -16,6 +16,7 @@ import { isPrivateServer } from '../../sync/server-url';
 import type { Result } from '../../sync/sync-client';
 import type { CameBack } from '../sync/arrivals';
 import { reasonOf, SandboxKeeper, type SandboxKeeperDeps } from './sandbox-keeper';
+import { SandboxCare } from './care';
 import { SandboxWaker } from './waker';
 import { setUp } from './set-up';
 
@@ -25,6 +26,9 @@ export interface SandboxMachinesDeps extends SandboxKeeperDeps {
   retire: (record: SandboxRecord, all: SandboxRecord[]) => Promise<void>;
   server: () => Promise<{ url: string; canRestrict: Result<boolean>; pair(sessionId: string): Promise<Result<string>> } | undefined>;
   releases?: string;
+  session: (id: string) => { name: string; running: boolean } | undefined;
+  /** Something that a session's row says about its sandbox is different now. */
+  changed: () => void;
   /** How long the dialog waits for a provider. */
   patienceMs?: number;
 }
@@ -40,6 +44,7 @@ const slug = (text: string): string => text.toLowerCase().replace(/[^a-z0-9]+/g,
 export class SandboxMachines implements MachineSource {
   private readonly keeper: SandboxKeeper;
   readonly waker: SandboxWaker;
+  readonly care: SandboxCare;
   private readonly facts = new Map<string, { at: number; facts: Promise<SandboxFacts> }>();
 
   constructor(private readonly deps: SandboxMachinesDeps) {
@@ -47,7 +52,11 @@ export class SandboxMachines implements MachineSource {
     this.waker = new SandboxWaker({ home: deps.home, mirrorRoot: deps.mirrorRoot, open, warn: deps.warn,
       unreachable: async () => { const server = await deps.server(); return !server ? 'This device left sync.' : server.canRestrict.ok ? undefined : 'The sync server cannot be reached, so nothing was started.'; },
       ...(deps.pollMs !== undefined ? { pollMs: deps.pollMs } : {}) });
-    this.keeper = new SandboxKeeper({ ...deps, round: () => this.waker.refresh() }, open);
+    this.keeper = new SandboxKeeper({ ...deps, round: async () => { await this.waker.refresh(); await this.care.look(); } }, open);
+    this.care = new SandboxCare({
+      mirrorRoot: deps.mirrorRoot, waker: this.waker, open, discard: (all, record) => this.keeper.discard(all, record), isBusy: (id) => this.keeper.isBusy(id),
+      retire: deps.retire, session: deps.session, changed: deps.changed, ...(deps.patienceMs !== undefined ? { patienceMs: deps.patienceMs } : {}),
+    });
   }
 
   start(): void { this.keeper.start(); }

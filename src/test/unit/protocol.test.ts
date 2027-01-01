@@ -102,7 +102,7 @@ function describeInbound(m: WebviewToHost): string {
     case 'cancel-shell': return 'cancel-shell';
     case 'open-plan': return 'open-plan';
     case 'sync-open': case 'sync-refresh': case 'sync-setup': case 'sync-join': case 'sync-pair':
-    case 'sync-revoke': case 'sync-leave': case 'sync-forget': case 'sync-project': case 'sync-accept-work': return m.t;
+    case 'sync-revoke': case 'sync-leave': case 'sync-forget': case 'sync-project': case 'sync-accept-work': case 'sync-sandbox': return m.t;
     case 'request-move-panel': case 'move-session': case 'take-over-session': return m.t;
     default: return assertNever(m);
   }

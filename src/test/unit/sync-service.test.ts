@@ -8,7 +8,7 @@ import { configPath } from '../../host/config-file';
 import type { ProjectRef } from '../../host/project/project-resolver';
 import { applyProjectChoice, projectRows } from '../../host/sync/project-rows';
 import { SyncService, type SyncServiceDeps } from '../../host/sync/sync-service';
-import type { HostToWebview, SyncPanel } from '../../protocol/messages';
+import type { HostToWebview, SyncPanel, SyncSandboxView } from '../../protocol/messages';
 import { readCredentials } from '../../sync/credentials';
 import { encodeCode } from '../../sync/pairing-code';
 import { hashSecret } from '../../sync-server/auth';
@@ -34,14 +34,14 @@ async function server(): Promise<Srv> {
   };
 }
 
-async function service(opts: { machine?: SyncServiceDeps['machine']; machines?: SyncServiceDeps['machines']; roots?: string[]; resolve?: (cwd: string) => Promise<ProjectRef | undefined>; healthMs?: number } = {}) {
+async function service(opts: { machine?: SyncServiceDeps['machine']; machines?: SyncServiceDeps['machines']; roots?: string[]; resolve?: (cwd: string) => Promise<ProjectRef | undefined>; healthMs?: number; sandboxes?: SyncServiceDeps['sandboxes'] } = {}) {
   const home = await fs.mkdtemp(path.join(os.tmpdir(), 'marcode-sync-svc-home-'));
   await fs.writeFile(configPath(home), JSON.stringify({ theme: {} }));
   const broadcasts: HostToWebview[] = [];
   const svc = new SyncService({
     home, configFile: configPath(home), roots: () => opts.roots ?? [], overrides: [],
     resolve: opts.resolve ?? (async () => undefined), broadcast: (m) => { broadcasts.push(m); },
-    hostname: () => 'desk', healthMs: opts.healthMs ?? 60_000, clientOptions: { timeoutMs: 2000 }, machine: opts.machine, machines: opts.machines,
+    hostname: () => 'desk', healthMs: opts.healthMs ?? 60_000, clientOptions: { timeoutMs: 2000 }, machine: opts.machine, machines: opts.machines, ...(opts.sandboxes ? { sandboxes: opts.sandboxes } : {}),
   });
   cleanups.push(() => svc.dispose());
   const handle = (msg: Parameters<SyncService['handle']>[0]) => svc.handle(msg, () => {});
@@ -58,6 +58,19 @@ suite('SyncService', () => {
   test('an unpaired machine offers its hostname as the device name', async () => {
     const { handle } = await service();
     assert.deepStrictEqual(await handle({ t: 'sync-open' }), { state: 'unpaired', defaultName: 'desk' });
+  });
+
+  test('sandboxes are listed, what is being done shows at once, and a failure is said', async () => {
+    const s = await server();
+    const asked: string[] = [];
+    let list: SyncSandboxView[] = [{ id: 'd1', name: 'Add CSV export', provider: 'Boat', state: 'stopped' }];
+    const d = await service({ sandboxes: () => ({ list: async () => list, act: async (id, act) => { asked.push(`${act} ${id}`); if (act === 'stop') { throw new Error('Boat: no.'); } list = []; } }) });
+    assert.deepStrictEqual(paired(await d.handle({ t: 'sync-setup', server: s.url, code: s.code, name: 'desk' })).sandboxes, list);
+    const failed = paired(await d.handle({ t: 'sync-sandbox', sandbox: 'd1', act: 'stop' }));
+    assert.deepStrictEqual([failed.error?.message, failed.sandboxes?.length], ['Boat: no.', 1]);
+    const interim: SyncPanel[] = [];
+    const done = paired(await d.svc.handle({ t: 'sync-sandbox', sandbox: 'd1', act: 'delete' }, (p) => { interim.push(p); }));
+    assert.deepStrictEqual([paired(interim[0]).sandboxes?.[0].doing, done.sandboxes, done.error, asked], ['delete', undefined, undefined, ['stop d1', 'delete d1']]);
   });
 
   test('joining and leaving keep the other sync settings', async () => {

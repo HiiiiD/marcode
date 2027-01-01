@@ -12,7 +12,8 @@ export function seenAt(ts: number, now = Date.now()): string {
 }
 
 /** "PC-desk · online", "Boat · stopped", or "PC-desk · offline, last seen 14:32" (with the date when it was not today). */
-export function deviceLabel(device: { deviceName: string; online: boolean; lastSeenAt: number; reach?: RemoteReach; lost?: true }, now = Date.now()): string {
+export function deviceLabel(device: { deviceName: string; online: boolean; lastSeenAt: number; reach?: RemoteReach; lost?: true; sandbox?: { gone?: true } }, now = Date.now()): string {
+  if (device.sandbox?.gone) { return `${device.deviceName} · gone`; }
   if (device.reach === 'stopped' && !device.lost) { return `${device.deviceName} · stopped`; }
   if (device.online) { return `${device.deviceName} · online`; }
   if (device.lastSeenAt <= 0) { return `${device.deviceName} · offline`; }

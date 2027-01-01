@@ -77,6 +77,8 @@ export class SandboxKeeper {
   /** The name a record gives the process that works on it. */
   async self(): Promise<string> { await this.beats.beat(); return this.beats.id; }
 
+  isBusy(sessionId: string): boolean { return this.busy.has(sessionId); }
+
   track(sessionId: string, work: Promise<unknown>): void {
     const all = this.busy.get(sessionId) ?? new Set();
     this.busy.set(sessionId, all);

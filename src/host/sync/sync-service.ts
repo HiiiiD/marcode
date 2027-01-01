@@ -1,6 +1,6 @@
 import * as os from 'node:os';
 import type {
-  HostToWebview, SyncDeviceView, SyncField, SyncPanel, SyncStatus, WebviewToHost,
+  HostToWebview, SandboxAct, SyncDeviceView, SyncField, SyncPanel, SyncSandboxView, SyncStatus, WebviewToHost,
 } from '../../protocol/messages';
 import { readCredentials, removeCredentials, updateCredentials, writeCredentials, type SyncCredentials } from '../../sync/credentials';
 import { REVOKED_ERROR } from '../../sync/http';
@@ -25,6 +25,8 @@ export interface SyncServiceDeps {
   machine?: MachineControl;
   /** What the other devices last said about themselves, by device id. */
   machines?: () => Promise<Record<string, MachineInfo>>;
+  /** The sandboxes of this account; `act` rejects with a reason for the user. */
+  sandboxes?: () => { list(): Promise<SyncSandboxView[]>; act(id: string, act: SandboxAct): Promise<void> } | undefined;
   hostname?: () => string;
   healthMs?: number;
   clientOptions?: SyncClientOptions;
@@ -81,7 +83,10 @@ export class SyncService {
     }
     const busyKind = msg.t === 'sync-pair' ? 'pair' : msg.t === 'sync-revoke' ? 'revoke' : msg.t === 'sync-leave' ? 'leave' : undefined;
     if (busyKind && this.lastPaired && !this.inflight.size) { interim({ ...this.lastPaired, busy: busyKind }); }
-    const key = msg.t === 'sync-revoke' ? `${msg.t}:${msg.deviceId}` : msg.t;
+    if (msg.t === 'sync-sandbox' && this.lastPaired?.sandboxes) {
+      interim({ ...this.lastPaired, error: undefined, sandboxes: this.lastPaired.sandboxes.map((s) => (s.id === msg.sandbox ? { ...s, doing: msg.act } : s)) });
+    }
+    const key = msg.t === 'sync-revoke' ? `${msg.t}:${msg.deviceId}` : msg.t === 'sync-sandbox' ? `${msg.t}:${msg.sandbox}` : msg.t;
     const running = this.inflight.get(key);
     if (running) { return running; }
     const work = this.run(msg, interim)
@@ -166,6 +171,9 @@ export class SyncService {
         await updateCredentials(this.deps.home, result.value);
         return this.panel();
       }
+      case 'sync-sandbox':
+        await this.deps.sandboxes?.()?.act(msg.sandbox, msg.act);
+        return this.panel();
       case 'sync-accept-work':
         return this.panel(await (msg.on ? this.startAccepting() : this.stopAccepting()));
       case 'sync-leave': {
@@ -215,9 +223,10 @@ export class SyncService {
       return { state: 'unpaired', defaultName: this.defaultName(), ...(error ? { error } : {}) };
     }
     const client = this.client(creds);
-    const [machine, machines, devices, unfinished, projects] = await Promise.all([
+    const [machine, machines, devices, unfinished, projects, sandboxes] = await Promise.all([
       this.machineView(), this.deps.machines?.(),
       client.devices(), client.unfinishedRevokes(), projectRows(this.deps.roots(), this.overrides, this.deps.resolve),
+      this.deps.sandboxes?.()?.list().catch((err: unknown) => { console.error('[mar-code] sync: could not list the sandboxes', err); return undefined; }),
     ]);
     const connection = devices.ok ? 'connected' : devices.error === REVOKED_ERROR ? 'revoked' : 'unreachable';
     this.setStatus(connection === 'connected' ? 'ok' : connection === 'revoked' ? 'revoked' : 'offline');
@@ -236,6 +245,7 @@ export class SyncService {
     const panel: Paired = {
       state: 'paired', server: creds.server, deviceName: creds.deviceName, connection, devices: this.lastDevices, projects,
       ...(machine ? { machine } : {}),
+      ...(sandboxes?.length ? { sandboxes } : {}),
       ...(this.pairing ? { pairing: this.pairing } : {}),
     };
     this.lastPaired = panel;

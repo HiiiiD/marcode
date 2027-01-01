@@ -731,6 +731,7 @@ export class MessageRouter {
       case 'sync-leave':
       case 'sync-forget':
       case 'sync-accept-work':
+      case 'sync-sandbox':
       case 'sync-project': {
         const service = this.manager.syncService;
         if (!service) {
@@ -945,7 +946,7 @@ export class MessageRouter {
 }
 
 const KNOWN_MESSAGE_TAGS = new Set<WebviewToHost['t']>([
-  'sync-open', 'sync-refresh', 'sync-setup', 'sync-join', 'sync-pair', 'sync-revoke', 'sync-leave', 'sync-forget', 'sync-project', 'sync-accept-work',
+  'sync-open', 'sync-refresh', 'sync-setup', 'sync-join', 'sync-pair', 'sync-revoke', 'sync-leave', 'sync-forget', 'sync-project', 'sync-accept-work', 'sync-sandbox',
   'request-move-panel', 'move-session', 'take-over-session', 'request-handoff-panel', 'hand-off', 'dismiss-handoff', 'take-back-session',
   'ready', 'create-session', 'set-visible', 'set-layout', 'close-session',
   'delete-session', 'replace-session', 'save-preset', 'delete-preset', 'send', 'interrupt', 'cancel-queued', 'retry-command', 'discard-command',
