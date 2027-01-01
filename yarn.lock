@@ -4328,7 +4328,7 @@ __metadata:
     react-devtools-core: "npm:8.0.1"
     react-dom: "npm:^19.3.1"
     react-markdown: "npm:^10.1.0"
-    react-resizable-panels: "npm:^4.28.1"
+    react-resizable-panels: "npm:^4.28.2"
     remark-gfm: "npm:^4.0.1"
     sonner: "npm:^2.0.7"
     tailwind-merge: "npm:^3.7.3"
@@ -5560,9 +5560,9 @@ __metadata:
   languageName: node
   linkType: hard
 
-"react-resizable-panels@npm:^4.28.1":
-  version: 4.28.1
-  resolution: "react-resizable-panels@npm:4.28.1"
+"react-resizable-panels@npm:^4.28.2":
+  version: 4.28.2
+  resolution: "react-resizable-panels@npm:4.28.2"
   peerDependencies:
     "@types/react": ^18.2.6 || ^19.0.0
     react: ^18.0.0 || ^19.0.0
@@ -5570,7 +5570,7 @@ __metadata:
   peerDependenciesMeta:
     "@types/react":
       optional: true
-  checksum: 10c0/3cf50eac0cc9f56cf4bfa81252b713131000aa1413b9a0c275abaf74a02668607d953622553e117029ba8ee7eadb81977c9a955c92f3347cb84dea4063c72e10
+  checksum: 10c0/0ee1c6bda2530876a45f89ce3e3053f636216ce560ffe1338efe1d3dfcce75690c2ed3cba00cf9b6ae267fb09ae34c9342deb53fd5c6133edb6cf3df1b350af0
   languageName: node
   linkType: hard
 
