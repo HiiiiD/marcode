@@ -176,7 +176,7 @@ try {
     if (r?.handoff?.failed) { throw new Error(r.handoff.failed); }
     return r;
   };
-  const onDesk = async (id, branch, prompt, ms = 90_000) => {
+  const onDesk = async (id, branch, prompt, ms = 90_000, clean = true) => {
     await until('the desk has it and the laptop knows', async () => (await ours(id))?.remote?.handedOff && (await row(desk, id)) && !(await row(desk, id)).remote, ms);
     await until('the message ran once', async () => (await row(desk, id)).status === 'idle' && await count(desk, id, prompt) === 1, 30_000);
     const tree = await get(desk, `/tree?id=${id}`);
@@ -185,7 +185,7 @@ try {
     if (here.head !== branch || here.status !== '?? loose.txt') { throw new Error(`the laptop's files changed: ${JSON.stringify(here)}`); }
     await sleep(3000);
     if (await count(desk, id, prompt) !== 1) { throw new Error('the message ran twice'); }
-    await post(laptop, '/clean');
+    if (clean) { await post(laptop, '/clean'); }
   };
 
   await step('a session with unfinished code goes to a desk with no project open, and says when it finished', async () => {
@@ -212,6 +212,65 @@ try {
     compose('start', 'laptop');
     await until('laptop driver back', async () => (await get(laptop, '/health')).started, 60_000);
     await onDesk(id, 'killed-laptop', 'survive the laptop', 180_000);
+  });
+
+  const isBack = async (id, branch, message) => {
+    const { remote, cwd } = await row(laptop, id);
+    const tree = await get(laptop, '/tree');
+    if (remote || cwd !== tree.cwd) { throw new Error(`not in its folder: ${JSON.stringify({ remote, cwd })}`); }
+    if (tree.branch !== branch || tree.head !== message || tree.status !== '?? loose.txt' || tree.loose !== `${message}\n`) { throw new Error(JSON.stringify(tree)); }
+    await until('desk lists it as the laptop\'s', async () => (await row(desk, id))?.remote?.deviceName === 'laptop', 60_000);
+  };
+  await step('a session comes back with the work done on desk, which no longer accepts any', async () => {
+    const id = await handOver('there-and-back', 'do it over there');
+    await onDesk(id, 'there-and-back', 'do it over there', 90_000, false);
+    await post(desk, '/work', { id, message: 'done on desk' });
+    await post(desk, '/accept', { on: false });
+    await post(laptop, '/move', { id });
+    await until('move done', async () => {
+      const last = (await get(laptop, `/move?id=${id}`)).at(-1);
+      if (last?.state === 'failed') { throw new Error(last.reason); }
+      return last?.state === 'done';
+    }, 60_000);
+    await isBack(id, 'there-and-back', 'done on desk');
+    await post(desk, '/accept', { on: true });
+    await post(laptop, '/clean');
+  });
+
+  await step('laptop is killed while a session comes back; it ends up in one place, with the code', async () => {
+    const id = await handOver('killed-return', 'do this one too');
+    await onDesk(id, 'killed-return', 'do this one too', 90_000, false);
+    await post(desk, '/work', { id, message: 'returned' });
+    await post(laptop, '/move', { id });
+    const at = await until('the code is on its way', async () => {
+      const last = (await get(laptop, `/move?id=${id}`)).at(-1);
+      return last?.state === 'done' || ['code', 'thread', 'claim'].includes(last?.step) ? last.step ?? last.state : undefined;
+    }, 60_000, 5);
+    compose('kill', 'laptop');
+    compose('start', 'laptop');
+    await until('laptop driver back', async () => (await get(laptop, '/health')).started, 60_000);
+    log(`      killed at: ${at}`);
+    // The dead process's lock counts for 20 seconds; until then the folder may hold what it was in the middle of.
+    const settled = await until('it is here, or its folder is as it was left', async () => {
+      const r = await row(laptop, id);
+      if (!r) { throw new Error('not listed yet'); }
+      if (!r.remote) { return 'here'; }
+      const tree = await get(laptop, '/tree');
+      if (tree.head !== 'killed-return' || tree.loose !== 'killed-return\n') { throw new Error(`half updated: ${JSON.stringify(tree)}`); }
+      return 'as it was left';
+    }, 60_000);
+    log(`      after the restart: ${settled}`);
+    if (settled !== 'here') {
+      // The desk has it again once it hears that the laptop gave up.
+      await until('moved back on another try', async () => {
+        const last = (await get(laptop, `/move?id=${id}`)).at(-1);
+        if (last?.state === 'done') { return true; }
+        if (!last || last.state === 'failed') { await post(laptop, '/move', { id }); }
+        return false;
+      }, 90_000, 3000);
+    }
+    await isBack(id, 'killed-return', 'returned');
+    await post(laptop, '/clean');
   });
 
   let taken;

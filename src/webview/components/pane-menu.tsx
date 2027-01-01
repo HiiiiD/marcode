@@ -1,7 +1,7 @@
-import { ArrowLeftRightIcon, GitMergeIcon, Maximize2Icon, Minimize2Icon, MonitorUpIcon, MoreHorizontalIcon, PencilIcon, PinIcon } from "lucide-react";
+import { ArrowLeftRightIcon, GitMergeIcon, Maximize2Icon, Minimize2Icon, MonitorDownIcon, MonitorUpIcon, MoreHorizontalIcon, PencilIcon, PinIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
-import { canHandOff } from "../../client-core/sync/handoff-dialog";
+import { canHandOff, canMoveBack } from "../../client-core/sync/handoff-dialog";
 import type { SessionSummary } from "../../protocol/messages";
 import { useStore } from "../store";
 import { leafSessionIds } from "./layout-tree";
@@ -19,9 +19,10 @@ export function PaneMenu({ session: s, accessibleTitle, compact, onRename, onRep
   /** Absent when the session is not in a linked worktree. */
   onBringBack?: () => void;
 }) {
-  const { state, post, toggleMaximize, openHandoff } = useStore();
+  const { state, post, toggleMaximize, openHandoff, openMoveBack } = useStore();
   const handoff = canHandOff(s);
-  if (!compact && !handoff && !onBringBack) { return null; }
+  const back = canMoveBack(s);
+  if (!compact && !handoff && !back && !onBringBack) { return null; }
   const maximized = state.maximizedId === s.id;
   return (
     <DropdownMenu>
@@ -59,6 +60,12 @@ export function PaneMenu({ session: s, accessibleTitle, compact, onRename, onRep
           <DropdownMenuItem onClick={() => openHandoff(s.id)}>
             <MonitorUpIcon aria-hidden />
             Hand off to another machine…
+          </DropdownMenuItem>
+        )}
+        {back && (
+          <DropdownMenuItem onClick={() => openMoveBack(s.id)}>
+            <MonitorDownIcon aria-hidden />
+            Move back here…
           </DropdownMenuItem>
         )}
         {onBringBack && (

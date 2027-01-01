@@ -6,7 +6,7 @@ import { ProjectResolver } from '../../host/project/project-resolver';
 import { AttachmentStore } from '../../host/attachment-store';
 import { SessionManager } from '../../host/session-manager';
 import { SessionOwnership } from '../../host/session-ownership';
-import { MoveService, type MoveStatus } from '../../host/sync/move-service';
+import { MoveService, type MoveServiceDeps, type MoveStatus } from '../../host/sync/move-service';
 import { RemoteSessions } from '../../host/sync/remote-sessions';
 import { SessionMirror } from '../../host/sync/session-mirror';
 import { TranscriptStore } from '../../host/transcript-store';
@@ -32,7 +32,7 @@ export const ok = <T>(r: { ok: true; value: T } | { ok: false; error: string }):
 export const item = (id: string, text: string): TranscriptItem => ({ id, ts: 1, role: 'user', text });
 
 /** The receiving device of a move over a real server and mirror; the sending one is played by `answer`. */
-export async function world(opts: { root?: string; state?: Partial<SessionState>; threads?: boolean; online?: boolean; lastSeenAt?: number; now?: () => number; excluded?: string[] } = {}) {
+export async function world(opts: { root?: string; state?: Partial<SessionState>; threads?: boolean; online?: boolean; lastSeenAt?: number; now?: () => number; excluded?: string[]; left?: MoveServiceDeps['leftFrom'] } = {}) {
   const store = new SyncStore(path.join(await tmp('mar-ms-srv-'), 's.sqlite'));
   const bytes = randomBytes(16);
   store.setBootstrap(hashSecret(bytes));
@@ -67,12 +67,14 @@ export async function world(opts: { root?: string; state?: Partial<SessionState>
   manager.setRemoteSessions(new RemoteSessions({ root: mirrorRoot, windowProjects: async () => new Set(['github.com/a/b']), tailIntervalMs: 20 }));
   await manager.init();
   const state = new SyncState(path.join(home, 'sync', 'state.sqlite'));
-  const hooks: { claim?: (real: () => ReturnType<SyncClient['claimOwner']>, claim: Claim) => ReturnType<SyncClient['claimOwner']>; allowBypass?: boolean } = {};
+  const hooks: { claim?: (real: () => ReturnType<SyncClient['claimOwner']>, claim: Claim) => ReturnType<SyncClient['claimOwner']>; allowBypass?: boolean; download?: () => void } = {};
+  const warned: string[] = [];
   const service = new MoveService({
     manager, state, home, mirrorRoot, roots: () => [root], projects: new ProjectResolver([]),
-    hostKind: 'vscode', workspace: ws, allowBypass: async () => hooks.allowBypass === true, retryMs: 20,
-    takeOverAfterMs: 10 * 60_000, replyTimeoutMs: 1500, mirrorTimeoutMs: 1500, pollMs: 20, now: opts.now, excluded: opts.excluded,
+    hostKind: 'vscode', workspace: ws, allowBypass: async () => hooks.allowBypass === true, retryMs: 20, warn: (m) => { warned.push(m); },
+    takeOverAfterMs: 10 * 60_000, replyTimeoutMs: 1500, mirrorTimeoutMs: 1500, pollMs: 20, now: opts.now, excluded: opts.excluded, ...(opts.left ? { leftFrom: opts.left } : {}),
     client: (creds) => new (class extends SyncClient {
+      override async getBlob(...args: Parameters<SyncClient['getBlob']>) { const got = await super.getBlob(...args); hooks.download?.(); return got; }
       override claimOwner(id: string, claim: Claim) {
         const real = () => super.claimOwner(id, claim);
         return hooks.claim ? hooks.claim(real, claim) : real();
@@ -108,7 +110,7 @@ export async function world(opts: { root?: string; state?: Partial<SessionState>
     if (!request) { throw new Error('no request'); }
     await mirror.applyMove(a.deviceId, { type: 'move-reply', v: 1, sessionId: 'mv1', requestId: request.requestId, ...body } as never);
   };
-  return { server, a, b, home, root, mirror, manager, service, state, answer, imported, srcRoot, attachments, hooks, ws };
+  return { server, a, b, home, root, mirror, manager, service, state, answer, imported, srcRoot, attachments, hooks, ws, warned };
 }
 
 export const run = (work: (on: (s: MoveStatus) => void) => Promise<void>) => {

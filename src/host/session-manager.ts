@@ -2622,6 +2622,9 @@ export class SessionManager implements SessionSink {
     return [...this.localMeta().keys()].map((id) => this.publishableSession(id)).filter((s): s is SessionState => s !== undefined);
   }
 
+  /** Everything of this workspace, whichever host runs it, side chats and subagents too. */
+  workspaceStates(): SessionState[] { return [...this.localMeta().values()]; }
+
   /** Merges the mirror's rows for this window's projects into the roster. */
   syncRemoteSessions(): Promise<void> {
     const run = this.remoteChain.then(() => this.syncRemoteOnce());

@@ -154,11 +154,21 @@ const routes: Record<string, Handler> = {
     await fs.writeFile(path.join(REPO, 'loose.txt'), `${branch}\n`);
     return routes['POST /session']({ text: `work on ${branch}` }, new URLSearchParams());
   },
+  // What an agent would leave behind: a commit, and a file changed since.
+  'POST /work': async (b) => {
+    const { cwd } = need().manager.summaries().find((s) => s.id === b.id)!;
+    await fs.writeFile(path.join(cwd, 'done.txt'), 'done\n');
+    git(cwd, 'add', 'done.txt');
+    git(cwd, 'commit', '-q', '-m', String(b.message));
+    await fs.writeFile(path.join(cwd, 'loose.txt'), `${String(b.message)}\n`);
+    return { ok: true };
+  },
   'POST /clean': async () => { git(REPO, 'checkout', '-q', 'main'); git(REPO, 'clean', '-fdq'); return { ok: true }; },
   'GET /machines': async (_b, q) => (await need().manager.handoffs!.panel(q.get('id')!)),
   'GET /tree': async (_b, q) => {
     const cwd = q.get('id') ? need().manager.summaries().find((s) => s.id === q.get('id'))!.cwd : REPO;
-    return { cwd, head: git(cwd, 'log', '-1', '--format=%s').trim(), status: git(cwd, 'status', '--porcelain').trim() };
+    return { cwd, branch: git(cwd, 'branch', '--show-current').trim(), loose: await fs.readFile(path.join(cwd, 'loose.txt'), 'utf8').catch(() => ''),
+      head: git(cwd, 'log', '-1', '--format=%s').trim(), status: git(cwd, 'status', '--porcelain').trim() };
   },
   'GET /worktrees': async () => git(REPO, 'worktree', 'list').trim().split('\n').length,
   'POST /close': async (b) => { await need().manager.close(String(b.id)); return { ok: true }; },

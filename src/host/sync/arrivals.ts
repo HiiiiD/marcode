@@ -3,16 +3,19 @@ import * as path from 'node:path';
 import type { SessionId, SessionState } from '../../protocol/messages';
 import { defaultPermissionMode } from '../../shared/permission-catalog';
 import { isWithin } from '../../shared/path-scope';
-import type { Arrival } from '../../sync/move-journal';
+import type { Arrival, InPlace, Landing } from '../../sync/move-journal';
 import type { CodeInfo } from '../../sync/move-records';
 import type { BlobRef } from '../../sync/blobs';
 import type { SyncClient } from '../../sync/sync-client';
 import type { SyncState } from '../../sync/sync-state';
 import { landCode, undoLanding } from '../code/land';
+import { landInPlace, undoInPlace } from '../code/land-in-place';
 import type { SessionManager } from '../session-manager';
 import type { SessionOwnership } from '../session-ownership';
+import { CheckoutLocks } from './checkout-locks';
 import { claimOrConfirm } from './claim';
 import { materialize } from './materialize';
+import type { ReturnTarget } from './return-target';
 
 export class MoveFailed extends Error {}
 /** The claim's answer never came: it may have been won, so nothing is undone and `settle` finds out. */
@@ -29,6 +32,8 @@ export interface ArrivalsDeps {
   lock: SessionOwnership;
   allowBypass: () => Promise<boolean>;
   retryMs?: number;
+  /** Something the user has to know although no dialog may be open. */
+  warn?: (message: string) => void;
 }
 
 type Ready = Awaited<ReturnType<typeof materialize>>;
@@ -39,7 +44,9 @@ export class Arrivals {
   private readonly running = new Set<SessionId>();
   private readonly retryAt = new Map<SessionId, number>();
 
-  constructor(private readonly deps: ArrivalsDeps) {}
+  private readonly checkouts: CheckoutLocks;
+
+  constructor(private readonly deps: ArrivalsDeps) { this.checkouts = new CheckoutLocks(deps.lock); }
 
   active(): number { return this.deps.state.arrivals(this.deps.workspace).length; }
 
@@ -59,23 +66,63 @@ export class Arrivals {
 
   /** Nothing is claimed: whatever landed goes, and the owner need not wait any longer. */
   async giveUp(a: Arrival, reason: string): Promise<void> {
-    if (a.undo) { await undoLanding(a.undo); }
-    if (a.requestId) { this.deps.state.enqueue({ type: 'move-abort', v: 1, sessionId: a.sessionId, requestId: a.requestId, reason }); }
+    // First: it is certain, whatever becomes of the files here.
+    if (a.requestId) {
+      this.deps.state.enqueue({ type: 'move-abort', v: 1, sessionId: a.sessionId, requestId: a.requestId, reason });
+      this.save(a, { requestId: '' });
+    }
+    if (a.undo) {
+      const { undo } = a;
+      if ('kind' in undo) {
+        const undone = await this.checkouts.hold(undo.root, async () => ({ kept: await undoInPlace(undo) }));
+        // Still in the journal, so the next round tries again.
+        if (!undone) { throw new MoveFailed(`${path.basename(undo.root)} is being updated by another session.`); }
+        this.tell(a.sessionId, undo.root, undone.kept);
+      } else { await undoLanding(undo); }
+    }
     this.deps.state.dropArrival(a.sessionId);
     this.dropBlob(a);
   }
 
-  async land(a: Arrival, mainRoot: string, code: CodeInfo & { blob: BlobRef }, sourceName: string): Promise<void> {
+  private tell(id: SessionId, root: string, kept: string | undefined, elsewhere = false): void {
+    if (!kept) { return; }
+    const name = this.deps.manager.remoteRow(id)?.name ?? 'A session';
+    const folder = path.basename(root);
+    const what = elsewhere ? `The code of "${name}" did not fit into ${folder}, so it gets a new worktree and ${folder} is` : `"${name}" could not be moved back, so ${folder} is`;
+    this.deps.warn?.(`${what} as it was before. What you changed there meanwhile is saved: run "git stash apply ${kept}" in it.`);
+  }
+
+  /** `back`: the checkout the session was handed off from, which it returns to when nothing there has changed. */
+  async land(a: Arrival, mainRoot: string, code: CodeInfo & { blob: BlobRef }, sourceName: string, back?: ReturnTarget): Promise<void> {
     this.save(a, { blobId: code.blob.id });
     const bundle = await (await this.client()).getBlob(a.from, code.blob);
     if (!bundle.ok) { throw new MoveFailed(`The code from ${sourceName} could not be downloaded: ${bundle.error}`); }
-    const landed = await landCode({ mainRoot, bundle: bundle.value, code, note: (undo) => { this.save(a, { undo }); } });
-    if (!landed.ok) { throw new MoveFailed(landed.reason); }
-    const { landing, renamed } = landed;
-    a.notes.push(renamed ? `Its code is on ${landing.branch}, since ${code.branch} is already used here.` : `Its code is on ${landing.branch}, in a new worktree.`);
+    const note = (undo: Landing | InPlace) => { this.save(a, { undo }); };
+    let why: string | undefined;
+    if (back) {
+      const { original, whyNot } = back;
+      const placed = await this.checkouts.hold(original.root, () => landInPlace({ original, bundle: bundle.value, code, note, whyNot }))
+        ?? { ok: false as const, reason: `another session is just coming back to ${path.basename(original.root)}` };
+      if (!placed.ok) {
+        why = placed.reason;
+        this.save(a, { undo: undefined });
+        if ('kept' in placed) { this.tell(a.sessionId, original.root, placed.kept, true); }
+      }
+    }
+    if (back && !why) {
+      a.root = back.original.root;
+      a.notes.push(`Its code is in ${path.basename(a.root)}, where it left from.`);
+    } else {
+      const landed = await landCode({ mainRoot, bundle: bundle.value, code, note });
+      if (!landed.ok) { throw new MoveFailed(landed.reason); }
+      const { landing, renamed } = landed;
+      a.root = landing.root;
+      a.notes.push(why ? `Its code is on ${landing.branch}, in a new worktree: ${why.replace(/\.$/, '')}.`
+        : renamed ? `Its code is on ${landing.branch}, since ${code.branch} is already used here.` : `Its code is on ${landing.branch}, in a new worktree.`);
+    }
     if (code.left) { a.notes.push(`Left on ${sourceName}, because they are repositories of their own: ${code.left.join(', ')}.`); }
     a.notes.push(`Files git ignores, like .env, stayed on ${sourceName}.`);
-    this.save(a, { root: landing.root });
+    this.save(a);
   }
 
   prepare(a: Arrival, row: SessionState): Promise<Ready> {
@@ -92,7 +139,8 @@ export class Arrivals {
       if (claim !== 'unknown') {
         throw new MoveFailed(`Moved to ${claim.conflict.deviceId === a.from ? row.remote?.deviceName : 'another device'} by another request.`);
       }
-      if (n === 3) { throw new Undecided('The sync server stopped answering. The move finishes by itself once it can be reached.'); }
+      if (n === 3) { throw new Undecided(`The sync server stopped answering. The move finishes by itself once it can be reached.${
+        a.undo && 'kind' in a.undo ? ` Its code is already in ${path.basename(a.root)}.` : ''}`); }
       await new Promise((r) => setTimeout(r, this.deps.retryMs ?? 2000));
     }
   }
@@ -116,6 +164,7 @@ export class Arrivals {
     if (row.projectId && !a.undo) { state.setLastCheckout(row.projectId, a.root); }
     // First: it must not be summarized and put away for having no pane here.
     if (a.offer) { state.receive(a.sessionId, a.workspace); }
+    state.restartThreads(a.sessionId);
     await manager.adoptMoved({
       state: next, items: ready.items, ...(ready.seed ? { seed: ready.seed } : {}), attachments: ready.attachments,
       notice: [lead, thread, ...notes].join(' '), noticeId: `moved-${a.requestId || a.expect}`,

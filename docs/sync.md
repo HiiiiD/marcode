@@ -131,6 +131,17 @@ If the session is in the middle of a turn, the handoff waits for it to end, or s
 
 The pane stays where it was. It follows the session live, you can [message it](#working-with-another-devices-session), and it gets the finished mark when the other machine is done. A session handed to this machine does not open a pane here; you find it in History and in the roster. While this machine has handed-over work running, its background process stays up until that work ends.
 
+### Moving it back
+
+**Move back** above the message box (or **Move back here…** in the pane menu and in History, or `m` in the terminal roster) fetches the session with everything done on the other machine.
+
+- The code goes back into the checkout it left when that is still as you left it: same branch, same commit, same files, and no other session at work in it. New commits land on the branch under the name it has here, and uncommitted changes arrive uncommitted.
+- Otherwise your checkout is not touched and the code gets a new worktree. The dialog says why, and so does a note in the transcript.
+- Before your checkout is updated, its files are saved in a hidden git ref for 14 days. `git for-each-ref refs/marcode/kept` lists them; `git stash apply <ref>` brings one back. If a move back is undone after you already changed files there, a message names the ref that has your changes.
+- A checkout that hides files from git (a sparse checkout, `skip-worktree`) is never updated in place.
+- The worktree on the other machine stays there. Moving back also works after that machine stopped accepting work.
+- If the other machine is offline you can take the session over after the usual wait. What was not pushed from there is then missing, and your folder is as you left it.
+
 ## Moving a session
 
 A session can move to another paired machine and continue there. The move starts on the machine that should run it: **Move here…** on the other device's row in the History tab, or `m` on it in the terminal roster. The dialog lists this machine's checkouts of the project (folder and branch), says whether the agent thread comes along, shows the progress, and opens the session in a pane once it has landed.

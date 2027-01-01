@@ -13,9 +13,11 @@ import type { ProjectResolver } from '../project/project-resolver';
 import type { LeaseHost } from '../lease';
 import type { SessionManager } from '../session-manager';
 import { SessionOwnership } from '../session-ownership';
+import type { Original } from '../code/land-in-place';
 import { gitBranch } from '../project/git-branch';
 import { Arrivals, type Arrived, MoveFailed } from './arrivals';
 import { checkoutsFor, defaultCheckout, ensureWorktree } from './checkouts';
+import { type ReturnTarget, ReturnTargets } from './return-target';
 import { readInbox, readMachines, readRemoteRoster, readThread, removeInbox } from './remote-roster';
 
 export type { MoveStatus, MoveTarget };
@@ -39,6 +41,9 @@ export interface MoveServiceDeps {
   client?: (creds: SyncCredentials) => SyncClient;
   clientOptions?: SyncClientOptions;
   excluded?: string[];
+  /** The checkout a session was handed off from, as it was then. */
+  leftFrom?: (id: SessionId) => Original | undefined;
+  warn?: (message: string) => void;
 }
 
 export interface Offer { sessionId: SessionId; from: string; offerId: string; prompt: string; cancelTurn: boolean }
@@ -52,14 +57,18 @@ const clock = (ts: number): string => { const d = new Date(ts); return `${pad(d.
 export class MoveService {
   private readonly lock: SessionOwnership;
   private readonly arrivals: Arrivals;
+  private readonly returns: ReturnTargets;
   private timer: NodeJS.Timeout | undefined;
 
   constructor(private readonly deps: MoveServiceDeps) {
     this.lock = new SessionOwnership(path.join(deps.home, 'sync', 'arrivals'), deps.hostKind);
+    this.returns = new ReturnTargets({
+      home: deps.home, workspace: deps.workspace, rows: () => deps.manager.workspaceStates(), leftFrom: (id) => deps.leftFrom?.(id),
+    });
     this.arrivals = new Arrivals({
       manager: deps.manager, state: deps.state, mirrorRoot: deps.mirrorRoot, workspace: deps.workspace, lock: this.lock,
       client: async () => { const creds = await readCredentials(deps.home); return creds && this.client(creds); },
-      allowBypass: deps.allowBypass, ...(deps.retryMs !== undefined ? { retryMs: deps.retryMs } : {}),
+      allowBypass: deps.allowBypass, ...(deps.warn ? { warn: deps.warn } : {}), ...(deps.retryMs !== undefined ? { retryMs: deps.retryMs } : {}),
     });
   }
 
@@ -75,14 +84,16 @@ export class MoveService {
     const provider = this.deps.manager.providerOf(row.providerId);
     const checkouts = row.projectId ? await checkoutsFor(row.projectId, this.deps.roots(), this.deps.projects) : [];
     const chosen = defaultCheckout(checkouts, remote.branch, row.projectId ? this.deps.state.lastCheckout(row.projectId) : undefined);
+    const back = await this.returns.find(id);
+    const blocked = remote.online ? await back?.whyNot() : undefined;
     const base = {
-      id, checkouts, ...(chosen ? { defaultRoot: chosen.root } : {}), ...(remote.branch ? { branch: remote.branch } : {}),
+      id, checkouts, ...(back ? { back: { root: back.original.root, ...(blocked ? { blocked } : {}) } } : {}), ...(chosen ? { defaultRoot: chosen.root } : {}), ...(remote.branch ? { branch: remote.branch } : {}),
       thread: provider?.importThread ? 'restored' as const : 'restarted' as const, ownerName: remote.deviceName, lastSeenAt: remote.lastSeenAt,
     };
     if (!provider) { return { ...base, mode: 'unavailable', reason: `This device has no ${row.providerId} provider, so the session cannot run here.` }; }
     if (remote.online) {
       const commands = (await readMachines(this.deps.mirrorRoot))[remote.deviceId]?.commands ?? 0;
-      return { ...base, mode: 'move', ...(commands >= CARRIES_CODE && checkouts.some((c) => c.main) ? { carries: true as const } : {}) };
+      return { ...base, mode: 'move', ...(commands >= CARRIES_CODE && (back || checkouts.some((c) => c.main)) ? { carries: true as const } : {}) };
     }
     if (this.canTakeOver(id)) { return { ...base, mode: 'take-over' }; }
     const minutes = Math.round(this.deps.takeOverAfterMs / 60_000);
@@ -95,13 +106,15 @@ export class MoveService {
   }
 
   async moveHere(id: SessionId, target: MoveTarget, opts: { cancelTurn: boolean }, onStatus: (s: MoveStatus) => void): Promise<void> {
-    await this.run(onStatus, () => this.receive(id, { target, cancelTurn: opts.cancelTurn, code: 'if-needed', verb: 'Moved here' }, onStatus));
+    await this.run(onStatus, async () => this.receive(id, { target, cancelTurn: opts.cancelTurn, code: 'if-needed', verb: 'Moved here' }, onStatus, await this.returns.find(id)));
   }
 
   async takeOver(id: SessionId, target: MoveTarget, onStatus: (s: MoveStatus) => void): Promise<void> {
     await this.run(onStatus, () => this.arriving(id, { requestId: '', verb: 'Taken over', seen: true }, async (a, row) => {
       if (!this.canTakeOver(id)) { throw new MoveFailed(`${row.remote!.deviceName} was seen too recently to take this session over.`); }
-      const root = await this.targetRoot(row, target);
+      const back = await this.returns.find(id);
+      const root = back?.original.root ?? await this.targetRoot(row, target);
+      if (back) { a.notes.push(`Changes made on ${row.remote!.deviceName} that were not pushed stayed there.`); }
       const mirrored = (await readRemoteRoster(this.deps.mirrorRoot)).rows.find((r) => r.deviceId === row.remote!.deviceId && r.state.id === id);
       this.arrivals.save(a, { root, expect: await this.ownerEpoch(id), baseRev: mirrored?.rev ?? 0 });
       return this.complete(a, row, onStatus);
@@ -140,26 +153,26 @@ export class MoveService {
     await this.lock.dispose();
   }
 
-  private async receive(id: SessionId, ask: Ask, onStatus: (s: MoveStatus) => void): Promise<Arrived> {
+  private async receive(id: SessionId, ask: Ask, onStatus: (s: MoveStatus) => void, back?: ReturnTarget): Promise<Arrived> {
     const requestId = randomBytes(12).toString('hex');
-    return this.arriving(id, { requestId, verb: ask.verb, prompt: ask.prompt, offer: ask.offerId !== undefined }, async (a, row) => {
-      const main = await this.mainCheckout(row);
+    return this.arriving(id, { requestId, verb: back ? 'Moved back' : ask.verb, prompt: ask.prompt, offer: ask.offerId !== undefined }, async (a, row) => {
+      const main = back?.main ?? await this.mainCheckout(row);
       // What can be wrong with the choice is said before the other device is asked for anything.
-      if (ask.code === 'if-needed') { await this.checkTarget(row, ask.target, main); }
+      if (ask.code === 'if-needed' && !back) { await this.checkTarget(row, ask.target, main); }
       const creds = await this.creds();
       this.deps.state.enqueue({
         type: 'move-request', v: 1, sessionId: id, requestId, to: creds.deviceId, cancelTurn: ask.cancelTurn,
-        ...(main ? { code: ask.code } : {}), ...(ask.offerId ? { offerId: ask.offerId } : {}),
+        ...(main ? { code: back ? 'always' as const : ask.code } : {}), ...(ask.offerId ? { offerId: ask.offerId } : {}),
       });
       onStatus({ state: 'waiting', step: 'reply' });
       const reply = await this.awaitReply(requestId, row);
       if (!reply.ok) { a.requestId = ''; throw new MoveFailed(reply.reason); }
       onStatus({ state: 'waiting', step: 'transcript' });
-      await this.awaitMirror(row, reply.lastRev, reply.thread?.generation);
+      await this.awaitMirror(row, reply.lastRev, reply.thread);
       this.arrivals.save(a, { expect: reply.epoch ?? await this.ownerEpoch(id), baseRev: reply.lastRev });
       if (reply.code && main) {
         onStatus({ state: 'waiting', step: 'code' });
-        await this.arrivals.land(a, main, reply.code, row.remote!.deviceName);
+        await this.arrivals.land(a, main, reply.code, row.remote!.deviceName, back);
       } else {
         this.arrivals.save(a, { root: await this.targetRoot(row, ask.target) });
       }
@@ -268,14 +281,16 @@ export class MoveService {
     return reply;
   }
 
-  private async awaitMirror(row: SessionState, lastRev: number, generation: number | undefined): Promise<void> {
+  private async awaitMirror(row: SessionState, lastRev: number, thread: { generation: number; name?: string } | undefined): Promise<void> {
     const deviceId = row.remote!.deviceId;
     const ready = await this.until(this.deps.mirrorTimeoutMs ?? 2 * 60_000, async () => {
       const mirrored = (await readRemoteRoster(this.deps.mirrorRoot)).rows.find((r) => r.deviceId === deviceId && r.state.id === row.id);
       if (!mirrored || mirrored.rev < lastRev) { return undefined; }
-      if (generation === undefined) { return true; }
+      if (!thread) { return true; }
       const files = await readThread(this.deps.mirrorRoot, deviceId, row.id);
-      return files?.every((f) => f.generation >= generation) ? true : undefined;
+      // Files of threads it had before stay in the mirror as they were.
+      const sent = thread.name === undefined ? files : files?.filter((f) => f.name === thread.name);
+      return sent && sent.length > 0 && sent.every((f) => f.generation >= thread.generation) ? true : undefined;
     });
     if (!ready) { throw new MoveFailed(`The transcript from ${row.remote!.deviceName} did not arrive in time.`); }
   }

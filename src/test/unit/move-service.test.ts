@@ -28,6 +28,16 @@ suite('MoveService', function () {
     assert.deepStrictEqual(owners.map((o) => [o.deviceId, o.epoch, o.baseRev]), [[w.b.deviceId, 1, 1]]);
   });
 
+  test('the file of a thread it had before is not waited for', async () => {
+    const w = await world({ threads: true });
+    const chunk = (name: string, generation: number) => chunkFile({ type: 'thread-chunk', sessionId: 'mv1', providerId: 'threads', name, generation }, Buffer.from('{}\n'), 0);
+    for (const c of [...chunk('old.jsonl', 1), ...chunk('tok.jsonl', 2)]) { await w.mirror.applyMove(w.a.deviceId, c); }
+    await w.mirror.flush();
+    const seen = run((on) => w.service.moveHere('mv1', { root: w.root }, { cancelTurn: false }, on));
+    await w.answer({ ok: true, lastRev: 1, thread: { generation: 2, bytes: 3, name: 'tok.jsonl' } });
+    assert.strictEqual((await seen).at(-1)?.state, 'done');
+  });
+
   test('a provider that imports threads gets the thread with its paths rewritten to this checkout', async () => {
     const w = await world({ threads: true });
     const seen = run((on) => w.service.moveHere('mv1', { root: w.root }, { cancelTurn: false }, on));

@@ -50,6 +50,23 @@ suite('move dialog view', () => {
     assert.strictEqual(view(panel()).warning, undefined);
   });
 
+  test('a session that left from here goes back to its folder, with nothing to pick', () => {
+    const p = panel({ back: { root: '/w/repo' }, branch: 'feat/y', defaultRoot: undefined, carries: true });
+    const v = view(p);
+    assert.deepStrictEqual([v.title, v.options, v.action], ['Move "fixer" back here', [], { label: 'Move back', disabled: false, kind: 'move' }]);
+    assert.deepStrictEqual(v.lines, ['The agent thread comes along.', 'The code goes back into repo if nothing changed there. Otherwise it gets a new worktree.']);
+    assert.deepStrictEqual(moveMessage(p, initialChoice(p)), { t: 'move-session', id: 'r1', target: { root: '/w/repo' }, cancelTurn: false });
+    assert.strictEqual(view(p, { status: { state: 'waiting', step: 'code' } }).progress, 'Step 3 of 5 · Unpacking the code…');
+    assert.strictEqual(view(panel({ back: { root: '/w/repo', blocked: 'files in repo have changed since' } })).lines[1], 'The code gets a new worktree: files in repo have changed since.');
+    assert.strictEqual(moveDoneMessage(p, 'fixer'), 'Moved "fixer" back here from PC-desk');
+  });
+
+  test('taking one over that left from here says what stays behind', () => {
+    const v = view(panel({ mode: 'take-over', back: { root: '/w/repo' } }));
+    assert.deepStrictEqual([v.options, v.lines, v.action.label], [[], ['The agent thread comes along.'], 'Take over anyway']);
+    assert.match(v.warning ?? '', /Changes made on PC-desk that were not pushed are not here\. repo is as you left it\.$/);
+  });
+
   test('done names what happened and where from', () => {
     assert.strictEqual(moveDoneMessage(panel(), 'fixer'), 'Moved "fixer" here from PC-desk');
     assert.strictEqual(moveDoneMessage(panel({ mode: 'take-over' }), 'fixer'), 'Took over "fixer" from PC-desk');

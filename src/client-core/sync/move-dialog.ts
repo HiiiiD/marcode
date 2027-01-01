@@ -25,9 +25,10 @@ export function reduceMove(slice: MoveSlice | undefined, msg: HostToWebview): Mo
 
 const folder = (root: string): string => root.split(/[\\/]/).filter(Boolean).pop() ?? root;
 const worktreeOffered = (panel: MovePanel): boolean =>
-  panel.branch !== undefined && !panel.checkouts.some((c) => c.branch === panel.branch);
+  !panel.back && panel.branch !== undefined && !panel.checkouts.some((c) => c.branch === panel.branch);
 
 export function initialChoice(panel: MovePanel): MoveChoice {
+  if (panel.back) { return { root: panel.back.root, cancelTurn: false }; }
   if (panel.defaultRoot && !worktreeOffered(panel)) { return { root: panel.defaultRoot, cancelTurn: false }; }
   if (worktreeOffered(panel)) { return { createWorktree: panel.branch!, cancelTurn: false }; }
   return { ...(panel.defaultRoot ? { root: panel.defaultRoot } : {}), cancelTurn: false };
@@ -50,6 +51,10 @@ const STEP: Record<Step, (owner: string) => string> = {
   claim: () => 'Claiming the session…',
 };
 
+function backLine({ root, blocked }: { root: string; blocked?: string }): string {
+  return blocked ? `The code gets a new worktree: ${blocked}.` : `The code goes back into ${folder(root)} if nothing changed there. Otherwise it gets a new worktree.`;
+}
+
 export function moveDialogView(input: { panel: MovePanel; status?: MoveStatus; choice: MoveChoice; name: string; running: boolean; now?: number }): MoveDialogView {
   const { panel, status, choice, name } = input;
   if (panel.mode === 'unavailable') {
@@ -59,22 +64,25 @@ export function moveDialogView(input: { panel: MovePanel; status?: MoveStatus; c
   const lines = [panel.thread === 'restored'
     ? 'The agent thread comes along.'
     : 'The agent restarts from the transcript; earlier tool output is not in its context.'];
-  if (panel.carries) { lines.push(`Work that isn't pushed on ${panel.ownerName} comes too, in a new worktree instead of the checkout picked here.`); }
+  const { back } = panel;
+  if (back && !takeOver) { lines.push(backLine(back)); } else if (panel.carries && !takeOver) { lines.push(`Work that isn't pushed on ${panel.ownerName} comes too, in a new worktree instead of the checkout picked here.`); }
   const warning = takeOver
-    ? `${panel.ownerName} was last seen ${seenAt(panel.lastSeenAt, input.now)} (${lastSeen(panel.lastSeenAt, input.now ?? Date.now())}). A turn it was running is lost, and code it didn't push isn't here.`
+    ? `${panel.ownerName} was last seen ${seenAt(panel.lastSeenAt, input.now)} (${lastSeen(panel.lastSeenAt, input.now ?? Date.now())}). ${back
+      ? `A turn it was running is lost. Changes made on ${panel.ownerName} that were not pushed are not here. ${folder(back.root)} is as you left it.`
+      : 'A turn it was running is lost, and code it didn\'t push isn\'t here.'}`
     : undefined;
-  const options: MoveDialogView['options'] = panel.checkouts.map((c) => ({ key: `root:${c.root}`, label: c.branch ? `${folder(c.root)} · ${c.branch}` : folder(c.root), detail: c.root }));
+  const options: MoveDialogView['options'] = back ? [] : panel.checkouts.map((c) => ({ key: `root:${c.root}`, label: c.branch ? `${folder(c.root)} · ${c.branch}` : folder(c.root), detail: c.root }));
   if (worktreeOffered(panel)) { options.push({ key: `worktree:${panel.branch!}`, label: `New worktree for ${panel.branch!}` }); }
   const kind = takeOver ? 'take-over' as const : 'move' as const;
   const moving = status?.state === 'waiting';
   const selected = choiceKey(choice);
-  const steps = STEPS[kind].filter((s) => s !== 'code' || panel.carries || (moving && status.step === 'code'));
-  const idle = status?.state === 'failed' ? 'Try again' : takeOver ? 'Take over anyway' : 'Move here';
+  const steps = STEPS[kind].filter((s) => s !== 'code' || panel.carries || back || (moving && status.step === 'code'));
+  const idle = status?.state === 'failed' ? 'Try again' : takeOver ? 'Take over anyway' : back ? 'Move back' : 'Move here';
   return {
-    title: takeOver ? `Take over "${name}"` : `Move "${name}" here`,
+    title: takeOver ? `Take over "${name}"` : `Move "${name}" ${back ? 'back here' : 'here'}`,
     lines, options, ...(selected ? { selected } : {}), ...(warning ? { warning } : {}),
     ...(!takeOver && input.running ? { checkbox: `Stop the running turn on ${panel.ownerName}` } : {}),
-    ...(moving ? { progress: `Step ${steps.indexOf(status.step) + 1} of ${steps.length} · ${STEP[status.step](panel.ownerName)}` } : {}),
+    ...(moving ? { progress: `Step ${steps.indexOf(status.step) + 1} of ${steps.length} · ${status.step === 'code' && back ? 'Unpacking the code…' : STEP[status.step](panel.ownerName)}` } : {}),
     ...(status?.state === 'failed' ? { error: status.reason } : {}),
     action: moving
       ? { label: takeOver ? 'Taking over…' : 'Moving…', disabled: true, kind }
@@ -84,12 +92,12 @@ export function moveDialogView(input: { panel: MovePanel; status?: MoveStatus; c
 
 /** The confirmation once a move or take over lands; the session itself opens in the sidebar. */
 export function moveDoneMessage(panel: MovePanel, name: string): string {
-  return panel.mode === 'take-over' ? `Took over "${name}" from ${panel.ownerName}` : `Moved "${name}" here from ${panel.ownerName}`;
+  return panel.mode === 'take-over' ? `Took over "${name}" from ${panel.ownerName}` : `Moved "${name}" ${panel.back ? 'back here' : 'here'} from ${panel.ownerName}`;
 }
 
 /** Shown only when the dialog was hidden mid-move; an open dialog shows the reason itself. */
 export function moveFailedMessage(panel: MovePanel, name: string, reason: string): string {
-  return panel.mode === 'take-over' ? `Couldn't take over "${name}": ${reason}` : `Couldn't move "${name}" here: ${reason}`;
+  return panel.mode === 'take-over' ? `Couldn't take over "${name}": ${reason}` : `Couldn't move "${name}" ${panel.back ? 'back here' : 'here'}: ${reason}`;
 }
 
 export function moveMessage(panel: MovePanel, choice: MoveChoice): WebviewToHost | undefined {
@@ -99,4 +107,11 @@ export function moveMessage(panel: MovePanel, choice: MoveChoice): WebviewToHost
   return panel.mode === 'take-over'
     ? { t: 'take-over-session', id: panel.id, target }
     : { t: 'move-session', id: panel.id, target, cancelTurn: choice.cancelTurn };
+}
+
+/** Said in the pane once the dialog is hidden, so that a move back it started cannot fail unseen. */
+export function moveBackStrip(slice: MoveSlice | undefined, id: SessionId): { text: string; failed?: true } | undefined {
+  if (slice?.id !== id || !slice.status) { return undefined; }
+  if (slice.status.state === 'waiting') { return { text: `Moving back from ${slice.panel.ownerName}…` }; }
+  return slice.status.state === 'failed' ? { text: `Moving back did not finish. ${slice.status.reason}`, failed: true } : undefined;
 }

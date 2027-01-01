@@ -154,6 +154,8 @@ export interface ClientState {
   syncPanel?: SyncPanel;
   /** The move dialog's panel and that session's progress, as the host last answered them. */
   move?: MoveSlice;
+  /** The handed-off session whose dialog for moving it back is open. */
+  moveOpen?: SessionId;
   /** The session the handoff dialog is open for, and what the host last answered. */
   handoffOpen?: SessionId;
   handoffPanel?: HandoffPanel;
@@ -247,6 +249,7 @@ export type ClientAction =
   | { t: 'local-dismiss-rearrange' }
   | { t: 'local-open-sync' }
   | { t: 'local-handoff'; id: SessionId | undefined }
+  | { t: 'local-move-back'; id: SessionId | undefined }
   /**
    * The user closed the composer's rejection line. Client-local because the
    * host emits rejections and forgets them — `rejectionBySession` is the only
@@ -515,6 +518,9 @@ export function reduce(state: ClientState, msg: ClientAction): ClientState {
       return { ...state, move: reduceMove(state.move, msg) };
     case 'handoff-panel':
       return { ...state, handoffPanel: msg.panel };
+    case 'local-move-back':
+      // One still going is kept. A failure has been read by the time the dialog is opened, closed or its line dismissed.
+      return { ...state, moveOpen: msg.id, move: state.move?.status?.state === 'waiting' ? state.move : undefined };
     case 'local-handoff':
       // An old answer would offer machines and counts from the last time it was open.
       return { ...state, handoffOpen: msg.id, handoffPanel: undefined };

@@ -13,6 +13,8 @@ interface StoreActions {
   openSync: () => void;
   /** Opens the handoff dialog for a session; `undefined` closes it. */
   openHandoff: (id: SessionId | undefined) => void;
+  /** Opens the dialog that moves a handed-off session back; `undefined` closes it. */
+  openMoveBack: (id: SessionId | undefined) => void;
   /**
    * Record that the user is working in `id`. Client-local — nothing is
    * posted, because the host has no use for which pane has focus.
@@ -130,6 +132,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     toggleMaximize: (id) => dispatch({ t: 'local-toggle-maximize', id }),
     openSync: () => dispatch({ t: 'local-open-sync' }),
     openHandoff: (id) => dispatch({ t: 'local-handoff', id }),
+    openMoveBack: (id) => dispatch({ t: 'local-move-back', id }),
   }), [post, dispatch]);
 
   return (
