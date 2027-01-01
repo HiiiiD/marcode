@@ -2,20 +2,27 @@ import { randomBytes } from 'node:crypto';
 import type { SandboxConfig } from './config';
 import { openProvider } from './providers';
 import { readRecords, removeRecord, saveRecord, type SandboxRecord } from './records';
-import type { SandboxProvider, SandboxStatus } from './types';
+import { readSecrets, type SandboxSecrets } from './secrets';
+import { type SandboxProvider, SandboxRefused, type SandboxStatus } from './types';
 
 export interface SandboxesDeps {
   home: string;
   config: Record<string, SandboxConfig>;
   open?: (name: string, config: SandboxConfig) => Promise<SandboxProvider>;
+  /** Secrets to use in place of the saved ones. */
+  secrets?: SandboxSecrets;
 }
-export type ListedSandbox = SandboxRecord & { label: string } & ({ status: SandboxStatus } | { problem: string });
+export type ListedSandbox = SandboxRecord & { label: string } & ({ status: SandboxStatus | 'unseen' } | { problem: string });
+
+/** How long a create that nobody heard of again may still turn into a machine. */
+const LATE_MS = 10 * 60_000;
 
 const reasonOf = (err: unknown): string => (err instanceof Error ? err.message : String(err));
 
 /** The machines this PC made, over whichever providers it has set up. */
 export class Sandboxes {
   private readonly opened = new Map<string, Promise<SandboxProvider>>();
+  private readonly accounts = new Map<string, Promise<string>>();
 
   constructor(private readonly deps: SandboxesDeps) {}
 
@@ -24,7 +31,7 @@ export class Sandboxes {
     if (!config) { return Promise.reject(new Error(`No sandbox provider called "${name}" is set up on this PC.`)); }
     let opened = this.opened.get(name);
     if (!opened) {
-      opened = this.deps.open?.(name, config) ?? openProvider(this.deps.home, name, config);
+      opened = this.deps.open?.(name, config) ?? this.open(name, config);
       this.opened.set(name, opened);
       // A key added later must not need a restart.
       opened.catch(() => { this.opened.delete(name); });
@@ -32,25 +39,60 @@ export class Sandboxes {
     return opened;
   }
 
-  async create(provider: string, name: string, extra: Pick<SandboxRecord, 'test'> = {}): Promise<SandboxRecord & { id: string }> {
-    const record: SandboxRecord = { key: randomBytes(12).toString('hex'), provider, name, createdAt: Date.now(), ...extra };
-    const at = await this.provider(provider);
-    await saveRecord(this.deps.home, record);
-    return this.make(at, record);
+  private async open(name: string, config: SandboxConfig): Promise<SandboxProvider> {
+    return openProvider(name, config, this.deps.secrets ?? await readSecrets(this.deps.home, name));
   }
 
-  private async make(at: SandboxProvider, record: SandboxRecord): Promise<SandboxRecord & { id: string }> {
-    const { id } = await at.create({ key: record.key, name: record.name });
+  private account(name: string): Promise<string> {
+    let account = this.accounts.get(name);
+    if (!account) {
+      account = this.provider(name).then(async (p) => (await p.describe()).account);
+      this.accounts.set(name, account);
+      account.catch(() => { this.accounts.delete(name); });
+    }
+    return account;
+  }
+
+  /** The provider of a machine, only if it is still set up for the account that has it: another one answers "no such machine". */
+  private async of(record: SandboxRecord): Promise<SandboxProvider> {
+    const account = record.account === undefined ? undefined : await this.account(record.provider);
+    if (account !== record.account) { throw new Error(`It was made with ${record.account}, and "${record.provider}" is now ${account}. Set that one up again first.`); }
+    return this.provider(record.provider);
+  }
+
+  async create(provider: string, name: string, extra: Pick<SandboxRecord, 'test'> = {}): Promise<SandboxRecord & { id: string }> {
+    const at = await this.provider(provider);
+    const record: SandboxRecord = { key: randomBytes(12).toString('hex'), provider, name, createdAt: Date.now(), account: await this.account(provider), ...extra };
+    await saveRecord(this.deps.home, record);
+    try {
+      return await this.keep(record, (await at.create({ key: record.key, name })).id);
+    } catch (err) {
+      if (err instanceof SandboxRefused) { await removeRecord(this.deps.home, record.key); }
+      throw err;
+    }
+  }
+
+  private async keep(record: SandboxRecord, id: string): Promise<SandboxRecord & { id: string }> {
     const made = { ...record, id };
     await saveRecord(this.deps.home, made);
     return made;
   }
 
+  /** The machine's id. `undefined`: there is none, and none will come. */
+  private async idOf(record: SandboxRecord, provider: SandboxProvider): Promise<string | undefined> {
+    if (record.id) { return record.id; }
+    const found = await provider.find({ key: record.key, name: record.name });
+    if (found) { return (await this.keep(record, found.id)).id; }
+    if (Date.now() - record.createdAt < LATE_MS) { throw new Error(`${provider.label} does not show it, but may still be making it. Try again in a few minutes.`); }
+    return undefined;
+  }
+
   async list(): Promise<ListedSandbox[]> {
     return Promise.all((await readRecords(this.deps.home)).map(async (record): Promise<ListedSandbox> => {
       try {
-        const provider = await this.provider(record.provider);
-        const status = record.id ? await provider.status(record.id) : { state: 'starting' as const };
+        const provider = await this.of(record);
+        const id = record.id ?? (await provider.find({ key: record.key, name: record.name }))?.id;
+        const status = id ? await provider.status(id) : 'unseen' as const;
         return { ...record, label: provider.label, status };
       } catch (err) {
         return { ...record, label: record.provider, problem: reasonOf(err) };
@@ -58,26 +100,28 @@ export class Sandboxes {
     }));
   }
 
-  /** By key, machine id or name, whole or the start of it; the one it means, or an error that says why not. */
+  /** By key, machine id or name, whole or the first three letters or more; the one it means, or an error that says why not. */
   async find(text: string): Promise<SandboxRecord> {
     const all = await readRecords(this.deps.home);
     const names = (r: SandboxRecord): string[] => [r.key, r.name, ...(r.id ? [r.id] : [])];
     const exact = all.filter((r) => names(r).includes(text));
-    const found = exact.length > 0 ? exact : all.filter((r) => names(r).some((n) => n.startsWith(text)));
+    const found = exact.length > 0 ? exact : text.trim().length < 3 ? [] : all.filter((r) => names(r).some((n) => n.startsWith(text)));
     if (found.length === 1) { return found[0]; }
     throw new Error(found.length === 0 ? `No sandbox of this PC is called "${text}".` : `"${text}" could be ${found.map((r) => r.id ?? r.key).join(' or ')}.`);
   }
 
   async stop(record: SandboxRecord): Promise<void> {
-    if (record.id) { await (await this.provider(record.provider)).stop(record.id); }
+    const provider = await this.of(record);
+    const id = await this.idOf(record, provider);
+    if (!id) { throw new Error(`${provider.label} never made it. Delete it to take it off the list.`); }
+    await provider.stop(id);
   }
 
   /** The machine first: as long as it may exist, it stays listed. */
   async delete(record: SandboxRecord): Promise<void> {
-    const provider = await this.provider(record.provider);
-    // Asked for and never heard of again: the same key finds the one that may be there.
-    const id = record.id ?? (await this.make(provider, record)).id;
-    await provider.delete(id);
+    const provider = await this.of(record);
+    const id = await this.idOf(record, provider);
+    if (id) { await provider.delete(id); }
     await removeRecord(this.deps.home, record.key);
   }
 }

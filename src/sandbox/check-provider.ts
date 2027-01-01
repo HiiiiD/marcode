@@ -3,6 +3,8 @@ import type { RunResult, SandboxProvider, SandboxState } from './types';
 export interface CheckOptions {
   report: (rule: string, problem?: string) => void;
   create: () => Promise<{ id: string; key: string; name: string }>;
+  /** Ends the check after the step under way. */
+  signal?: AbortSignal;
   pollMs?: number;
   waitMs?: number;
 }
@@ -15,17 +17,20 @@ const TOOLS = ['bash', 'git', 'curl', 'sudo'];
  * Every rule of `docs/sandboxes.md` against one real machine. Stops at the first broken rule, since the later ones
  * build on it; the machine is then the caller's to delete. True when all hold.
  */
-export async function checkProvider(provider: SandboxProvider, { report, create, pollMs = 2000, waitMs = 5 * 60_000 }: CheckOptions): Promise<boolean> {
+export async function checkProvider(provider: SandboxProvider, { report, create, signal, pollMs = 2000, waitMs = 5 * 60_000 }: CheckOptions): Promise<boolean> {
   let id: string | undefined;
   const rule = async (name: string, work: () => Promise<string | undefined>): Promise<void> => {
+    signal?.throwIfAborted();
     let problem: string | undefined;
     try { problem = await work(); } catch (err) { problem = errorText(err); }
+    signal?.throwIfAborted();
     report(name, problem);
     if (problem !== undefined) { throw new Broken(); }
   };
   const becomes = async (state: SandboxState): Promise<string | undefined> => {
     const deadline = Date.now() + waitMs;
     for (;;) {
+      signal?.throwIfAborted();
       const now = (await provider.status(id!)).state;
       if (now === state) { return undefined; }
       if (Date.now() > deadline) { return `it is "${now}" after ${Math.round(waitMs / 1000)} seconds, not "${state}"`; }
@@ -48,6 +53,7 @@ export async function checkProvider(provider: SandboxProvider, { report, create,
     await rule('create makes a machine', async () => {
       const made = await create();
       id = made.id;
+      signal?.throwIfAborted();
       const again = await provider.create({ key: made.key, name: made.name });
       return again.id === id ? undefined : `the same key made a second machine: ${id} and ${again.id}. Delete one by hand.`;
     });

@@ -12,7 +12,8 @@ async function readAll(home: string): Promise<Record<string, SandboxSecrets>> {
     return typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed) ? parsed as Record<string, SandboxSecrets> : {};
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code === 'ENOENT') { return {}; }
-    throw new Error(`${secretsPath(home)} cannot be read: ${err instanceof Error ? err.message : String(err)}`);
+    // A JSON parser quotes what it stumbled over, which here is a key.
+    throw new Error(`${secretsPath(home)} cannot be read: ${(err as NodeJS.ErrnoException).code ?? 'it is not valid JSON'}`);
   }
 }
 

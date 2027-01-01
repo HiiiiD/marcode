@@ -2,9 +2,10 @@ import * as assert from 'node:assert';
 import { suite, test } from 'mocha';
 import { BoatApi, type BoatMachine } from '../../sandbox/boat/boat-api';
 import { BoatProvider } from '../../sandbox/boat/boat-provider';
+import { SandboxRefused } from '../../sandbox/types';
 
 interface Call { method: string; path: string; body?: any; headers: Record<string, string> }
-type Answer = [number, object] | Error;
+type Answer = [number, object | string] | Error;
 
 /** Answers Boat gave in the trial, by method and path; a list is worked through, its last entry repeats. */
 function boat(answers: Record<string, Answer | Answer[]>, config: { environment: string; size?: string } = { environment: 'marcode' }) {
@@ -19,10 +20,10 @@ function boat(answers: Record<string, Answer | Answer[]>, config: { environment:
       const answer = queue && (queue.length > 1 ? queue.shift()! : queue[0]);
       if (!answer) { throw new Error(`unexpected ${init.method} ${path}`); }
       if (answer instanceof Error) { throw answer; }
-      return new Response(JSON.stringify(answer[1]), { status: answer[0] });
+      return new Response(typeof answer[1] === 'string' ? answer[1] : JSON.stringify(answer[1]), { status: answer[0] });
     },
   });
-  return { provider: new BoatProvider({ type: 'boat', ...config }, api, 1), calls };
+  return { provider: new BoatProvider({ type: 'boat', ...config }, api, { pollMs: 1, settleMs: 40 }), calls };
 }
 const machine = (state: string, more: Partial<BoatMachine> = {}): [number, object] => [200, { sandbox: { id: 'b1', name: 'n', state, stoppedAt: null, dataExpiredAt: null, ...more } }];
 
@@ -66,10 +67,57 @@ suite('BoatProvider', () => {
   });
 
   test('delete confirms with the id, and a second one is fine', async () => {
-    const { provider, calls } = boat({ 'GET /sandboxes/b1': [machine('ready'), [404, {}]], 'DELETE /sandboxes/b1': [202, {}] });
+    const { provider, calls } = boat({ 'GET /sandboxes/b1': [machine('ready'), machine('ready'), [404, {}]], 'DELETE /sandboxes/b1': [202, {}] });
     await provider.delete('b1');
     await provider.delete('b1');
     assert.deepStrictEqual(calls.filter((c) => c.method === 'DELETE').map((c) => c.headers['x-ascii-confirm-delete']), ['b1']);
+  });
+
+  test('a deletion that does not end, and an answer that breaks off, are not taken for deleted', async () => {
+    const slow = boat({ 'GET /sandboxes/b1': machine('ready'), 'DELETE /sandboxes/b1': [202, {}] });
+    await assert.rejects(slow.provider.delete('b1'), /has not finished deleting/);
+    for (const cut of ['', '{"sandbox": {"id"', '{}']) {
+      const { provider, calls } = boat({ 'GET /sandboxes/b1': [200, cut], 'POST /sandboxes/b1/commands': [200, cut], 'GET /sandboxes': [200, cut] });
+      await assert.rejects(provider.status('b1'), /Boat/);
+      await assert.rejects(provider.delete('b1'), /Boat/);
+      await assert.rejects(provider.run('b1', { command: 'true' }), /Boat/);
+      await assert.rejects(provider.create({ key: 'k', name: 'n' }), /Boat/);
+      assert.strictEqual(calls.some((c) => c.method === 'DELETE' || (c.method === 'POST' && c.path === '/sandboxes')), false);
+    }
+    const gone = boat({ 'GET /sandboxes/b1': [machine('ready'), [404, {}]], 'DELETE /sandboxes/b1': [404, {}] });
+    await gone.provider.delete('b1');
+  });
+
+  test('a stop is over when the machine is off, and a refused one is an error', async () => {
+    const done = boat({ 'POST /sandboxes/b1/stop': [202, {}], 'GET /sandboxes/b1': [machine('ready'), machine('archiving'), machine('archived')] });
+    await done.provider.stop('b1');
+    assert.strictEqual(done.calls.length, 4);
+    const refused = boat({ 'POST /sandboxes/b1/stop': [202, {}], 'GET /sandboxes/b1': machine('ready', { stop: { status: 'failed', error: 'The disk cannot be saved.' } }) });
+    await assert.rejects(refused.provider.stop('b1'), /still running: The disk cannot be saved/);
+    const never = boat({ 'POST /sandboxes/b1/stop': [202, {}], 'GET /sandboxes/b1': machine('ready') });
+    await assert.rejects(never.provider.stop('b1'), /did not finish stopping/);
+  });
+
+  test('a create that is refused says that nothing was made', async () => {
+    const made = (answer: Answer) => boat({ 'GET /sandboxes': [200, { sandboxes: [] }], 'POST /sandboxes': answer }).provider.create({ key: 'k', name: 'n' }).then(() => assert.fail(), (e: unknown) => e instanceof SandboxRefused);
+    assert.deepStrictEqual([await made([400, { code: 'unknown_environment' }]), await made([402, {}]), await made([409, {}]), await made([500, {}]), await made(new Error('x'))], [true, true, false, false, false]);
+  });
+
+  test('looking a machine up by its key makes none', async () => {
+    const { provider, calls } = boat({ 'GET /sandboxes': [[200, { sandboxes: [] }], [200, { sandboxes: [{ name: 'n-k', id: 'b1' }] }]] });
+    assert.deepStrictEqual([await provider.find({ key: 'k', name: 'n' }), await provider.find({ key: 'k', name: 'n' }), calls.length], [undefined, { id: 'b1' }, 2]);
+  });
+
+  test('a question is asked again after a hiccup, a command is not', async () => {
+    const { provider, calls } = boat({ 'GET /sandboxes/b1': [[502, 'Bad gateway'], new Error('reset'), machine('ready')], 'POST /sandboxes/b1/commands': new Error('reset') });
+    assert.strictEqual((await provider.status('b1')).state, 'running');
+    await assert.rejects(provider.run('b1', { command: 'x' }), /cannot be reached/);
+    assert.strictEqual(calls.filter((c) => c.method === 'POST').length, 1);
+  });
+
+  test('an error never shows the key', async () => {
+    const api = new BoatApi('boat_secret', { retryMs: 1, fetch: async () => { throw new Error('bad header "Bearer boat_secret"'); } });
+    await assert.rejects(api.call('GET', '/me'), (e: Error) => !e.message.includes('boat_secret'));
   });
 
   test('a start waits for a stop under way, and does nothing to a running one', async () => {

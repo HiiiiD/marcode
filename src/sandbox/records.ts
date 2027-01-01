@@ -9,10 +9,12 @@ export interface SandboxRecord {
   provider: string;
   name: string;
   createdAt: number;
-  /** Absent until the provider answered. The machine may exist all the same: `create` with the same key finds it. */
+  /** Whose machine it is, as `describe` said. */
+  account?: string;
+  /** Absent until the provider answered. The machine may exist all the same: `find` with the same key tells. */
   id?: string;
-  /** Made by `marcode sandbox test`. */
-  test?: true;
+  /** Made by `marcode sandbox test`, by this process: with it gone, nobody will delete the machine. */
+  test?: { pid: number };
 }
 
 const dirOf = (home: string): string => path.join(home, 'sandboxes', 'machines');
@@ -22,7 +24,10 @@ export async function readRecords(home: string): Promise<SandboxRecord[]> {
   const names = await fs.readdir(dirOf(home)).catch((err: NodeJS.ErrnoException) => { if (err.code === 'ENOENT') { return [] as string[]; } throw err; });
   const out: SandboxRecord[] = [];
   for (const name of names.filter((n) => n.endsWith('.json'))) {
-    try { out.push(JSON.parse(await fs.readFile(path.join(dirOf(home), name), 'utf8')) as SandboxRecord); } catch { /* removed meanwhile */ }
+    const file = path.join(dirOf(home), name);
+    try { out.push(JSON.parse(await fs.readFile(file, 'utf8')) as SandboxRecord); } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== 'ENOENT') { throw new Error(`${file} cannot be read. It stands for a sandbox that may still run.`); }
+    }
   }
   return out.sort((a, b) => a.createdAt - b.createdAt);
 }

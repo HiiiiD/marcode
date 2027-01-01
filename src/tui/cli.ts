@@ -51,7 +51,7 @@ function parseSandbox(args: string[]): CliCommand | undefined {
     case 'list': return word === undefined ? { kind: 'sandbox', action } : undefined;
     case 'test': return { kind: 'sandbox', action, ...(word === undefined ? {} : { name: word }) };
     case 'stop': case 'delete':
-      return word === undefined ? { kind: 'error', message: `sandbox ${action} needs a sandbox; \`marcode sandbox list\` shows them` } : { kind: 'sandbox', action, name: word, ...options };
+      return !word?.trim() ? { kind: 'error', message: `sandbox ${action} needs a sandbox; \`marcode sandbox list\` shows them` } : { kind: 'sandbox', action, name: word, ...options };
     default: return undefined;
   }
 }

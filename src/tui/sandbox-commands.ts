@@ -4,7 +4,7 @@ import { checkProvider } from '../sandbox/check-provider';
 import { type BoatConfig, isSandboxName } from '../sandbox/config';
 import type { SandboxRecord } from '../sandbox/records';
 import { type ListedSandbox, Sandboxes } from '../sandbox/sandboxes';
-import { patchSecrets, readSecrets } from '../sandbox/secrets';
+import { patchSecrets } from '../sandbox/secrets';
 import type { CliCommand } from './cli';
 import { readSecret } from './read-secret';
 
@@ -17,9 +17,20 @@ export interface SandboxIo {
   secret(question: string): Promise<string>;
   open?: ConstructorParameters<typeof Sandboxes>[0]['open'];
   pollMs?: number;
+  /** Ctrl+C: the test machine is deleted before the program ends. */
+  onInterrupt?(stop: () => void): void;
 }
 
-const realIo = (): SandboxIo => ({ home: marcodeHome(), out: (l) => console.log(l), err: (l) => console.error(l), secret: readSecret });
+const realIo = (): SandboxIo => ({
+  home: marcodeHome(), out: (l) => console.log(l), err: (l) => console.error(l), secret: readSecret,
+  onInterrupt: (stop) => {
+    let asked = false;
+    const end = () => { if (asked) { process.exit(130); } asked = true; stop(); };
+    for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP'] as const) { process.on(signal, end); }
+  },
+});
+
+const isAlive = (pid: number): boolean => { try { process.kill(pid, 0); return true; } catch (err) { return (err as NodeJS.ErrnoException).code === 'EPERM'; } };
 const errorText = (err: unknown): string => (err instanceof Error ? err.message : String(err));
 
 async function sandboxesOf(io: SandboxIo): Promise<{ sandboxes: Sandboxes; names: string[] }> {
@@ -36,15 +47,10 @@ async function add({ name = 'boat', environment }: SandboxCommand, io: SandboxIo
   const known = Object.hasOwn(config.sandboxes, name) ? config.sandboxes[name] : undefined;
   const key = (await io.secret('Boat API key: ')).trim();
   if (!key) { io.err('No key given.'); return 2; }
+  if (!/^[\x21-\x7e]+$/.test(key)) { io.err('That is not a key: it has spaces, line breaks or odd characters in it.'); return 2; }
   const entry: BoatConfig = { ...known, type: 'boat', environment: environment ?? known?.environment ?? 'marcode' };
-  const before = await readSecrets(io.home, name);
+  await (await new Sandboxes({ home: io.home, config: { [name]: entry }, secrets: { key }, ...(io.open ? { open: io.open } : {}) }).provider(name)).describe();
   await patchSecrets(io.home, name, { key });
-  try {
-    await (await new Sandboxes({ home: io.home, config: { [name]: entry }, ...(io.open ? { open: io.open } : {}) }).provider(name)).describe();
-  } catch (err) {
-    await patchSecrets(io.home, name, { key: before.key });
-    throw err;
-  }
   const others = typeof raw.sandboxes === 'object' && raw.sandboxes !== null && !Array.isArray(raw.sandboxes) ? raw.sandboxes : {};
   await patchConfig(file, { sandboxes: { ...others, [name]: entry } });
   io.out(`"${name}" is set up, with the Boat environment "${entry.environment}". Check it with \`marcode sandbox test ${name}\`, which makes one sandbox and deletes it.`);
@@ -59,15 +65,23 @@ async function test({ name }: SandboxCommand, io: SandboxIo): Promise<number> {
     return 2;
   }
   const provider = await sandboxes.provider(chosen);
+  for (const old of await sandboxes.list()) {
+    if (!old.test || old.provider !== chosen || (isAlive(old.test.pid) && Date.now() - old.createdAt < 60 * 60_000)) { continue; }
+    await sandboxes.delete(old);
+    io.out(`Deleted ${old.id ?? old.key}, left over from a test that was interrupted.`);
+  }
   let made: SandboxRecord | undefined;
+  const interrupt = new AbortController();
+  io.onInterrupt?.(() => { io.err('Stopping. Deleting the test sandbox first…'); interrupt.abort(new Error('Interrupted.')); });
   const ok = await checkProvider(provider, {
+    signal: interrupt.signal,
     report: (rule, problem) => { io.out(problem === undefined ? `  ok      ${rule}` : `  BROKEN  ${rule}: ${problem}`); },
-    create: async () => { const record = await sandboxes.create(chosen, 'marcode-test', { test: true }); made = record; return record; },
+    create: async () => { const record = await sandboxes.create(chosen, 'marcode-test', { test: { pid: process.pid } }); made = record; return record; },
     ...(io.pollMs !== undefined ? { pollMs: io.pollMs } : {}),
   }).finally(async () => {
     // Also the one whose `create` never answered.
-    const left = made ?? (await sandboxes.list()).find((s) => s.test && s.provider === chosen && !s.id);
-    if (left) { await sandboxes.delete(left).catch((err: unknown) => { io.err(`The test sandbox is still there: ${errorText(err)} Delete it with \`marcode sandbox delete ${left.id ?? left.key} --yes\`.`); }); }
+    const left = made ?? (await sandboxes.list()).find((s) => s.test?.pid === process.pid && s.provider === chosen && !s.id);
+    if (left) { await sandboxes.delete(left).catch((err: unknown) => { io.err(`The test sandbox may still be there: ${errorText(err)} Delete it with \`marcode sandbox delete ${left.id ?? left.key} --yes\`.`); }); }
   });
   io.out(ok ? `"${chosen}" keeps every rule.` : `"${chosen}" cannot be used until that is fixed.`);
   return ok ? 0 : 1;
@@ -75,7 +89,7 @@ async function test({ name }: SandboxCommand, io: SandboxIo): Promise<number> {
 
 const day = (ms: number): string => new Date(ms).toISOString().slice(0, 10);
 function line(s: ListedSandbox): string {
-  const state = 'problem' in s ? `unknown: ${s.problem}` : `${s.status.state}${s.status.state === 'stopped' && s.status.expiresAt ? `, files kept until ${day(s.status.expiresAt)}` : ''}`;
+  const state = 'problem' in s ? `unknown: ${s.problem}` : s.status === 'unseen' ? 'asked for, not seen yet' : `${s.status.state}${s.status.state === 'stopped' && s.status.expiresAt ? `, files kept until ${day(s.status.expiresAt)}` : ''}`;
   return [s.id ?? s.key, s.name, s.label, `made ${day(s.createdAt)}`, state].join('  ');
 }
 

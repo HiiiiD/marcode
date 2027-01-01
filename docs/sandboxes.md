@@ -6,7 +6,7 @@ A sandbox is a Linux machine that Marcode makes for one session and deletes afte
 
 ## Setting up Boat
 
-You need a Boat account. The `boat` commands below are its [CLI](https://docs.boat.dev); the dashboard can do the same.
+You need a paid Boat account: on a free trial Boat stops every sandbox after two hours at most, in the middle of work. The `boat` commands below are its [CLI](https://docs.boat.dev); the dashboard can do the same.
 
 1. **Connect your logins** on Boat's dashboard: GitHub, and Claude or ChatGPT (for Codex), whichever your sessions use. They stay with Boat, which puts them into the sandboxes.
 2. **Make an environment for Marcode**, so that its sandboxes get these logins and nothing else of yours:
@@ -38,13 +38,13 @@ Options of `add boat`: `--environment <name>` when yours is not called `marcode`
 
 | Command | Effect |
 |---|---|
-| `marcode sandbox add boat` | asks for the key, tries it and saves it. Running it again replaces the key |
+| `marcode sandbox add boat` | asks for the key, asks Boat whose it is and saves it. Whether it may make sandboxes, and whether the environment exists, only `test` shows. Running it again replaces the key |
 | `marcode sandbox test [name]` | checks every rule below on a real machine, then deletes it |
 | `marcode sandbox list` | the machines this PC made, with their state |
 | `marcode sandbox stop <sandbox>` | stops one and keeps its files |
 | `marcode sandbox delete <sandbox> --yes` | deletes one with everything in it |
 
-`<sandbox>` is its name, its id or the start of either. Every machine is written down in `~/.marcode/sandboxes/machines/` before it is made, so none is forgotten when something breaks halfway.
+`<sandbox>` is its name, its id or the start of either, three letters at least. Every machine is written down in `~/.marcode/sandboxes/machines/` before it is made, so none is forgotten when something breaks halfway.
 
 ## The settings
 
@@ -56,16 +56,17 @@ Keys are in `~/.marcode/sandboxes/credentials.json` (mode 0600), never in `confi
 
 ## What a provider must do
 
-Six operations, and it knows nothing about sessions, git or agents. `marcode sandbox test` checks each of these rules.
+Seven operations, and it knows nothing about sessions, git or agents. `marcode sandbox test` checks these rules, except for the logins and how long a stopped machine keeps its files.
 
 | Operation | Rule |
 |---|---|
 | `describe` | Says whose account it is, which of the logins `claude`, `codex` and `github` its machines can bring, and, if there is one, the command that stops a machine from inside |
-| `create` | Makes a machine for a key. The same key again returns the same machine, never a second one |
+| `create` | Makes a machine for a key. The same key again returns the same machine, never a second one. Says apart when it was refused and nothing was made |
+| `find` | The machine made for a key, or none. Never makes one |
 | `run` | Runs a shell command with the given input, and returns output, errors and exit code apart. Waits for a machine that is starting |
 | `status` | `starting`, `running`, `stopped` or `gone`, and when a stopped one loses its files |
-| `start`, `stop` | Files survive, running programs need not. Both are fine when already done |
-| `delete` | Fine when already gone |
+| `start`, `stop` | Files survive, running programs need not. Both are fine when already done. `stop` ends when the machine is stopped, and fails if it is not |
+| `delete` | Ends when the machine is gone. Fine when it already was |
 
 The machine is Linux with glibc on x64 or arm64, has `bash`, `git`, `curl` and `sudo`, and reaches the internet. Commands run as a normal user who can `sudo` without a password. It needs no open ports and does not have to restart anything by itself.
 

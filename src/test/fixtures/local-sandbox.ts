@@ -37,6 +37,11 @@ export class LocalSandboxes implements SandboxProvider {
     return { id: box.id };
   }
 
+  async find({ key }: { key: string }): Promise<{ id: string } | undefined> {
+    const known = this.boxes.find((b) => b.key === key);
+    return known && { id: known.id };
+  }
+
   async run(id: string, { command, stdin = '' }: RunRequest): Promise<RunResult> {
     const box = this.box(id);
     if (box.state !== 'running') { throw new Error('The machine is not running.'); }

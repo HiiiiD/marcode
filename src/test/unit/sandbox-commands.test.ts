@@ -3,8 +3,9 @@ import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 import { suite, test } from 'mocha';
 import { configPath } from '../../host/config-file';
-import { readRecords } from '../../sandbox/records';
+import { readRecords, saveRecord } from '../../sandbox/records';
 import { readSecrets, secretsPath } from '../../sandbox/secrets';
+import { SandboxRefused } from '../../sandbox/types';
 import { parseArgs } from '../../tui/cli';
 import { runSandboxCommand, type SandboxIo } from '../../tui/sandbox-commands';
 import { tmpDir } from '../fixtures/git-repos';
@@ -76,7 +77,7 @@ suite('marcode sandbox', function () {
     const r = await rig();
     r.local.broken.add('delete');
     const { code, text } = await r.run('test');
-    assert.deepStrictEqual([code, /still there: Deleting is broken today\. Delete it with `marcode sandbox delete box1 --yes`/.test(text)], [1, true], text);
+    assert.deepStrictEqual([code, /still be there: Deleting is broken today\. Delete it with `marcode sandbox delete box1 --yes`/.test(text)], [1, true], text);
     assert.match((await r.run('list')).text, /^box1 {2}marcode-test {2}Local {2}made \d{4}-\d\d-\d\d {2}stopped$/);
     r.local.broken.clear();
     await r.local.start('box1');
@@ -91,11 +92,70 @@ suite('marcode sandbox', function () {
     const create = r.local.create.bind(r.local);
     r.local.create = async (m) => { await create(m); throw new Error('The connection broke.'); };
     const { code, text } = await r.run('test');
-    assert.deepStrictEqual([code, /BROKEN {2}create makes a machine: The connection broke/.test(text), (await readRecords(r.home)).length], [1, true, 1], text);
-    r.local.create = create;
-    const [record] = await readRecords(r.home);
-    assert.strictEqual((await r.run('delete', record.key, '--yes')).code, 0);
+    assert.deepStrictEqual([code, /BROKEN {2}create makes a machine: The connection broke/.test(text)], [1, true], text);
     assert.deepStrictEqual([r.local.boxes, await readRecords(r.home)], [[], []]);
+  });
+
+  test('a create that was refused leaves nothing to clean up, one without an answer does', async () => {
+    const r = await rig();
+    r.local.create = async () => { throw new SandboxRefused('There is no such environment.'); };
+    const refused = await r.run('test');
+    assert.deepStrictEqual([refused.code, /no such environment/.test(refused.text), /still/.test(refused.text), await readRecords(r.home)], [1, true, false, []], refused.text);
+
+    r.local.create = async () => { throw new Error('No answer.'); };
+    const silent = await r.run('test');
+    assert.deepStrictEqual([silent.code, /does not show.*try again in a few minutes/i.test(silent.text)], [1, true], silent.text);
+    const [record] = await readRecords(r.home);
+    assert.match((await r.run('stop', record.key)).text, /does not show/);
+    assert.match((await r.run('list')).text, /asked for, not seen yet/);
+    await saveRecord(r.home, { ...record, createdAt: Date.now() - 60 * 60_000 });
+    assert.strictEqual((await r.run('delete', record.key, '--yes')).code, 0);
+    assert.deepStrictEqual(await readRecords(r.home), []);
+  });
+
+  test('a sandbox of another account is left alone and stays listed', async () => {
+    const r = await rig();
+    const { id } = await r.local.create({ key: 'one', name: 'work' });
+    await saveRecord(r.home, { key: 'one', provider: 'boat', name: 'work', createdAt: Date.now(), id, account: 'somebody-else' });
+    for (const args of [['list'], ['stop', 'work'], ['delete', 'work', '--yes']]) { assert.match((await r.run(...args)).text, /made with somebody-else.*now local/, args[0]); }
+    assert.deepStrictEqual([r.local.boxes.length, (await readRecords(r.home)).length], [1, 1]);
+  });
+
+  test('an empty or very short name means no sandbox at all', async () => {
+    const r = await rig();
+    const { id } = await r.local.create({ key: 'one', name: 'work' });
+    await saveRecord(r.home, { key: 'one', provider: 'boat', name: 'work', createdAt: Date.now(), id });
+    for (const text of ['', ' ']) { assert.strictEqual(parseArgs(['sandbox', 'delete', text, '--yes']).kind, 'error'); }
+    assert.match((await r.run('delete', 'w', '--yes')).text, /No sandbox of this PC/);
+    assert.strictEqual(r.local.boxes.length, 1);
+  });
+
+  test('a file that cannot be read is said, without what is in it', async () => {
+    const r = await rig();
+    await saveRecord(r.home, { key: 'one', provider: 'boat', name: 'work', createdAt: 1 });
+    await fs.writeFile(path.join(r.home, 'sandboxes', 'machines', 'one.json'), '{ half');
+    assert.match((await r.run('list')).text, /one\.json cannot be read/);
+    await fs.writeFile(secretsPath(r.home), '{ "boat": { "key": boat_secret } }');
+    await assert.rejects(readSecrets(r.home, 'boat'), (e: Error) => /cannot be read/.test(e.message) && !e.message.includes('boat_s'));
+  });
+
+  test('a key with a line break is refused', async () => {
+    const r = await rig();
+    r.io.answer = 'boat_a\nboat_b';
+    assert.deepStrictEqual([(await r.run('add', 'boat')).code, await readSecrets(r.home, 'boat')], [2, {}]);
+  });
+
+  linuxLike('Ctrl+C in a test deletes its machine, and a killed one is deleted by the next test', async () => {
+    const r = await rig();
+    r.io.onInterrupt = (stop) => { void (async () => { while (r.local.boxes.length === 0) { await new Promise((res) => setTimeout(res, 2)); } stop(); })(); };
+    const { code, text } = await r.run('test');
+    assert.deepStrictEqual([code, /Interrupted/.test(text), r.local.boxes, await readRecords(r.home)], [1, true, [], []], text);
+
+    delete r.io.onInterrupt;
+    const { id } = await r.local.create({ key: 'old', name: 'marcode-test' });
+    await saveRecord(r.home, { key: 'old', provider: 'boat', name: 'marcode-test', createdAt: Date.now(), id, test: { pid: 2 ** 30 } });
+    const again = await r.run('test');
+    assert.deepStrictEqual([again.code, /Deleted box\d+, left over/.test(again.text), r.local.boxes], [0, true, []], again.text);
   });
 
   test('what is not there gets an answer, not a stack trace', async () => {
