@@ -62,7 +62,9 @@ suite('tui cli', () => {
     assert.deepStrictEqual(sandbox('list'), { kind: 'sandbox', action: 'list' });
     assert.deepStrictEqual(sandbox('stop', 'b1'), { kind: 'sandbox', action: 'stop', name: 'b1' });
     assert.deepStrictEqual(sandbox('delete', 'b1', '--yes'), { kind: 'sandbox', action: 'delete', name: 'b1', yes: true });
-    for (const bad of [[], ['add'], ['stop'], ['delete'], ['add', 'boat', '--name']]) { assert.strictEqual(sandbox(...bad).kind, 'error', bad.join(' ')); }
+    assert.deepStrictEqual(sandbox('secret', 'boat', 'GITHUB_TOKEN'), { kind: 'sandbox', action: 'secret', name: 'boat', variable: 'GITHUB_TOKEN' });
+    assert.deepStrictEqual(sandbox('inside', 'join'), { kind: 'sandbox', action: 'inside', verb: 'join' });
+    for (const bad of [[], ['secret'], ['secret', 'boat'], ['add'], ['stop'], ['delete'], ['add', 'boat', '--name']]) { assert.strictEqual(sandbox(...bad).kind, 'error', bad.join(' ')); }
     for (const words of [['the', 'parser'], ['test', 'the', 'parser'], ['add', 'limits'], ['list', 'files']]) {
       assert.deepStrictEqual(sandbox(...words), { kind: 'run', prompt: `sandbox ${words.join(' ')}`, forceNew: false });
     }

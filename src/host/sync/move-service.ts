@@ -41,6 +41,8 @@ export interface MoveServiceDeps {
   client?: (creds: SyncCredentials) => SyncClient;
   clientOptions?: SyncClientOptions;
   excluded?: string[];
+  /** A session came here with its code; `from` may have been made for it alone. */
+  cameBack?: (from: { deviceId: string; sessionId: SessionId; cwd: string; returned?: { head: string; tree: string } }) => void;
   /** The checkout a session was handed off from, as it was then. */
   leftFrom?: (id: SessionId) => Original | undefined;
   warn?: (message: string) => void;
@@ -176,7 +178,11 @@ export class MoveService {
       } else {
         this.arrivals.save(a, { root: await this.targetRoot(row, ask.target) });
       }
-      return this.complete(a, row, onStatus);
+      const { root } = a;
+      const deviceId = row.remote!.deviceId;
+      const done = await this.complete(a, row, onStatus);
+      this.deps.cameBack?.({ deviceId, sessionId: id, cwd: root, ...(reply.code ? { returned: { head: reply.code.head, tree: reply.code.tree } } : {}) });
+      return done;
     });
   }
 

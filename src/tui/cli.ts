@@ -8,6 +8,9 @@ export type CliCommand =
   | { kind: 'sync'; action: SyncAction; args: string[] }
   | { kind: 'machine'; action: MachineAction; detach?: true }
   | { kind: 'sandbox'; action: 'add' | 'test' | 'list' | 'stop' | 'delete'; name?: string; environment?: string; yes?: true }
+  | { kind: 'sandbox'; action: 'secret'; name: string; variable: string }
+  /** For the computer that made this machine, never for a person. */
+  | { kind: 'sandbox'; action: 'inside'; verb: string }
   | { kind: 'update'; background: boolean }
   | { kind: 'version' }
   | { kind: 'help' }
@@ -43,6 +46,11 @@ function parseSandbox(args: string[]): CliCommand | undefined {
     words.push(arg);
   }
   const [word, ...more] = words;
+  if (action === 'secret') {
+    if (more.length > 1) { return undefined; }
+    return word !== undefined && more.length === 1 ? { kind: 'sandbox', action, name: word, variable: more[0] } : { kind: 'error', message: 'sandbox secret needs a provider and a variable: marcode sandbox secret boat GITHUB_TOKEN' };
+  }
+  if (action === 'inside') { return word !== undefined && more.length === 0 ? { kind: 'sandbox', action, verb: word } : undefined; }
   if (more.length > 0) { return undefined; }
   switch (action) {
     case 'add':

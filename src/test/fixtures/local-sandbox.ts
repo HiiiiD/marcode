@@ -23,6 +23,9 @@ export class LocalSandboxes implements SandboxProvider {
   /** Rules to break, for the tests of the check itself. */
   broken = new Set<'key' | 'sudo' | 'files' | 'delete'>();
 
+  /** Runs on a new machine's home before anything else does. */
+  furnish?: (home: string) => Promise<void>;
+
   async describe(): Promise<SandboxFacts> { return { account: 'local', logins: [], stopSelf: 'touch "$HOME/.stop"' }; }
 
   async create({ key, name }: { key: string; name: string }): Promise<{ id: string }> {
@@ -34,6 +37,7 @@ export class LocalSandboxes implements SandboxProvider {
       await fs.writeFile(path.join(home, '.bin', tool), `#!/bin/bash\n${tool === 'sudo' && this.broken.has('sudo') ? 'exit 1' : script}\n`, { mode: 0o755 });
     }
     const box: Box = { id: `box${this.boxes.length + 1}`, key, name, home, state: 'running' };
+    await this.furnish?.(home);
     this.boxes.push(box);
     return { id: box.id };
   }

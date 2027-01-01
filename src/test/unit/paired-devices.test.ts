@@ -17,20 +17,20 @@ suite('PairedDevices', () => {
     await mirror.setDevices([...Object.keys(infos), 'Silent'].map((name) => ({ deviceId: name, name, online: name !== 'Off', lastSeenAt: seen.getTime() })));
     await mirror.flush();
     await fs.writeFile(path.join(root, 'machines.json'), JSON.stringify(infos));
-    const list = await new PairedDevices(root).list({ projectId: 'github.com/a/b', providerId: 'claude', providerName: 'Claude' });
+    const list = await new PairedDevices(root).list({ projectId: 'github.com/a/b', providerId: 'claude', providerName: 'Claude', sessionId: 's', cwd: '/' });
     assert.deepStrictEqual(list.map((m) => [m.name, m.refusal]), [
       ['Able', undefined], ['Closed', 'does not accept work'], ['Codexer', 'does not have Claude'], ['Elsewhere', 'does not have this project'],
       ['Off', 'offline, last seen 00:01'], ['Old', 'Update Marcode on Old'], ['Silent', 'Update Marcode on Silent'],
     ]);
   });
 
-  test('a sandbox made for another session takes no other', async () => {
+  test('a sandbox is never listed: it has its session', async () => {
     const root = await fs.mkdtemp(path.join(os.tmpdir(), 'marcode-paired-'));
     const mirror = new SessionMirror(root);
     await mirror.setDevices([{ deviceId: 'box', name: 'box', online: true, lastSeenAt: 1, restricted: true }, { deviceId: 'old', name: 'old', online: false, lastSeenAt: 1, revoked: true }]);
     await mirror.flush();
     await fs.writeFile(path.join(root, 'machines.json'), JSON.stringify({ box: { acceptsWork: true, commands: 2, projects: ['github.com/a/b'], providers: ['claude'] } }));
-    const [box, ...others] = await new PairedDevices(root).list({ projectId: 'github.com/a/b', providerId: 'claude', providerName: 'Claude' });
-    assert.deepStrictEqual([box.refusal, others], ['a sandbox made for another session', []]);
+    const list = await new PairedDevices(root).list({ projectId: 'github.com/a/b', providerId: 'claude', providerName: 'Claude', sessionId: 's', cwd: '/' });
+    assert.deepStrictEqual(list, []);
   });
 });

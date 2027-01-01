@@ -1,8 +1,9 @@
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
+import type { PassedLogin } from './config';
 
 /** What a configured provider needs and `config.json` must not hold. */
-export interface SandboxSecrets { key?: string }
+export interface SandboxSecrets { key?: string; /** Logins it passes along, by variable. */ env?: Partial<Record<PassedLogin, string>> }
 
 export const secretsPath = (home: string): string => path.join(home, 'sandboxes', 'credentials.json');
 

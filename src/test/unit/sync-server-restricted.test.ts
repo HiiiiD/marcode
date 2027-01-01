@@ -4,7 +4,9 @@ import * as fs from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { suite, teardown, test } from 'mocha';
+import { retireDevice } from '../../host/sandbox/retire-device';
 import { openPlainDatabase } from '../../memory/sqlite-driver';
+import { readCredentials, writeCredentials } from '../../sync/credentials';
 import { ownerKey } from '../../sync/owner-key';
 import { encodeCode } from '../../sync/pairing-code';
 import { SyncClient } from '../../sync/sync-client';
@@ -55,6 +57,23 @@ suite('a device restricted to one session', () => {
     });
     assert.deepStrictEqual(await old.createPairing({ onlySession: 's1' }), { ok: false, error: 'Update the sync server first: it cannot limit a device to one session yet.' });
     assert.strictEqual((await old.createPairing()).ok, true);
+  });
+
+  test('a deleted sandbox loses its access, known by name or only by its session', async () => {
+    const { desk, box } = await world();
+    const home = await fs.mkdtemp(path.join(os.tmpdir(), 'marcode-retire-'));
+    await writeCredentials(home, desk.credentials);
+    const record = { key: 'k', provider: 'boat', name: 'x', createdAt: Date.now(), session: { id: 's1', workspace: '/w' } };
+    const live = async () => ok(await desk.devices()).filter((d) => d.revokedAt === undefined).map((d) => d.name).sort();
+    await retireDevice(home, { ...record, session: { id: 'another', workspace: '/w' } });
+    await retireDevice(home, record, [record, { ...record, key: 'k2', deviceId: box.credentials.deviceId }]);
+    assert.deepStrictEqual(await live(), ['box', 'desk', 'laptop']);
+    await retireDevice(home, record);
+    assert.deepStrictEqual(await live(), ['desk', 'laptop']);
+    const epoch = (await readCredentials(home))!.syncKeys.length;
+    assert.strictEqual(epoch, 2);
+    await retireDevice(home, { ...record, deviceId: box.credentials.deviceId });
+    assert.strictEqual((await readCredentials(home))!.syncKeys.length, epoch);
   });
 
   test('it lets nobody in, throws nobody out and changes no key', async () => {

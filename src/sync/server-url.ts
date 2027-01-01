@@ -11,6 +11,12 @@ function isPrivateHost(host: string): boolean {
     || (a === 100 && b >= 64 && b <= 127);
 }
 
+/** Only devices on the same network, or the same Tailscale one, get there. */
+export function isPrivateServer(base: string): boolean {
+  const { hostname } = new URL(base);
+  return isPrivateHost(hostname) || hostname.endsWith('.ts.net') || !hostname.includes('.');
+}
+
 /** Plain http only where the traffic cannot leave a trusted network: loopback, LAN, Tailscale. */
 export function checkServerUrl(input: string): UrlVerdict {
   let url: URL;

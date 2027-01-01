@@ -5,7 +5,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { AccountCache } from '../../host/account-cache/account-cache';
 import { configPath } from '../../host/config-file';
-import { createHost, type HostHandle } from '../../host/create-host';
+import { createHost, type CreateHostOptions, type HostHandle } from '../../host/create-host';
 import { defaultHostConfig } from '../../host/host-config';
 import { MessageRouter } from '../../host/message-router';
 import { resolveWorkspaceDir } from '../../host/workspace-dir';
@@ -44,7 +44,7 @@ export interface Machine {
 }
 
 /** Two paired machines, each a real host with its own home and checkout, around a real sync server. */
-export async function twoHosts(opts: { repos?: [string, string]; laptop?: object } = {}) {
+export async function twoHosts(opts: { repos?: [string, string]; laptop?: object; /** `sandboxes` in the laptop's config, and where they come from. */ sandboxes?: object; openSandbox?: CreateHostOptions['openSandbox'] } = {}) {
   const store = new SyncStore(path.join(await tmp('marcode-two-srv-'), 's.sqlite'));
   const bytes = randomBytes(16);
   store.setBootstrap(hashSecret(bytes));
@@ -62,13 +62,14 @@ export async function twoHosts(opts: { repos?: [string, string]; laptop?: object
     const home = at?.home ?? await tmp('marcode-two-home-');
     const repo = at?.repo ?? await clone();
     await writeCredentials(home, creds);
-    await fs.writeFile(configPath(home), JSON.stringify({ enabledProviders: ['fake'], sync }));
+    await fs.writeFile(configPath(home), JSON.stringify({ enabledProviders: ['fake'], sync, ...(creds === laptop.value && opts.sandboxes ? { sandboxes: opts.sandboxes } : {}) }));
     const cache = AccountCache.open(path.join(home, 'account.sqlite'));
     cache.writeCatalog({ instance: 'fake', models: [{ id: 'fake-1', displayName: 'Fake 1' }], fetchedAt: 1 });
     cache.close();
     const host = await createHost({
       workspaceDir: await resolveWorkspaceDir(home, repo), hostKind: 'tui', workspaceRoots: () => [repo], emit: () => {},
       notify: { warn: () => {} }, marcodeHome: home, config: { ...defaultHostConfig(), enabledProviders: ['fake'] }, pollMs: 100,
+      ...(creds === laptop.value && opts.openSandbox ? { openSandbox: opts.openSandbox } : {}),
     });
     let done: Promise<void> | undefined;
     const dispose = () => (done ??= host.dispose());

@@ -4,7 +4,7 @@ import * as path from 'node:path';
 import { suite, test } from 'mocha';
 import { configPath } from '../../host/config-file';
 import { readRecords, saveRecord } from '../../sandbox/records';
-import { readSecrets, secretsPath } from '../../sandbox/secrets';
+import { patchSecrets, readSecrets, secretsPath } from '../../sandbox/secrets';
 import { SandboxRefused } from '../../sandbox/types';
 import { parseArgs } from '../../tui/cli';
 import { runSandboxCommand, type SandboxIo } from '../../tui/sandbox-commands';
@@ -137,6 +137,30 @@ suite('marcode sandbox', function () {
     assert.match((await r.run('list')).text, /one\.json cannot be read/);
     await fs.writeFile(secretsPath(r.home), '{ "boat": { "key": boat_secret } }');
     await assert.rejects(readSecrets(r.home, 'boat'), (e: Error) => /cannot be read/.test(e.message) && !e.message.includes('boat_s'));
+  });
+
+  test('a login to pass along is named in config.json and kept elsewhere', async () => {
+    const r = await rig({ sandboxes: { boat: { type: 'boat', environment: 'work', future: 1 } } });
+    await patchSecrets(r.home, 'boat', { key: 'boat_key' });
+    for (const [name, value] of [['GITHUB_TOKEN', 'ghp_1'], ['CLAUDE_CODE_OAUTH_TOKEN', 'oat'], ['GITHUB_TOKEN', 'ghp_2']]) {
+      r.io.answer = value;
+      assert.strictEqual((await r.run('secret', 'boat', name)).code, 0);
+    }
+    assert.deepStrictEqual(await readSecrets(r.home, 'boat'), { key: 'boat_key', env: { GITHUB_TOKEN: 'ghp_2', CLAUDE_CODE_OAUTH_TOKEN: 'oat' } });
+    assert.deepStrictEqual((await r.config()).sandboxes, { boat: { type: 'boat', environment: 'work', future: 1, env: ['GITHUB_TOKEN', 'CLAUDE_CODE_OAUTH_TOKEN'] } });
+    r.io.answer = 'two words';
+    for (const [args, says] of [[['secret', 'boat', 'GITHUB_TOKEN'], /not one value/], [['secret', 'boat', 'AWS_SECRET'], /Only these/], [['secret', 'nope', 'GITHUB_TOKEN'], /No sandbox provider/]] as const) {
+      const { code, text } = await r.run(...args);
+      assert.deepStrictEqual([code !== 0, says.test(text), text.includes('two words')], [true, true, false], text);
+    }
+  });
+
+  test('inside a sandbox the last line is the answer, whatever went wrong', async () => {
+    const r = await rig();
+    r.io.answer = 'not json';
+    const { code, text } = await r.run('inside', 'leftovers');
+    assert.deepStrictEqual([code, (JSON.parse(text) as { ok: boolean }).ok], [0, false]);
+    assert.strictEqual((await r.run('inside', 'dance')).code, 2);
   });
 
   test('a key with a line break is refused', async () => {

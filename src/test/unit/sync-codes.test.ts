@@ -2,7 +2,7 @@ import * as assert from 'node:assert';
 import { randomBytes } from 'node:crypto';
 import { suite, test } from 'mocha';
 import { decodeCode, decodePairingCode, encodeCode, encodePairingCode } from '../../sync/pairing-code';
-import { checkServerUrl } from '../../sync/server-url';
+import { checkServerUrl, isPrivateServer } from '../../sync/server-url';
 
 suite('pairing code', () => {
   test('round-trips and tolerates case, spaces and look-alike letters', () => {
@@ -35,6 +35,12 @@ suite('pairing code', () => {
 });
 
 suite('checkServerUrl', () => {
+  test('which servers a machine elsewhere cannot reach', () => {
+    const at = (host: string) => isPrivateServer(`http://${host}:8787`);
+    for (const host of ['localhost', '127.0.0.1', '192.168.1.4', '10.0.0.2', '100.101.102.103', 'vps.tail1234.ts.net', 'nas']) { assert.strictEqual(at(host), true, host); }
+    for (const host of ['sync.example.com', '203.0.113.9']) { assert.strictEqual(at(host), false, host); }
+  });
+
   test('https is always fine and loses its trailing slash', () => {
     assert.deepStrictEqual(checkServerUrl('https://sync.example.com/'), { ok: true, base: 'https://sync.example.com' });
     assert.deepStrictEqual(checkServerUrl('https://sync.example.com/marcode/'), { ok: true, base: 'https://sync.example.com/marcode' });

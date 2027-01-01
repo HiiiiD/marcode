@@ -40,9 +40,10 @@ export function handoffDialogView({ panel, choice, name, running }: { panel: Han
     return { title, machines: [], lines: [], empty: 'No other machine is paired yet.', setup: true, action: { label: 'Open Sync', disabled: false } };
   }
   const selected = handoffTarget(panel, choice);
+  const note = panel.machines.find((m) => m.id === selected)?.note;
   return {
     title, machines: panel.machines, ...(selected ? { selected } : {}),
-    lines: panel.blocked ? [] : travels(panel),
+    lines: panel.blocked ? [] : [...(note ? [note] : []), ...travels(panel)],
     ...(panel.blocked ? { blocked: panel.blocked } : {}),
     ...(running && !panel.blocked ? { checkbox: 'Stop the running turn instead of waiting for it' } : {}),
     action: { label: 'Hand off', disabled: panel.blocked !== undefined || selected === undefined },
@@ -74,6 +75,7 @@ export function handoffStrip(handoff: HandoffProgress): HandoffStripView {
   const { deviceName } = handoff;
   if ('failed' in handoff) { return { text: `Not handed off. ${handoff.failed}`, failed: true }; }
   switch (handoff.step) {
+    case 'setup': return { text: `${deviceName}: ${handoff.detail ?? 'getting ready'}… Keep this computer on.`, canCancel: true };
     case 'offer': return { text: `Asking ${deviceName} to take this session…`, canCancel: true };
     case 'turn': return { text: `${deviceName} takes it when this turn ends. Keep this computer on.` };
     case 'code': return { text: `Sending the code to ${deviceName}. Keep this computer on.` };

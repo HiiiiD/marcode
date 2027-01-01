@@ -1,14 +1,17 @@
 import { configPath, loadConfig, patchConfig } from '../host/config-file';
+import { answerInside, isInsideVerb } from '../host/sandbox/inside';
+import { retireDevice } from '../host/sandbox/retire-device';
 import { marcodeHome } from '../host/workspace-dir';
 import { checkProvider } from '../sandbox/check-provider';
-import { type BoatConfig, isSandboxName } from '../sandbox/config';
+import { type BoatConfig, isPassedLogin, isSandboxName, PASSED_LOGINS } from '../sandbox/config';
 import type { SandboxRecord } from '../sandbox/records';
 import { type ListedSandbox, Sandboxes } from '../sandbox/sandboxes';
-import { patchSecrets } from '../sandbox/secrets';
+import { patchSecrets, readSecrets } from '../sandbox/secrets';
 import type { CliCommand } from './cli';
 import { readSecret } from './read-secret';
 
-type SandboxCommand = Extract<CliCommand, { kind: 'sandbox' }>;
+type AnyCommand = Extract<CliCommand, { kind: 'sandbox' }>;
+type SandboxCommand = Exclude<AnyCommand, { action: 'secret' | 'inside' }>;
 export interface SandboxIo {
   home: string;
   out(line: string): void;
@@ -36,7 +39,11 @@ const errorText = (err: unknown): string => (err instanceof Error ? err.message 
 async function sandboxesOf(io: SandboxIo): Promise<{ sandboxes: Sandboxes; names: string[] }> {
   const { config, unreadable } = await loadConfig(configPath(io.home));
   if (unreadable) { throw new Error(`${configPath(io.home)} cannot be read.`); }
-  return { sandboxes: new Sandboxes({ home: io.home, config: config.sandboxes, ...(io.open ? { open: io.open } : {}) }), names: Object.keys(config.sandboxes) };
+  const sandboxes: Sandboxes = new Sandboxes({
+    home: io.home, config: config.sandboxes, ...(io.open ? { open: io.open } : {}),
+    retire: async (record) => retireDevice(io.home, record, await sandboxes.records()),
+  });
+  return { sandboxes, names: Object.keys(config.sandboxes) };
 }
 
 async function add({ name = 'boat', environment }: SandboxCommand, io: SandboxIo): Promise<number> {
@@ -54,6 +61,34 @@ async function add({ name = 'boat', environment }: SandboxCommand, io: SandboxIo
   const others = typeof raw.sandboxes === 'object' && raw.sandboxes !== null && !Array.isArray(raw.sandboxes) ? raw.sandboxes : {};
   await patchConfig(file, { sandboxes: { ...others, [name]: entry } });
   io.out(`"${name}" is set up, with the Boat environment "${entry.environment}". Check it with \`marcode sandbox test ${name}\`, which makes one sandbox and deletes it.`);
+  return 0;
+}
+
+/** A login to pass along: named in config.json, its value kept apart. */
+async function secret({ name, variable }: Extract<AnyCommand, { action: 'secret' }>, io: SandboxIo): Promise<number> {
+  const file = configPath(io.home);
+  const { raw, config } = await loadConfig(file);
+  const entry = Object.hasOwn(config.sandboxes, name) ? config.sandboxes[name] : undefined;
+  if (!entry) { io.err(`No sandbox provider called "${name}" is set up on this PC.`); return 1; }
+  if (!isPassedLogin(variable)) { io.err(`Only these can be passed along: ${Object.keys(PASSED_LOGINS).join(', ')}.`); return 2; }
+  const value = (await io.secret(`${variable}: `)).trim();
+  if (!/^[\x21-\x7e]+$/.test(value)) { io.err(value ? 'That is not one value: it has spaces, line breaks or odd characters in it.' : 'No value given.'); return 2; }
+  await patchSecrets(io.home, name, { env: { ...(await readSecrets(io.home, name)).env, [variable]: value } });
+  const all = raw.sandboxes as Record<string, object>;
+  await patchConfig(file, { sandboxes: { ...all, [name]: { ...all[name], env: [...new Set([...(entry.env ?? []), variable])] } } });
+  io.out(`New sandboxes of "${name}" get ${variable}.`);
+  return 0;
+}
+
+async function inside(verb: string, io: SandboxIo): Promise<number> {
+  if (!isInsideVerb(verb)) { io.err(`unknown: ${verb}`); return 2; }
+  const say = { log: console.log, warn: console.warn };
+  // The last line is the answer, and the only one on this stream.
+  console.log = console.error;
+  console.warn = console.error;
+  const answer = await answerInside(verb, await io.secret(''), io.home);
+  Object.assign(console, say);
+  io.out(JSON.stringify(answer));
   return 0;
 }
 
@@ -100,8 +135,10 @@ async function list(io: SandboxIo): Promise<number> {
   return 0;
 }
 
-export async function runSandboxCommand(cmd: SandboxCommand, io: SandboxIo = realIo()): Promise<number> {
+export async function runSandboxCommand(cmd: AnyCommand, io: SandboxIo = realIo()): Promise<number> {
   try {
+    if (cmd.action === 'secret') { return await secret(cmd, io); }
+    if (cmd.action === 'inside') { return await inside(cmd.verb, io); }
     if (cmd.action === 'add') { return await add(cmd, io); }
     if (cmd.action === 'test') { return await test(cmd, io); }
     if (cmd.action === 'list') { return await list(io); }
