@@ -37,6 +37,7 @@ import { configPath } from './config-file';
 import { FallbackSummarizer } from './digest/fallback-summarizer';
 import { LlmSummarizer } from './digest/llm-summarizer';
 import { focusSession } from './focus-session';
+import type { SandboxesDeps } from '../sandbox/sandboxes';
 import type { HostConfig } from './host-config';
 import { SelfControlMcpServer, type SessionManagerLike } from './self-control-mcp-server';
 import { SessionManager } from './session-manager';
@@ -57,6 +58,8 @@ export interface CreateHostOptions {
   pollMs?: number;
   /** The Marcode home; holds the machine-wide `account.sqlite`. Absent means no shared cache. */
   marcodeHome?: string;
+  /** Tests: where sandboxes come from. */
+  openSandbox?: SandboxesDeps['open'];
 }
 
 export interface HostHandle {
@@ -186,6 +189,7 @@ export async function createHost(opts: CreateHostOptions): Promise<HostHandle> {
       manager, stores: syncStores, creds: syncCreds, home: opts.marcodeHome, sessions: sessionPublisher, providers, projects,
       roots: opts.workspaceRoots, excluded: config.sync.excludeProjects, takeOverAfterMinutes: config.sync.takeOverAfterMinutes, pollMs: opts.pollMs, reveal,
       hostKind: opts.hostKind, workspace: opts.workspaceDir, warn: (m) => { notify.warn(m); },
+      ...(opts.openSandbox ? { openSandbox: opts.openSandbox } : {}),
     })
     : undefined;
 

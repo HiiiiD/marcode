@@ -1581,6 +1581,11 @@ export class AgentSession {
     await this.scheduleFlush();
   }
 
+  async noteMove(text: string): Promise<void> {
+    this.appendItem({ id: nextId('m'), ts: Date.now(), role: 'switch', kind: 'relocation', text });
+    await this.scheduleFlush();
+  }
+
   runShell(command: string): void { this.shell.start(command); }
   cancelShell(itemId: string): void { this.shell.cancel(itemId); }
   isShellRunning(itemId: string): boolean { return this.shell.isRunning(itemId); }

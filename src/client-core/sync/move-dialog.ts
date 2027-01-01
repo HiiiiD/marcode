@@ -66,6 +66,7 @@ export function moveDialogView(input: { panel: MovePanel; status?: MoveStatus; c
     : 'The agent restarts from the transcript; earlier tool output is not in its context.'];
   const { back } = panel;
   if (back && !takeOver) { lines.push(backLine(back)); } else if (panel.carries && !takeOver) { lines.push(`Work that isn't pushed on ${panel.ownerName} comes too, in a new worktree instead of the checkout picked here.`); }
+  if (panel.sandbox && !takeOver) { lines.push('The sandbox is then deleted, with files git ignores and whatever is outside its repositories. Commits or files left in a repository keep it.'); }
   const warning = takeOver
     ? `${panel.ownerName} was last seen ${seenAt(panel.lastSeenAt, input.now)} (${lastSeen(panel.lastSeenAt, input.now ?? Date.now())}). ${back
       ? `A turn it was running is lost. Changes made on ${panel.ownerName} that were not pushed are not here. ${folder(back.root)} is as you left it.`

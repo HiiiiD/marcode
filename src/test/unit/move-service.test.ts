@@ -91,6 +91,8 @@ suite('MoveService', function () {
     assert.strictEqual(late.service.canTakeOver('mv1'), true);
     const seen = await run((on) => late.service.takeOver('mv1', { root: late.root }, on));
     assert.deepStrictEqual(seen.at(-1), { state: 'done', sessionId: 'mv1', thread: 'restarted' });
+    // What is in the machine it was on is not known, so nothing there may be cleaned up.
+    assert.deepStrictEqual(late.cameBack, []);
     const items = (await new TranscriptStore(path.join(late.home, 'ws')).tail('mv1', 100)).items;
     assert.strictEqual(JSON.stringify(items.at(-1)).includes('Taken over from PC-desk (last seen '), true);
     const online = await world({ online: true });

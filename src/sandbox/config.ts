@@ -1,4 +1,17 @@
-export interface BoatConfig { type: 'boat'; /** The Boat environment whose logins the sandboxes get. */ environment: string; size?: string }
+import type { SandboxLogin } from './types';
+
+/** Logins a user can pass along when the provider does not have them. Their values are in `credentials.json`. */
+export const PASSED_LOGINS = { CLAUDE_CODE_OAUTH_TOKEN: 'claude', OPENAI_API_KEY: 'codex', GITHUB_TOKEN: 'github' } as const satisfies Record<string, SandboxLogin>;
+export type PassedLogin = keyof typeof PASSED_LOGINS;
+
+interface Common {
+  env?: PassedLogin[];
+  /** Where its machines download the program, when it is not the release this computer runs. */
+  marcode?: string;
+  /** Its machines reach a sync server on a private address, as on a home network. */
+  reachesServer?: true;
+}
+export interface BoatConfig extends Common { type: 'boat'; /** The Boat environment whose logins the sandboxes get. */ environment: string; size?: string }
 export type SandboxConfig = BoatConfig;
 
 const NAME = /^[a-z0-9][a-z0-9-]{0,31}$/;
@@ -6,6 +19,16 @@ const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'obj
 const text = (v: unknown): string | undefined => (typeof v === 'string' && v.trim() !== '' ? v.trim() : undefined);
 
 export const isSandboxName = (name: string): boolean => NAME.test(name);
+
+export const isPassedLogin = (name: unknown): name is PassedLogin => typeof name === 'string' && Object.hasOwn(PASSED_LOGINS, name);
+
+function common(entry: Record<string, unknown>, at: string, warnings: string[]): Common {
+  const marcode = text(entry.marcode);
+  const names = entry.env === undefined ? [] : Array.isArray(entry.env) ? entry.env as unknown[] : [entry.env];
+  for (const name of names.filter((n) => !isPassedLogin(n))) { warnings.push(`${at}.env: ${String(name)} cannot be passed along, only ${Object.keys(PASSED_LOGINS).join(', ')}.`); }
+  const env = names.filter(isPassedLogin);
+  return { ...(env.length > 0 ? { env } : {}), ...(marcode ? { marcode } : {}), ...(entry.reachesServer === true ? { reachesServer: true as const } : {}) };
+}
 
 /** `sandboxes` in `config.json`: a name of the user's own for each provider it can make machines with. */
 export function parseSandboxes(raw: unknown, warnings: string[]): Record<string, SandboxConfig> {
@@ -18,7 +41,7 @@ export function parseSandboxes(raw: unknown, warnings: string[]): Record<string,
     if (!isObject(entry)) { warnings.push(`${at} is not an object; ignored.`); continue; }
     if (entry.type === 'boat') {
       const size = text(entry.size);
-      out[name] = { type: 'boat', environment: text(entry.environment) ?? 'marcode', ...(size ? { size } : {}) };
+      out[name] = { type: 'boat', environment: text(entry.environment) ?? 'marcode', ...(size ? { size } : {}), ...common(entry, at, warnings) };
     } else {
       warnings.push(`${at}.type is not one this version knows; ignored.`);
     }

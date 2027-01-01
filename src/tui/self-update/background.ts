@@ -2,7 +2,8 @@ import { spawn } from 'node:child_process';
 import * as os from 'node:os';
 import { configPath, loadConfig } from '../../host/config-file';
 import type { CliCommand } from '../cli';
-import { RELEASE_URL, selfUpdate, type UpdateDeps, type UpdateResult } from './self-update';
+import { RELEASE_URL } from '../../shared/release-url';
+import { selfUpdate, type UpdateDeps, type UpdateResult } from './self-update';
 import { readUpdateState, writeUpdateState } from './update-state';
 
 const CHECK_EVERY_MS = 6 * 60 * 60_000;

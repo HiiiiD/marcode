@@ -149,11 +149,15 @@ export class MoveResponder {
       const blocker = manager.moveBlocker(id);
       if (blocker) { throw new Refused(blocker === 'subagents' ? `This session has running subagents on ${deviceName}.` : `This session has an open side chat on ${deviceName}.`); }
     };
+    const refuseWithdrawn = () => {
+      if (offerId && !offers?.expects(offerId, id, from)) { throw new Refused(`${deviceName} is no longer handing this session off.`); }
+    };
     refuseBlocked();
-    if (offerId && !offers?.expects(offerId, id, from)) { throw new Refused(`${deviceName} is no longer handing this session off.`); }
+    refuseWithdrawn();
     const cwdNow = (): string => manager.publishableSession(id)!.cwd;
     // Before the turn is touched: a request that cannot work must cost nothing.
     await this.sendsCode(request, cwdNow());
+    refuseWithdrawn();
 
     if (offerId) { offers?.step(offerId, 'turn'); }
     let thread: Awaited<ReturnType<ThreadPublisher['turnEnded']>>;
@@ -169,6 +173,7 @@ export class MoveResponder {
       thread = await this.deps.threads.turnEnded(id);
       // Only now: a move to another folder can have been waiting for the turn to end.
       cwd = cwdNow();
+      refuseWithdrawn();
       // Flushed and read-only before the rev is read: nothing written after it could be missed by the target.
       if (await manager.yieldIfQuiet(id)) { break; }
     }
@@ -177,6 +182,7 @@ export class MoveResponder {
       if (offerId) { offers?.step(offerId, 'code'); }
       const code = await this.sendsCode(request, cwd) ? await this.sendCode(cwd) : undefined;
       const epoch = await this.epochOf(id);
+      refuseWithdrawn();
       if (offerId) { offers?.step(offerId, 'landing'); }
       sync.holdAndReply(
         { sessionId: id, requestId: request.requestId, to: from, epoch, at: Date.now(), ...(offerId ? { offer: true } : {}), ...(code ? { code: { ...code.info, root: code.root } } : {}) },

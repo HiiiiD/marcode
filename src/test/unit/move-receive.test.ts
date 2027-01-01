@@ -95,10 +95,11 @@ suite('receiving a session with its code', function () {
     await w.reply();
     const last = (await seen).at(-1);
     assert.match(last?.state === 'failed' ? last.reason : '', /finishes by itself/);
-    assert.deepStrictEqual([w.worktrees(), w.aborts(), w.service.active()], [2, [], 1]);
+    assert.deepStrictEqual([w.worktrees(), w.aborts(), w.service.active(), w.cameBack], [2, [], 1, []]);
     w.hooks.claim = undefined;
     await until(async () => { await w.service.settle(); return w.service.active() === 0; });
     assert.deepStrictEqual([w.manager.isRemote('mv1'), await w.ownerNow()], [false, [['here', 1]]]);
+    assert.deepStrictEqual(w.cameBack, [{ deviceId: w.a.deviceId, cwd: path.join(w.here, '.worktrees', 'feat-csv'), returned: { head: w.code.head, tree: w.code.tree }, journalled: true }]);
   });
 
   test('a handoff brings its next message, sent once, and asks for code even when all of it is pushed', async () => {

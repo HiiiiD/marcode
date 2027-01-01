@@ -50,6 +50,13 @@ suite("handing a session off from the sidebar", () => {
     assert.strictEqual(tower.getAttribute("aria-disabled") === "true" || tower.hasAttribute("disabled"), true);
   });
 
+  test("what to know about a sandbox shows once it is picked", async () => {
+    await openDialog({}, panel({ machines: [{ id: "desk", name: "PC-desk" }, { id: "new:boat", name: "New sandbox on Boat", note: "It can read everything." }] }));
+    assert.strictEqual(screen.queryByText("It can read everything.") === null, true);
+    await userEvent.click(screen.getByRole("radio", { name: /New sandbox on Boat/ }));
+    screen.getByText("It can read everything.");
+  });
+
   test("a running turn can be stopped", async () => {
     await openDialog({ status: "running" });
     await userEvent.click(screen.getByRole("checkbox", { name: "Stop the running turn instead of waiting for it" }));
@@ -108,6 +115,15 @@ suite("a session on its way to another machine", () => {
     screen.getByText("Sending the code to PC-desk. Keep this computer on.");
     assert.strictEqual(screen.queryByRole("button", { name: "Cancel handoff" }) === null, true);
     assert.strictEqual((screen.getByLabelText("Message") as HTMLTextAreaElement).disabled, true, "nothing said now would travel");
+  });
+
+  test("while its sandbox is made the session stays usable, and it can be called off", async () => {
+    renderApp();
+    hydrate({ handoff: { deviceName: "New sandbox on Boat", step: "setup", detail: "installing Marcode" } });
+    screen.getByText("New sandbox on Boat: installing Marcode… Keep this computer on.");
+    assert.strictEqual((screen.getByLabelText("Message") as HTMLTextAreaElement).disabled, false);
+    await userEvent.click(screen.getByRole("button", { name: "Cancel handoff" }));
+    assert.deepStrictEqual(posted().filter((m) => m.t === "dismiss-handoff"), [{ t: "dismiss-handoff", id: "a" }]);
   });
 
   test("one stranded at a machine that is gone can be taken back", async () => {

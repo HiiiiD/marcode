@@ -33,10 +33,14 @@ export interface ArrivalsDeps {
   lock: SessionOwnership;
   allowBypass: () => Promise<boolean>;
   retryMs?: number;
+  /** A session came here from a device that gave it up; asked while the arrival is still written down. */
+  cameBack?: (from: CameBack) => Promise<void>;
   /** Something the user has to know although no dialog may be open. */
   warn?: (message: string) => void;
 }
 
+/** `deviceId` may have been made for this session alone. `returned`: the code that came along. */
+export interface CameBack { deviceId: string; sessionId: SessionId; cwd: string; returned?: { head: string; tree: string } }
 type Ready = Awaited<ReturnType<typeof materialize>>;
 export interface Arrived { sessionId: SessionId; thread: 'restored' | 'restarted' }
 
@@ -122,7 +126,7 @@ export class Arrivals {
         : renamed ? `Its code is on ${landing.branch}, since ${code.branch} is already used here.` : `Its code is on ${landing.branch}, in a new worktree.`);
     }
     if (code.left) { a.notes.push(`Left on ${sourceName}, because they are repositories of their own: ${code.left.join(', ')}.`); }
-    a.notes.push(`Files git ignores, like .env, stayed on ${sourceName}.`);
+    a.notes.push(await senderOf(this.deps.mirrorRoot, a.from) === 'restricted' ? 'Files git ignores, like .env, did not come along.' : `Files git ignores, like .env, stayed on ${sourceName}.`);
     this.save(a);
   }
 
@@ -187,6 +191,14 @@ export class Arrivals {
       session.send(a.prompt, undefined, undefined, undefined, undefined, { keepStagedAttachments: true });
       await this.deps.manager.flushSession(a.sessionId);
     }
+    await this.arrived(a);
+  }
+
+  private async arrived(a: Arrival): Promise<void> {
+    if (a.released) {
+      await this.deps.cameBack?.({ deviceId: a.from, sessionId: a.sessionId, cwd: a.root, ...(a.released.code ? { returned: a.released.code } : {}) })
+        .catch((err: unknown) => { console.error('[mar-code] sync: where a session came from is not cleaned up', err); });
+    }
     this.deps.state.dropArrival(a.sessionId);
     this.dropBlob(a);
   }
@@ -244,7 +256,7 @@ export class Arrivals {
       if (local && !items.some((i) => i.role === 'user' && i.text === a.prompt)) {
         await (await manager.open(a.sessionId)).noteError('Marcode was closed while this session was arriving, so its next message may not have been sent.');
       }
-      this.deps.state.dropArrival(a.sessionId);
+      if (local) { await this.arrived(a); } else { this.deps.state.dropArrival(a.sessionId); }
       return;
     }
     if (local) { await this.prompt(a); } else { this.deps.state.dropArrival(a.sessionId); }

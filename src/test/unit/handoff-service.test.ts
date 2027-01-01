@@ -3,7 +3,7 @@ import * as fs from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { suite, teardown, test } from 'mocha';
-import type { Machine } from '../../host/machines/machine-source';
+import type { MachineSource, Machine } from '../../host/machines/machine-source';
 import { fileReply } from '../../host/sync/command-inbox';
 import { HandoffService } from '../../host/sync/handoff-service';
 import type { Stranded } from '../../host/sync/move-holds';
@@ -20,12 +20,12 @@ const until = async (done: () => boolean, ms = 3000) => {
   while (!done()) { if (Date.now() > deadline) { throw new Error('timed out'); } await new Promise((r) => setTimeout(r, 5)); }
 };
 
-async function rig(opts: { offerMs?: number; projectId?: string | null; excluded?: string[] } = {}) {
+async function rig(opts: { offerMs?: number; projectId?: string | null; excluded?: string[]; prepare?: MachineSource['prepare']; list?: (only: string | undefined) => Promise<void> } = {}) {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'marcode-handoff-'));
   const { dirs: [repo] } = await originAndClones(['repo']);
   const state = new SyncState(path.join(dir, 'state.sqlite'));
   const sent: CommandPayload[] = [];
-  const flags = { local: true, yielded: false, blocker: undefined as 'subagents' | 'side' | undefined, push: { ok: true, value: undefined } as Result<unknown>, stranded: undefined as Stranded | undefined, back: { ok: true } as { ok: true } | { ok: false; error: string }, blobs: { ok: true, value: true } as Result<boolean>, changes: 0 };
+  const flags = { local: true, yielded: false, blocker: undefined as 'subagents' | 'side' | undefined, push: { ok: true, value: undefined } as Result<unknown>, stranded: undefined as Stranded | undefined, back: { ok: true } as { ok: true } | { ok: false; error: string }, blobs: { ok: true, value: true } as Result<boolean>, changes: 0, settled: 0 };
   const session = { id: 's1', providerId: 'claude', cwd: repo, ...(opts.projectId === null ? {} : { projectId: opts.projectId ?? 'github.com/a/b' }) } as SessionState;
   const machines: Array<Machine & { refusal?: string }> = [
     { id: 'devB', name: 'Laptop', online: true, lastSeenAt: 1 }, { id: 'devC', name: 'Tower', online: false, lastSeenAt: 1, refusal: 'offline' },
@@ -35,7 +35,7 @@ async function rig(opts: { offerMs?: number; projectId?: string | null; excluded
       publishableSession: (id) => (flags.local && !flags.yielded && id === 's1' ? session : undefined), isYielded: () => flags.yielded,
       moveBlocker: () => flags.blocker, providerOf: () => ({ displayName: 'Claude' }),
     },
-    state, machines: { list: async () => machines }, mirrorRoot: dir, excluded: opts.excluded ?? [], hasBlobs: async () => flags.blobs,
+    state, settled: () => { flags.settled++; }, machines: { list: async (_need, only) => { await opts.list?.(only); return machines; }, ...(opts.prepare ? { prepare: opts.prepare } : {}) }, mirrorRoot: dir, excluded: opts.excluded ?? [], hasBlobs: async () => flags.blobs,
     push: async ({ payload }) => { sent.push(payload as CommandPayload); return flags.push; }, changed: () => { flags.changes++; },
     holds: { stranded: () => flags.stranded, takeBackNow: async () => { if (flags.back.ok) { flags.stranded = undefined; flags.yielded = false; } return flags.back; } }, pollMs: 10, offerMs: opts.offerMs ?? 60_000,
   });
@@ -45,7 +45,7 @@ async function rig(opts: { offerMs?: number; projectId?: string | null; excluded
   const offer = async (deviceId = 'devB') => { await service.handOff('s1', { deviceId, prompt: 'go on', cancelTurn: true }); return sent.at(-1)?.commandId ?? ''; };
   const answer = (commandId: string, body: { ok: true } | { ok: false; reason: string }, from = 'devB') =>
     fileReply(dir, from, { type: 'command-reply', v: 1, commandId, to: 'devA', sessionId: 's1', ...body });
-  return { repo, state, service, make, flags, sent, offer, answer };
+  return { dir, repo, state, service, make, flags, sent, offer, answer };
 }
 
 suite('HandoffService', () => {
@@ -155,9 +155,61 @@ suite('HandoffService', () => {
     assert.match((await (await rig({ projectId: null })).service.panel('s1')).blocked ?? '', /recognize/);
   });
 
+  test('a machine that does not exist yet is made first, and only then offered the session', async () => {
+    let finish: (m: { deviceId: string; name: string }) => void = () => {};
+    const r = await rig({ prepare: (id, need, { step }) => new Promise((resolve) => { assert.deepStrictEqual([id, need.sessionId, need.prompt], ['devB', 's1', 'go on']); step('installing'); finish = resolve; }) });
+    const offering = r.offer();
+    await until(() => (r.service.progress('s1') as { detail?: string })?.detail === 'installing');
+    assert.deepStrictEqual([r.service.progress('s1'), r.sent.length, r.service.active()], [{ deviceName: 'Laptop', step: 'setup', detail: 'installing' }, 0, 1]);
+    finish({ deviceId: 'devS', name: 'Boat' });
+    const id = await offering;
+    assert.deepStrictEqual([r.service.progress('s1'), r.sent[0].to, r.service.expects(id, 's1', 'devS')], [{ deviceName: 'Boat', step: 'offer' }, 'devS', true]);
+  });
+
+  test('called off while it is made, nothing is offered', async () => {
+    let signal: AbortSignal | undefined;
+    const r = await rig({ prepare: (_id, _need, ctl) => new Promise((_, reject) => { signal = ctl.signal; ctl.signal.addEventListener('abort', () => { reject(ctl.signal.reason as Error); }); ctl.step('installing'); }) });
+    const offering = r.offer();
+    await until(() => signal !== undefined);
+    r.service.dismiss('s1');
+    await offering;
+    assert.deepStrictEqual([signal?.aborted, r.service.progress('s1'), r.sent.length, r.flags.settled], [true, undefined, 0, 1]);
+  });
+
+  test('called off while the machines are asked, nothing comes of it, and only the chosen one is waited for', async () => {
+    let go = () => {};
+    const asked: Array<string | undefined> = [];
+    let made = 0;
+    const r = await rig({ list: (only) => { asked.push(only); return new Promise((done) => { go = done; }); }, prepare: async () => { made++; return undefined; } });
+    const offering = r.offer();
+    await until(() => asked.length === 1);
+    r.service.dismiss('s1');
+    go();
+    await offering;
+    assert.deepStrictEqual([asked, r.service.progress('s1'), r.sent.length, made], [['devB'], undefined, 0, 0]);
+  });
+
+  test('a session that cannot leave any more once the machine is there stays', async () => {
+    for (const [change, says] of [[{ local: false }, undefined], [{ blocker: 'subagents' }, /subagents/]] as const) {
+      const r = await rig({ prepare: async () => { Object.assign(r.flags, change); return { deviceId: 'devS', name: 'Boat' }; } });
+      await r.offer();
+      const now = r.service.progress('s1');
+      assert.strictEqual(r.sent.length, 0);
+      assert.ok(r.flags.settled > 0);
+      if (says) { assert.match(now && 'failed' in now ? now.failed : '', says); }
+    }
+  });
+
+  test('a machine that could not be made says why, and the message is kept', async () => {
+    const r = await rig({ prepare: async () => { throw new Error('Boat: it is full.'); } });
+    await r.offer();
+    assert.deepStrictEqual([r.service.progress('s1'), (await r.service.panel('s1')).prompt], [{ deviceName: 'Laptop', failed: 'Boat: it is full.' }, 'go on']);
+  });
+
   test('after a restart a session still handed over says to whom', async () => {
     const r = await rig();
     r.flags.yielded = true;
+    await fs.writeFile(path.join(r.dir, 'devices.json'), JSON.stringify([{ deviceId: 'devB', name: 'Laptop', online: true, lastSeenAt: 1 }]));
     r.state.holdAndReply({ sessionId: 's1', requestId: 'q', to: 'devB', epoch: 0, at: 1, offer: true }, { type: 'move-reply', v: 1, sessionId: 's1', requestId: 'q', ok: true, lastRev: 1 });
     await until(() => r.service.progress('s1') !== undefined);
     assert.deepStrictEqual(r.service.progress('s1'), { deviceName: 'Laptop', step: 'landing' });

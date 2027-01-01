@@ -1,5 +1,6 @@
+import * as path from 'node:path';
 import type { AgentProvider } from '../../providers/types';
-import { readCredentials, type SyncCredentials } from '../../sync/credentials';
+import { readCredentials, type SyncCredentials, updateCredentials } from '../../sync/credentials';
 import { ownerKey } from '../../sync/owner-key';
 import { SyncClient } from '../../sync/sync-client';
 import type { SyncState } from '../../sync/sync-state';
@@ -8,7 +9,11 @@ import { configPath, loadConfig } from '../config-file';
 import type { ProjectResolver } from '../project/project-resolver';
 import type { LeaseHost } from '../lease';
 import type { SessionManager } from '../session-manager';
+import { AllMachines } from '../machines/machine-source';
 import { PairedDevices } from '../machines/paired-devices';
+import { retireDevice } from '../sandbox/retire-device';
+import type { Whereabouts } from '../sandbox/sandbox-keeper';
+import { SandboxMachines, type SandboxMachinesDeps } from '../sandbox/sandbox-machines';
 import { checkoutsFor } from './checkouts';
 import { CommandExecutor } from './command-executor';
 import { CommandSender } from './command-sender';
@@ -17,6 +22,7 @@ import { HandoffService } from './handoff-service';
 import { MoveHolds } from './move-holds';
 import { MoveResponder } from './move-responder';
 import { MoveService } from './move-service';
+import { OWNERS_FILE, readJson, readOwners } from './remote-roster';
 import { RemoteSessions } from './remote-sessions';
 import type { SessionPublisher } from './session-publisher';
 import { ThreadPublisher } from './thread-publisher';
@@ -26,6 +32,7 @@ export function wireMoves(deps: {
   manager: SessionManager; stores: { state: SyncState; mirrorRoot: string }; creds: SyncCredentials; home: string;
   sessions: SessionPublisher; providers: Map<string, AgentProvider>; projects: ProjectResolver; roots: () => string[];
   excluded: string[]; takeOverAfterMinutes: number; pollMs?: number; hostKind: LeaseHost; workspace: string; reveal: (id: string) => Promise<void>; warn: (message: string) => void;
+  openSandbox?: SandboxMachinesDeps['open'];
 }): { resume(): Promise<void>; /** Sessions on their way in or out. */ active(): number; dispose(): Promise<void> } {
   const { manager, stores, creds } = deps;
   const publishable = (id: string) => manager.publishableSession(id);
@@ -50,8 +57,45 @@ export function wireMoves(deps: {
     const server = await client(10_000);
     return server ? server.pushRecords([record]) : { ok: false as const, error: 'This device left sync.', refused: true as const };
   };
-  const handoffs = new HandoffService({
-    manager, state: stores.state, holds, machines: new PairedDevices(stores.mirrorRoot), mirrorRoot: stores.mirrorRoot, excluded: deps.excluded, push,
+  const where = async (id: string): Promise<Whereabouts> => {
+    const progress = handoffs.progress(id);
+    // The other machine had it, whatever becomes of it now.
+    if (progress && 'stranded' in progress) { return { elsewhere: stores.state.holds().find((h) => h.sessionId === id)?.to }; }
+    if ((progress && 'step' in progress) || manager.isYielded(id) || stores.state.hold(id)) { return 'leaving'; }
+    // On its way in, it is not here until what it came from is written down.
+    if (stores.state.allArrivals().some((a) => a.sessionId === id)) { return 'leaving'; }
+    if (publishable(id)) { return 'here'; }
+    const remote = manager.remoteRow(id)?.remote?.deviceId;
+    if (remote) { return { elsewhere: remote }; }
+    // No list yet is not "nobody has it".
+    if (!await readJson(path.join(stores.mirrorRoot, OWNERS_FILE))) { return {}; }
+    const owner = (await readOwners(stores.mirrorRoot)).get(ownerKey(creds, id))?.deviceId;
+    return owner === undefined || owner === creds.deviceId ? 'nowhere' : { elsewhere: owner };
+  };
+  const note = (id: string, text: string): void => {
+    void manager.open(id).then((s) => s.noteMove(text)).catch((err: unknown) => { console.error('[mar-code] sync: could not write into the session', err); });
+  };
+  const sandboxes = new SandboxMachines({
+    home: deps.home, workspace: deps.workspace, mirrorRoot: stores.mirrorRoot, where, note, warn: deps.warn,
+    retire: (record, all) => retireDevice(deps.home, record, all),
+    failed: (id, name, reason, prompt) => { handoffs.failedBefore(id, name, reason, prompt); },
+    server: async () => {
+      const server = await client(10_000);
+      return server && {
+        url: server.credentials.server, canRestrict: await server.canRestrict(),
+        pair: async (onlySession: string) => {
+          const made = await server.createPairing({ onlySession });
+          if (!made.ok) { return made; }
+          await updateCredentials(deps.home, server.credentials);
+          return { ok: true as const, value: made.value.code };
+        },
+      };
+    },
+    ...(deps.openSandbox ? { open: deps.openSandbox } : {}),
+    ...(deps.pollMs !== undefined ? { pollMs: deps.pollMs } : {}),
+  });
+  const handoffs: HandoffService = new HandoffService({
+    manager, state: stores.state, holds, machines: new AllMachines([new PairedDevices(stores.mirrorRoot), sandboxes]), settled: () => { void sandboxes.tidy(); }, mirrorRoot: stores.mirrorRoot, excluded: deps.excluded, push,
     hasBlobs: async () => (await client(5_000))?.hasBlobs() ?? { ok: false, error: 'this device left sync' },
     changed: () => { manager.announce(); }, ...(deps.pollMs !== undefined ? { pollMs: deps.pollMs } : {}),
   });
@@ -67,7 +111,7 @@ export function wireMoves(deps: {
   };
   const moves = new MoveService({
     manager, state: stores.state, home: deps.home, mirrorRoot: stores.mirrorRoot, roots: deps.roots, projects: deps.projects, excluded: deps.excluded,
-    warn: deps.warn, leftFrom: (id) => handedOff.marks().get(id)?.code, hostKind: deps.hostKind, workspace: deps.workspace, allowBypass: async () => (await settings()).allowBypass,
+    warn: deps.warn, leftFrom: (id) => handedOff.marks().get(id)?.code, madeHere: (deviceId) => sandboxes.made(deviceId), cameBack: (from) => sandboxes.cameBack(from), hostKind: deps.hostKind, workspace: deps.workspace, allowBypass: async () => (await settings()).allowBypass,
     takeOverAfterMs: deps.takeOverAfterMinutes * 60_000, ...(deps.pollMs !== undefined ? { pollMs: deps.pollMs } : {}),
   });
   manager.setMoveService(moves);
@@ -89,9 +133,9 @@ export function wireMoves(deps: {
   return {
     resume: async () => {
       void Promise.all(deps.roots().map((root) => pruneKept(root))).catch(() => { /* the next start tries again */ });
-      await holds.resume(); moves.start(); handoffs.start();
+      await holds.resume(); moves.start(); handoffs.start(); sandboxes.start();
     },
     active: () => responder.active() + moves.active() + handoffs.active(),
-    dispose: async () => { handoffs.dispose(); sender.dispose(); responder.dispose(); await executor.dispose(); await moves.dispose(); },
+    dispose: async () => { handoffs.dispose(); await sandboxes.dispose(); sender.dispose(); responder.dispose(); await executor.dispose(); await moves.dispose(); },
   };
 }

@@ -3,7 +3,7 @@ import type { SandboxConfig } from './config';
 import { openProvider } from './providers';
 import { readRecords, removeRecord, saveRecord, type SandboxRecord } from './records';
 import { readSecrets, type SandboxSecrets } from './secrets';
-import { type SandboxProvider, SandboxRefused, type SandboxStatus } from './types';
+import { type SandboxFacts, type SandboxProvider, SandboxRefused, type SandboxStatus } from './types';
 
 export interface SandboxesDeps {
   home: string;
@@ -11,6 +11,8 @@ export interface SandboxesDeps {
   open?: (name: string, config: SandboxConfig) => Promise<SandboxProvider>;
   /** Secrets to use in place of the saved ones. */
   secrets?: SandboxSecrets;
+  /** Takes a deleted machine off the sync server. */
+  retire?: (record: SandboxRecord) => Promise<void>;
 }
 export type ListedSandbox = SandboxRecord & { label: string } & ({ status: SandboxStatus | 'unseen' } | { problem: string });
 
@@ -60,7 +62,7 @@ export class Sandboxes {
     return this.provider(record.provider);
   }
 
-  async create(provider: string, name: string, extra: Pick<SandboxRecord, 'test'> = {}): Promise<SandboxRecord & { id: string }> {
+  async create(provider: string, name: string, extra: Pick<SandboxRecord, 'test' | 'session' | 'stage' | 'by'> = {}): Promise<SandboxRecord & { id: string }> {
     const at = await this.provider(provider);
     const record: SandboxRecord = { key: randomBytes(12).toString('hex'), provider, name, createdAt: Date.now(), account: await this.account(provider), ...extra };
     await saveRecord(this.deps.home, record);
@@ -89,6 +91,7 @@ export class Sandboxes {
 
   async list(): Promise<ListedSandbox[]> {
     return Promise.all((await readRecords(this.deps.home)).map(async (record): Promise<ListedSandbox> => {
+      if (record.gone) { return { ...record, label: record.provider, problem: 'deleted, but its access to your sync server is not removed yet' }; }
       try {
         const provider = await this.of(record);
         const id = record.id ?? (await provider.find({ key: record.key, name: record.name }))?.id;
@@ -110,18 +113,39 @@ export class Sandboxes {
     throw new Error(found.length === 0 ? `No sandbox of this PC is called "${text}".` : `"${text}" could be ${found.map((r) => r.id ?? r.key).join(' or ')}.`);
   }
 
-  async stop(record: SandboxRecord): Promise<void> {
+  private async there(record: SandboxRecord): Promise<{ provider: SandboxProvider; id: string }> {
     const provider = await this.of(record);
     const id = await this.idOf(record, provider);
     if (!id) { throw new Error(`${provider.label} never made it. Delete it to take it off the list.`); }
+    return { provider, id };
+  }
+
+  async stop(record: SandboxRecord): Promise<void> {
+    const { provider, id } = await this.there(record);
     await provider.stop(id);
   }
 
+  /** `boot`: what has to run in one that was prepared before it can be reached again. */
+  async start(record: SandboxRecord, boot: (facts: SandboxFacts) => string): Promise<void> {
+    const { provider, id } = await this.there(record);
+    await provider.start(id);
+    if (!record.root) { return; }
+    const done = await provider.run(id, { command: boot(await provider.describe()) });
+    if (done.exitCode !== 0) { throw new Error(`It runs, but Marcode in it did not start: ${done.stderr.trim()}`); }
+  }
+
+  save(record: SandboxRecord): Promise<void> { return saveRecord(this.deps.home, record); }
+  records(): Promise<SandboxRecord[]> { return readRecords(this.deps.home); }
+
   /** The machine first: as long as it may exist, it stays listed. */
   async delete(record: SandboxRecord): Promise<void> {
-    const provider = await this.of(record);
-    const id = await this.idOf(record, provider);
-    if (id) { await provider.delete(id); }
+    if (!record.gone) {
+      const provider = await this.of(record);
+      const id = await this.idOf(record, provider);
+      if (id) { await provider.delete(id); }
+      if (record.session) { await this.save({ ...record, gone: true }); }
+    }
+    if (record.session) { await this.deps.retire?.(record); }
     await removeRecord(this.deps.home, record.key);
   }
 }

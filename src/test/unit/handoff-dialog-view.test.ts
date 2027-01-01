@@ -37,6 +37,12 @@ suite('the handoff dialog', () => {
     assert.deepStrictEqual(handoffMessage(panel(), choice({ prompt: '  finish it\n', cancelTurn: true })), { t: 'hand-off', id: 's1', deviceId: 'desk', prompt: 'finish it', cancelTurn: true });
   });
 
+  test('a machine says what to know about it once it is chosen', () => {
+    const p = panel({ machines: [{ id: 'desk', name: 'PC-desk' }, { id: 'new:boat', name: 'New sandbox on Boat', note: 'It can read everything.' }] });
+    const notes = (deviceId: string) => view(p, choice({ deviceId })).machines.map((m) => m.note);
+    assert.deepStrictEqual([notes('new:boat'), notes('desk')], [[undefined, 'It can read everything.'], [undefined, undefined]]);
+  });
+
   test('a running turn can be stopped rather than waited for', () => {
     assert.strictEqual(view(panel(), choice(), true).checkbox, 'Stop the running turn instead of waiting for it');
     assert.strictEqual(view(panel()).checkbox, undefined);
@@ -57,6 +63,11 @@ suite('the handoff dialog', () => {
 });
 
 suite('a handoff on its session', () => {
+  test('a machine that is only being made says what it is at, and can be called off', () => {
+    assert.deepStrictEqual(handoffStrip({ deviceName: 'New sandbox on Boat', step: 'setup', detail: 'installing Marcode' }),
+      { text: 'New sandbox on Boat: installing Marcode… Keep this computer on.', canCancel: true });
+  });
+
   test('a stranded session says who has it and offers to take it back', () => {
     assert.deepStrictEqual(handoffStrip({ deviceName: 'PC-desk', stranded: true, lastSeenAt: 1 }), {
       text: 'PC-desk took this session, then went offline before its work arrived here.', failed: true, takeBack: true,

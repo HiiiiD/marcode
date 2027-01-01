@@ -3,7 +3,7 @@ import type { HandoffPanel, HandoffProgress, SessionSummary, StrandedHandoff, We
 export interface HandoffChoice { deviceId?: string; prompt: string; cancelTurn: boolean }
 export interface HandoffDialogView {
   title: string;
-  machines: Array<{ id: string; name: string; refusal?: string }>;
+  machines: Array<{ id: string; name: string; refusal?: string; note?: string }>;
   selected?: string;
   /** What travels and what does not. */
   lines: string[];
@@ -41,7 +41,7 @@ export function handoffDialogView({ panel, choice, name, running }: { panel: Han
   }
   const selected = handoffTarget(panel, choice);
   return {
-    title, machines: panel.machines, ...(selected ? { selected } : {}),
+    title, machines: panel.machines.map(({ note, ...m }) => (note && m.id === selected ? { ...m, note } : m)), ...(selected ? { selected } : {}),
     lines: panel.blocked ? [] : travels(panel),
     ...(panel.blocked ? { blocked: panel.blocked } : {}),
     ...(running && !panel.blocked ? { checkbox: 'Stop the running turn instead of waiting for it' } : {}),
@@ -74,6 +74,7 @@ export function handoffStrip(handoff: HandoffProgress): HandoffStripView {
   const { deviceName } = handoff;
   if ('failed' in handoff) { return { text: `Not handed off. ${handoff.failed}`, failed: true }; }
   switch (handoff.step) {
+    case 'setup': return { text: `${deviceName}: ${handoff.detail ?? 'getting ready'}… Keep this computer on.`, canCancel: true };
     case 'offer': return { text: `Asking ${deviceName} to take this session…`, canCancel: true };
     case 'turn': return { text: `${deviceName} takes it when this turn ends. Keep this computer on.` };
     case 'code': return { text: `Sending the code to ${deviceName}. Keep this computer on.` };

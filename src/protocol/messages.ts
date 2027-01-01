@@ -1162,12 +1162,14 @@ export interface MovePanel {
   carries?: true;
   /** It was handed off from this checkout and goes back there. `blocked`: why its code gets a new worktree instead. */
   back?: { root: string; blocked?: string };
+  /** It is in a sandbox this computer made, which is deleted afterwards. */
+  sandbox?: true;
 }
 
 /** Where a session could be handed to and what would travel: the dialog's whole state, answered by the host. */
 export interface HandoffPanel {
   id: SessionId;
-  machines: Array<{ id: string; name: string; refusal?: string }>;
+  machines: Array<{ id: string; name: string; refusal?: string; /** What to know before choosing it. */ note?: string }>;
   branch?: string; unpushed: number; files: number;
   /** Why it cannot leave right now, whatever the machine. */
   blocked?: string;
@@ -1179,6 +1181,8 @@ export interface HandoffPanel {
 /** `offer`: nobody has taken it up. `landing`: the other machine has everything and has not claimed it yet. */
 export type HandoffProgress =
   | { deviceName: string; step: 'offer' | 'turn' | 'code' | 'landing' }
+  /** The machine is only being made. `detail`: what is done right now. */
+  | { deviceName: string; step: 'setup'; detail?: string }
   | { deviceName: string; failed: string }
   | StrandedHandoff;
 /** The other machine owns it and is gone before its copy arrived: nobody has it until it is taken back. No name: no longer paired. */

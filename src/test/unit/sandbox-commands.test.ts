@@ -4,7 +4,7 @@ import * as path from 'node:path';
 import { suite, test } from 'mocha';
 import { configPath } from '../../host/config-file';
 import { readRecords, saveRecord } from '../../sandbox/records';
-import { readSecrets, secretsPath } from '../../sandbox/secrets';
+import { patchSecrets, readSecrets, secretsPath } from '../../sandbox/secrets';
 import { SandboxRefused } from '../../sandbox/types';
 import { parseArgs } from '../../tui/cli';
 import { runSandboxCommand, type SandboxIo } from '../../tui/sandbox-commands';
@@ -139,6 +139,30 @@ suite('marcode sandbox', function () {
     await assert.rejects(readSecrets(r.home, 'boat'), (e: Error) => /cannot be read/.test(e.message) && !e.message.includes('boat_s'));
   });
 
+  test('a login to pass along is named in config.json and kept elsewhere', async () => {
+    const r = await rig({ sandboxes: { boat: { type: 'boat', environment: 'work', future: 1 } } });
+    await patchSecrets(r.home, 'boat', { key: 'boat_key' });
+    for (const [name, value] of [['GITHUB_TOKEN', 'ghp_1'], ['CLAUDE_CODE_OAUTH_TOKEN', 'oat'], ['GITHUB_TOKEN', 'ghp_2']]) {
+      r.io.answer = value;
+      assert.strictEqual((await r.run('secret', 'boat', name)).code, 0);
+    }
+    assert.deepStrictEqual(await readSecrets(r.home, 'boat'), { key: 'boat_key', env: { GITHUB_TOKEN: 'ghp_2', CLAUDE_CODE_OAUTH_TOKEN: 'oat' } });
+    assert.deepStrictEqual((await r.config()).sandboxes, { boat: { type: 'boat', environment: 'work', future: 1, env: ['GITHUB_TOKEN', 'CLAUDE_CODE_OAUTH_TOKEN'] } });
+    r.io.answer = 'two words';
+    for (const [args, says] of [[['secret', 'boat', 'GITHUB_TOKEN'], /not one value/], [['secret', 'boat', 'AWS_SECRET'], /Only these/], [['secret', 'nope', 'GITHUB_TOKEN'], /No sandbox provider/]] as const) {
+      const { code, text } = await r.run(...args);
+      assert.deepStrictEqual([code !== 0, says.test(text), text.includes('two words')], [true, true, false], text);
+    }
+  });
+
+  test('inside a sandbox the last line is the answer, whatever went wrong', async () => {
+    const r = await rig();
+    r.io.answer = 'not json';
+    const { code, text } = await r.run('inside', 'leftovers');
+    assert.deepStrictEqual([code, (JSON.parse(text) as { ok: boolean }).ok], [0, false]);
+    assert.strictEqual((await r.run('inside', 'dance')).code, 2);
+  });
+
   test('a key with a line break is refused', async () => {
     const r = await rig();
     r.io.answer = 'boat_a\nboat_b';
@@ -156,6 +180,22 @@ suite('marcode sandbox', function () {
     await saveRecord(r.home, { key: 'old', provider: 'boat', name: 'marcode-test', createdAt: Date.now(), id, test: { pid: 2 ** 30 } });
     const again = await r.run('test');
     assert.deepStrictEqual([again.code, /Deleted box\d+, left over/.test(again.text), r.local.boxes], [0, true, []], again.text);
+  });
+
+  linuxLike('start brings a stopped one back, with Marcode in it', async () => {
+    const r = await rig();
+    const { id } = await r.local.create({ key: 'one', name: 'work' });
+    const { home } = r.local.boxes[0];
+    const program = path.join(home, '.marcode', 'bin', 'marcode');
+    await fs.mkdir(path.dirname(program), { recursive: true });
+    await fs.writeFile(program, '#!/bin/bash\necho "$@" > "$HOME/ran"; sleep 30; : "$HOME"\n', { mode: 0o755 });
+    await saveRecord(r.home, { key: 'one', provider: 'boat', name: 'work', createdAt: Date.now(), id, root: '/somewhere', session: { id: 's1', workspace: 'w' }, stage: 'given' });
+    await r.run('stop', 'work');
+    assert.deepStrictEqual(await r.run('start', 'work'), { code: 0, text: 'work runs again. It goes on until you stop or delete it.' });
+    const ran = () => fs.readFile(path.join(home, 'ran'), 'utf8').catch(() => '');
+    for (let n = 0; n < 200 && !await ran(); n++) { await new Promise((d) => setTimeout(d, 20)); }
+    assert.deepStrictEqual([await ran(), r.local.boxes[0].state], ['machine serve\n', 'running']);
+    r.local.clear();
   });
 
   test('what is not there gets an answer, not a stack trace', async () => {

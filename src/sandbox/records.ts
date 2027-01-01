@@ -15,6 +15,23 @@ export interface SandboxRecord {
   id?: string;
   /** Made by `marcode sandbox test`, by this process: with it gone, nobody will delete the machine. */
   test?: { pid: number };
+  /** The session it was made for. */
+  session?: { id: string; workspace: string; prompt?: string };
+  /**
+   * `setup`: being prepared, nobody was offered anything. `offered`: it may take the session at any
+   * moment. `given`: it had it, so only the user or a finished move back may delete it. `done`: nothing in it is needed.
+   */
+  stage?: 'setup' | 'offered' | 'given' | 'done';
+  /** The Marcode process looking after it (`HostBeats`): others keep their hands off while it is there. */
+  by?: string;
+  /** The session is back, in `cwd`, with this code: whether the machine can go is being found out. */
+  returned?: { cwd: string; code?: { head: string; tree: string } };
+  /** Who it is on the sync server, once it joined. */
+  deviceId?: string;
+  /** The checkout in it. */
+  root?: string;
+  /** The machine is deleted and its sync device is not yet. */
+  gone?: true;
 }
 
 const dirOf = (home: string): string => path.join(home, 'sandboxes', 'machines');
