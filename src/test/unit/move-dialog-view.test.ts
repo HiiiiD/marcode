@@ -50,6 +50,16 @@ suite('move dialog view', () => {
     assert.strictEqual(view(panel()).warning, undefined);
   });
 
+  test('a sandbox that could not be started is tried again, or its session taken over, with what that leaves there', () => {
+    const p = panel({ stopped: true, sandbox: true, startFailed: { reason: 'Boat: no credit left.', takeOver: true } });
+    const v = view(p);
+    assert.deepStrictEqual([v.action.label, v.instead], ['Move here', 'Take over']);
+    assert.match(v.warning!, /Boat: no credit left\. Taking over goes on here without it: changes that were not pushed stay in the sandbox/);
+    assert.deepStrictEqual([moveMessage(p, initialChoice(p))?.t, moveMessage(p, initialChoice(p), true)?.t], ['move-session', 'take-over-session']);
+    assert.strictEqual(view(p, { status: { state: 'waiting', step: 'wake' } }).instead, undefined);
+    assert.strictEqual(view(panel({ stopped: true, startFailed: { reason: 'x.' } })).instead, undefined);
+  });
+
   test('a session that left from here goes back to its folder, with nothing to pick', () => {
     const p = panel({ back: { root: '/w/repo' }, branch: 'feat/y', defaultRoot: undefined, carries: true });
     const v = view(p);

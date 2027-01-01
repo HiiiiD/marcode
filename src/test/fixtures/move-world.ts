@@ -67,13 +67,13 @@ export async function world(opts: { root?: string; state?: Partial<SessionState>
   manager.setRemoteSessions(new RemoteSessions({ root: mirrorRoot, windowProjects: async () => new Set(['github.com/a/b']), tailIntervalMs: 20, wakeable: () => opts.wakeable === true }));
   await manager.init();
   const state = new SyncState(path.join(home, 'sync', 'state.sqlite'));
-  const hooks: { claim?: (real: () => ReturnType<SyncClient['claimOwner']>, claim: Claim) => ReturnType<SyncClient['claimOwner']>; allowBypass?: boolean; download?: () => void; wake?: () => Promise<void>; wakeFailed?: boolean } = {};
+  const hooks: { claim?: (real: () => ReturnType<SyncClient['claimOwner']>, claim: Claim) => ReturnType<SyncClient['claimOwner']>; allowBypass?: boolean; download?: () => void; wake?: () => Promise<void>; wakeFailed?: string } = {};
   const warned: string[] = [];
   const cameBack: unknown[] = [];
   const service = new MoveService({
     manager, state, home, mirrorRoot, roots: () => [root], projects: new ProjectResolver([]),
     hostKind: 'vscode', workspace: ws, allowBypass: async () => hooks.allowBypass === true, retryMs: 20, warn: (m) => { warned.push(m); },
-    waker: { wake: async () => hooks.wake?.(), failed: () => hooks.wakeFailed === true },
+    waker: { wake: async () => hooks.wake?.(), failure: () => hooks.wakeFailed },
     cameBack: async ({ sessionId, ...from }) => { cameBack.push({ ...from, journalled: state.arrivals(ws).some((a) => a.sessionId === sessionId) }); },
     takeOverAfterMs: 10 * 60_000, replyTimeoutMs: 1500, mirrorTimeoutMs: 1500, pollMs: 20, now: opts.now, excluded: opts.excluded, ...(opts.left ? { leftFrom: opts.left } : {}),
     client: (creds) => new (class extends SyncClient {

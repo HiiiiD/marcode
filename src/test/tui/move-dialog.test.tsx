@@ -45,3 +45,11 @@ test('progress shows, and done hands the session back to focus', async () => {
   await m!.fromHost({ t: 'move-status', id: 'r', status: { state: 'done', sessionId: 'r', thread: 'restored' } });
   expect(done).toEqual(['r']);
 });
+
+test('a sandbox that did not start: t takes over', async () => {
+  await open();
+  await m!.fromHost({ t: 'move-panel', panel: { ...panel, stopped: true, startFailed: { reason: 'Boat: no credit left.', takeOver: true } } });
+  expect(m!.frame()).toContain('t take over');
+  await m!.pressMany(['t']);
+  expect(m!.posted.filter((p) => p.t === 'take-over-session' || p.t === 'move-session').map((p) => p.t)).toEqual(['take-over-session']);
+});

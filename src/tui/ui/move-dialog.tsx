@@ -35,6 +35,9 @@ export function MoveDialog({ sessionId, onClose, onDone }: { sessionId: SessionI
       if (next) { st.set({ choice: choiceFromKey(next.key, choice.cancelTurn), picked: true }); }
     } else if (key.name === 'space' && v.checkbox) {
       st.set({ choice: { ...choice, cancelTurn: !choice.cancelTurn }, picked: true });
+    } else if (key.name === 't' && v.instead) {
+      const msg = moveMessage(panel, choice, true);
+      if (msg) { post(msg); }
     } else if (key.name === 'return') {
       if (v.action.kind === 'close') { onClose(); return; }
       const msg = moveMessage(panel, choice);
@@ -57,7 +60,7 @@ export function MoveDialog({ sessionId, onClose, onDone }: { sessionId: SessionI
         {v?.checkbox ? <text>{`[${st.view.choice.cancelTurn ? 'x' : ' '}] ${v.checkbox} (space)`}</text> : null}
         {v?.progress ? <text fg="gray">{v.progress}</text> : null}
         {v?.error ? <text fg="red">{v.error}</text> : null}
-        {v ? <text fg="gray">{v.action.disabled ? v.action.label : `enter ${v.action.label} · esc close`}</text> : null}
+        {v ? <text fg="gray">{v.action.disabled ? v.action.label : `enter ${v.action.label}${v.instead ? ` · t ${v.instead.toLowerCase()}` : ''} · esc close`}</text> : null}
       </Dialog>
     </box>
   );

@@ -38,7 +38,12 @@ export class WakeFinder {
   }
 
   /** Whether another device waits for something from here, or something is half done. */
-  async anyWaiting(): Promise<boolean> { return this.deps.state.holds().length > 0 || (await this.waiting()).size > 0; }
+  async anyWaiting(): Promise<boolean> {
+    if (this.deps.state.holds().length > 0 || this.deps.state.allArrivals().length > 0 || (await readCommands(this.deps.mirrorRoot)).length > 0) { return true; }
+    // Nobody says whom a move request is for, so those for other machines are in the mirror too.
+    for (const { payload } of await readInbox(this.deps.mirrorRoot)) { if (payload.type === 'move-request' && await this.rowOf(payload.sessionId)) { return true; } }
+    return false;
+  }
 
   async find(): Promise<Wake[]> {
     const now = this.now();
@@ -88,13 +93,17 @@ export class WakeFinder {
   }
 
   private async sleeping(sessionId: string): Promise<Wake | undefined> {
+    const row = await this.rowOf(sessionId);
+    return row && !await this.hosted(row.workspaceDir, sessionId) ? row : undefined;
+  }
+
+  private async rowOf(sessionId: string): Promise<Wake | undefined> {
     const workspaces = path.join(this.deps.home, 'workspaces');
     for (const slug of await fs.readdir(workspaces).catch(() => [] as string[])) {
       const workspaceDir = path.join(workspaces, slug);
       const index = await readJson<{ sessions?: Array<{ id?: unknown; cwd?: unknown }> }>(path.join(workspaceDir, 'index.json'));
       const row = Array.isArray(index?.sessions) ? index.sessions.find((s) => s?.id === sessionId) : undefined;
-      if (typeof row?.cwd !== 'string') { continue; }
-      return await this.hosted(workspaceDir, sessionId) ? undefined : { workspaceDir, root: row.cwd, sessionId };
+      if (typeof row?.cwd === 'string') { return { workspaceDir, root: row.cwd, sessionId }; }
     }
     return undefined;
   }

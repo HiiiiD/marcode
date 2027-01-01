@@ -99,6 +99,7 @@ suite('a handoff on its session', () => {
     }
     assert.strictEqual(handedOffNotice({ status: 'idle', remote: remote({ online: false }) }), undefined);
     assert.strictEqual(handedOffNotice({ status: 'idle', remote: remote({ online: false, reach: 'stopped' }) }), 'Stopped on PC-desk. Writing here starts it again.');
+    assert.strictEqual(handedOffNotice({ status: 'idle', remote: remote({ online: false, reach: 'stopped', lost: true }) }), 'PC-desk cannot be reached right now. Writing here starts it if that is needed.');
     assert.strictEqual(handedOffNotice({ status: 'idle', remote: remote({ handedOff: undefined }) }), undefined);
   });
 

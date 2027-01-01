@@ -80,12 +80,13 @@ export class RemoteSessions {
       const machine = machines[row.deviceId];
       // One that is turning itself off is still connected for a moment.
       const online = device?.online === true && !machine?.stopped;
+      const reach = reachOf(device, machine, this.deps.wakeable?.(row.deviceId) === true);
       const plain: SessionState = {
         ...row.state,
         // An offline owner runs nothing: its last mirrored "running" is a stale word.
         status: online ? row.state.status : 'idle',
         remote: {
-          deviceId: row.deviceId, deviceName: device?.name ?? row.deviceId, online, reach: reachOf(device, machine, this.deps.wakeable?.(row.deviceId) === true), lastSeenAt: device?.lastSeenAt ?? 0, relCwd: row.relCwd,
+          deviceId: row.deviceId, deviceName: device?.name ?? row.deviceId, online, reach, ...(reach === 'stopped' && !machine?.stopped ? { lost: true as const } : {}), lastSeenAt: device?.lastSeenAt ?? 0, relCwd: row.relCwd,
           ...(row.branch ? { branch: row.branch } : {}), ...(row.gap ? { gap: true as const } : {}),
           ...(device?.newerFormat ? { newerFormat: true as const } : {}),
         },

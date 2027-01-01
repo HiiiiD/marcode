@@ -510,6 +510,17 @@ suite('SyncEngine', function () {
     await w.stop();
     assert.strictEqual(await e.caughtUp(600), false);
   });
+
+  test('a device that was revoked has nothing more to wait for', async () => {
+    const w = await world();
+    const c = await w.join('PC-third');
+    const e = c.engine(); e.start();
+    assert.strictEqual(await e.caughtUp(5_000), true);
+    await new SyncClient((await readCredentials(w.a.home))!).revoke(c.deviceId);
+    c.state.enqueue(memory('never'));
+    assert.strictEqual(await e.caughtUp(5_000), true);
+    assert.strictEqual(c.state.outboxSize(), 1);
+  });
 });
 
 function sessionRecords(sessionId: string): SessionPayload[] {

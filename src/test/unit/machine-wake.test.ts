@@ -165,4 +165,13 @@ suite('WakeFinder', () => {
     r.later(11 * 60_000);
     assert.strictEqual((await r.settled()).some((w) => w.sessionId === 'mine'), true);
   });
+
+  test('a sandbox has something waiting only for what is meant for it', async () => {
+    const r = await rig();
+    await r.workspace('repo', [{ id: 's1', cwd: '/repo' }]);
+    await r.ask('elsewhere');
+    assert.strictEqual(await r.finder.anyWaiting(), false);
+    await r.ask('s1');
+    assert.strictEqual(await r.finder.anyWaiting(), true);
+  });
 });

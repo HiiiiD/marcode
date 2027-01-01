@@ -26,23 +26,37 @@ export interface IdleStopDeps {
 const ARRIVAL_MINUTES = 30;
 /** A machine still running this long after it was told to stop will not. */
 const STILL_HERE_MINUTES = 5;
+const AGAIN_MINUTES = 30;
 const RETRY_MINUTES = 1;
+/** Without the sync server nobody can use it, and what it has not sent is kept on its disk. */
+const SERVER_GONE_MINUTES = 180;
+/** Looks are seconds apart, unless the machine was off in between. */
+const WAS_OFF_MS = 30_000;
+const SCRIPT_MS = 4 * 60_000;
 
 const runScript = (script: string): Promise<void> => new Promise((resolve, reject) => {
-  const child = spawn('bash', [script], { stdio: 'ignore', detached: true });
+  const child = spawn('bash', [script], { stdio: 'ignore', detached: true, timeout: SCRIPT_MS, killSignal: 'SIGKILL' });
   child.on('error', reject);
-  child.on('close', (code) => { if (code === 0) { resolve(); } else { reject(new Error(`exit ${code}`)); } });
+  child.on('close', (code) => { if (code === 0) { resolve(); } else { reject(new Error(`exit ${code ?? 'none, it took too long'}`)); } });
 });
 
 /** Turns a sandbox off once it has had nothing to do for a while. Nobody else can: no computer of the user's may be on. */
 export class IdleStop {
   private quietSince: number;
-  private stoppingSince: number | undefined;
+  private lastLook: number;
+  /** Something ran since the quiet began, so that its host's own idle time is part of it. */
+  private ran = false;
+  private unheardSince: number | undefined;
+  /** `failed`: nothing in here can stop it. It goes on saying that it is stopped, and a computer of the user's does it. */
+  private stopping: { since: number; failed: boolean } | undefined;
   private woken: number | undefined;
   private running = false;
   private saidStopped = false;
 
-  constructor(private readonly deps: IdleStopDeps) { this.quietSince = this.now(); }
+  constructor(private readonly deps: IdleStopDeps) { this.quietSince = this.lastLook = this.now(); }
+
+  /** From here on nothing new is begun: it would be cut off. What comes in waits for the next start. */
+  get leaving(): boolean { return this.stopping !== undefined; }
 
   private now(): number { return (this.deps.now ?? Date.now)(); }
   private file(name: string): string { return path.join(this.deps.home, 'sandbox', name); }
@@ -52,46 +66,73 @@ export class IdleStop {
   async look(): Promise<void> {
     if (this.running) { return; }
     this.running = true;
-    try { await this.lookOnce(); } catch (err) { this.deps.log(`could not look whether to stop: ${String(err)}`); } finally { this.running = false; }
+    try { await this.lookOnce(); } catch (err) { this.deps.log(`could not look whether to stop: ${String(err)}`); } finally { this.running = false; this.lastLook = this.now(); }
   }
 
   private async lookOnce(): Promise<void> {
     const idle = Number(await fs.readFile(this.file('idle'), 'utf8').catch(() => ''));
-    if (!(idle > 0) || !await fs.stat(this.file('stop.sh')).then(() => true, () => false)) { return; }
-    if (await this.wanted() || await this.deps.busy()) { await this.stay(); return; }
-    if (this.stoppingSince !== undefined) {
-      if (this.now() - this.stoppingSince > this.minutes(STILL_HERE_MINUTES)) { this.deps.log('told to stop, and still here'); await this.stay(); }
-      return;
-    }
-    const wait = this.deps.sessions() > 0 ? Math.max(1, idle - await this.deps.hostIdleMinutes()) : Math.max(ARRIVAL_MINUTES, idle);
+    if (!(idle > 0)) { return; }
+    if (this.stopping) { await this.stillHere(this.stopping); return; }
+    const busy = await this.deps.busy();
+    if (await this.wanted() || busy) { await this.stay(busy); return; }
+    const hosted = this.ran ? await this.deps.hostIdleMinutes() : 0;
+    const wait = this.deps.sessions() > 0 ? Math.max(1, idle - hosted) : Math.max(ARRIVAL_MINUTES, idle);
     if (this.now() - this.quietSince < this.minutes(wait)) { return; }
-    // Said first and looked after: whoever asks for something later sees it and starts this machine, whoever asked before is found.
-    this.saidStopped = true;
-    await this.deps.announce(true);
-    const heard = await this.deps.caughtUp(30_000);
-    if (!heard || await this.deps.busy() || await this.wanted()) {
-      await this.stay();
-      if (!heard) { this.quietSince = this.now() - this.minutes(wait) + this.minutes(RETRY_MINUTES); }
-      return;
+    // Once before anything is said: with the server away every try would leave two more records to send.
+    if (!await this.deps.caughtUp(30_000)) {
+      this.unheardSince ??= this.now();
+      if (this.now() - this.unheardSince < this.minutes(SERVER_GONE_MINUTES)) { this.quietSince = this.now() - this.minutes(wait - RETRY_MINUTES); return; }
+      this.deps.log('the sync server cannot be reached; what was not sent goes at the next start');
+      await this.say(true);
+    } else {
+      this.unheardSince = undefined;
+      // Said first and looked after: whoever asks for something later sees it and starts this machine, whoever asked before is found.
+      await this.say(true);
+      const heard = await this.deps.caughtUp(30_000);
+      const asked = await this.deps.busy();
+      if (!heard || asked || await this.wanted()) { await this.stay(asked); return; }
     }
+    this.stop();
+  }
+
+  private stop(): void {
     this.deps.log('nothing to do; stopping this machine');
-    this.stoppingSince = this.now();
-    await (this.deps.stop ?? runScript)(this.file('stop.sh')).catch((err: unknown) => { this.deps.log(`could not stop: ${String(err)}`); });
+    const stopping: { since: number; failed: boolean } = { since: this.now(), failed: false };
+    this.stopping = stopping;
+    void (async () => {
+      const script = this.file('stop.sh');
+      if (!await fs.stat(script).then(() => true, () => false)) { throw new Error('there is no way to do it from in here'); }
+      await (this.deps.stop ?? runScript)(script);
+    })().catch((err: unknown) => { stopping.failed = true; this.deps.log(`could not stop: ${String(err)}`); });
+  }
+
+  private async stillHere(stopping: { since: number; failed: boolean }): Promise<void> {
+    if (this.now() - this.lastLook > WAS_OFF_MS) { await this.stay(false); return; }
+    const since = this.now() - stopping.since;
+    if (!stopping.failed && since > this.minutes(STILL_HERE_MINUTES)) { stopping.failed = true; this.deps.log('told to stop, and still here'); }
+    // While it may still go off, saying that it is there would bring work that is then cut off.
+    if (!stopping.failed) { return; }
+    if (await this.wanted()) { await this.stay(false); } else if (since > this.minutes(AGAIN_MINUTES)) { this.stop(); }
   }
 
   /** Somebody started this machine, or meant to, since the last look. */
   private async wanted(): Promise<boolean> {
-    const at = await fs.stat(this.file('woken')).then((s) => s.mtimeMs, () => undefined);
+    const at = await fs.stat(this.file('woken')).then((s) => s.mtimeMs, () => 0);
     const since = this.woken !== undefined && at !== this.woken;
-    this.woken = at ?? this.woken ?? 0;
+    this.woken = at;
     return since;
   }
 
-  private async stay(): Promise<void> {
+  private async say(stopped: boolean): Promise<void> {
+    this.saidStopped = true;
+    await this.deps.announce(stopped);
+    this.saidStopped = stopped;
+  }
+
+  private async stay(ran: boolean): Promise<void> {
     this.quietSince = this.now();
-    this.stoppingSince = undefined;
-    if (!this.saidStopped) { return; }
-    await this.deps.announce(false);
-    this.saidStopped = false;
+    this.ran = ran;
+    this.stopping = undefined;
+    if (this.saidStopped) { await this.say(false); }
   }
 }

@@ -155,6 +155,7 @@ router. See `docs/daemon.md`.
 | `src/tui/machine-commands.ts` | `marcode machine` status, enable, disable, serve |
 | `src/sandbox/` | Machines Marcode makes: `types.ts` (`SandboxProvider`, seven operations), `config.ts` (`sandboxes` in `config.json`), `providers.ts` (type → class), `boat/` (Boat over its HTTP API), `records.ts` (one file per machine, written before it is made), `secrets.ts` (keys, 0600), `sandboxes.ts` (create, list, find, stop, delete), `check-provider.ts` (the rules, run against a real machine) |
 | `src/sandbox/scripts.ts` | The shell scripts that prepare a bare machine: check logins, install the program, clone, and the keeper loop around `marcode machine serve`. All of them can run twice |
+| `src/host/sync/outgoing-file.ts` | Messages to other devices nobody confirmed, kept in the workspace's `outgoing.json` over a restart and shown again as not sent or unsure; never sent again by themselves |
 | `src/host/sandbox/` | Sandboxes as machines to hand a session to: `sandbox-machines.ts` (`SandboxMachines implements MachineSource`: refusals, making one), `sandbox-keeper.ts` (who has which, and deleting what nobody needs, also after a crash), `host-beats.ts` (which Marcode processes are alive, so that only a dead one's work is taken over), `waker.ts` (starts one that turned itself off, also another computer's with the same account), `set-up.ts` and `boot.ts` (the steps), `inside.ts` (what the Marcode in it answers: `marcode sandbox inside join|prepare|ready|leftovers`, JSON each way), `leftovers.ts` and `other-repos.ts` (work that exists only there, in any repository on the machine), `retire-device.ts` (its sync access) |
 | `src/tui/sandbox-commands.ts` | `marcode sandbox` add, test, secret, list, start, stop, delete, and the hidden `inside` |
 | `src/tui/sync-commands.ts` | `marcode sync` setup, join, pair, devices, revoke, status, leave |
@@ -351,7 +352,8 @@ These are not style preferences. Breaking one breaks the design.
   sync device is revoked after it is deleted, tried again until it worked.
 - **A sandbox decides itself when to stop, and only a user's action starts it.** It stops when no workspace has a host, nobody waits
   for it and its outbox is empty; it says so first (`machine-info.stopped`), then looks once more, so a message is either seen by it
-  or sent by someone who sees that it is stopped. `reach: 'stopped'` is a sandbox this computer can start (`SandboxWaker.has`), and
+  or sent by someone who sees that it is stopped. Without the sync server it stays on for three hours at most. One that fails to
+  stop itself goes on saying that it is stopped, wakes nothing, and is stopped by a computer that can (`SandboxWaker.stopStuck`). `reach: 'stopped'` is a sandbox this computer can start (`SandboxWaker.has`), and
   starting it always runs the boot script, which marks it as wanted (`woken`). A command waits for that before it goes to the server,
   in typed order; Stop never starts one. Which sandboxes exist is published by the computer that made them (`machine-info.sandboxes`) and never read from a sandbox.
 - **The listener is not a host.** It opens no workspace store and answers no request: it wakes the workspace's daemon, which

@@ -95,6 +95,15 @@ suite('history: moving a session here', () => {
     assert.strictEqual(screen.getByRole('button', { name: 'Take over anyway' }).textContent, 'Take over anyway');
   });
 
+  test('a sandbox that did not start offers to take over beside moving', async () => {
+    open();
+    await userEvent.click(screen.getByRole('button', { name: 'Move fixer here' }));
+    sendFromHost({ t: 'move-panel', panel: panel({ stopped: true, startFailed: { reason: 'Boat: no credit left.', takeOver: true } }) });
+    await screen.findByRole('button', { name: 'Move here' });
+    await userEvent.click(screen.getByRole('button', { name: 'Take over' }));
+    assert.deepStrictEqual(posted().filter((m) => m.t === 'take-over-session' || m.t === 'move-session').map((m) => m.t), ['take-over-session']);
+  });
+
   test('hiding a move still reports how it ended', async () => {
     open();
     await userEvent.click(screen.getByRole('button', { name: 'Move fixer here' }));

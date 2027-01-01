@@ -102,6 +102,8 @@ suite('clone address', () => {
     const calls = () => fs.readFile(path.join(b.home, 'calls'), 'utf8').catch(() => '');
     for (let i = 0; i < 200 && (await calls()).split('\n').length < 4; i++) { await new Promise((r) => setTimeout(r, 20)); }
     assert.strictEqual(await calls(), 'machine serve\n'.repeat(3));
+    const sandbox = path.join(b.home, '.marcode/sandbox');
+    assert.deepStrictEqual([await fs.readFile(path.join(sandbox, 'idle'), 'utf8'), await fs.stat(path.join(sandbox, 'woken')).then(() => true, () => false)], ['30\n', true]);
 
     const dead = await box({ sleep: 'exec /bin/sleep 0.01', date: 'n=$(cat ~/n 2>/dev/null || echo 0); echo $((n + 200)) | tee ~/n' });
     await dead.run(bootScript({ stopSelf: 'touch ~/stopped', restartCode: 75, idleMinutes: 30 }));

@@ -4,6 +4,7 @@ import type { OutgoingCommand, RemoteReach, SessionId, SessionState } from '../.
 import { COMMAND_TTL_MS, type SessionCommand, type CommandPayload } from '../../sync/command-records';
 import type { Result } from '../../sync/sync-client';
 import { readReplies, removeReply } from './command-inbox';
+import type { KeptMessage, OutgoingFile } from './outgoing-file';
 
 export interface CommandSenderDeps {
   push(record: { recordId: string; payload: unknown }): Promise<Result<unknown>>;
@@ -12,6 +13,8 @@ export interface CommandSenderDeps {
   /** Starts a sandbox that stopped itself; resolves once it answers again. */
   wake?(deviceId: string): Promise<void>;
   changed(id: SessionId, outgoing: OutgoingCommand[]): void;
+  /** Keeps messages over a restart. */
+  kept?: Pick<OutgoingFile, 'load' | 'save'>;
   pollMs?: number;
   /** How long an answer may take: the other device may have to start the project first. */
   replyMs?: number;
@@ -20,6 +23,8 @@ export interface CommandSenderDeps {
 
 interface Entry {
   commandId: string; recordId: string; to: string; sessionId: SessionId; body: SessionCommand;
+  /** When it was typed. */
+  at: number;
   state: OutgoingCommand['state']; reason?: string;
   /** Last time it went to the server; `undefined` until then. */
   pushedAt?: number;
@@ -34,6 +39,10 @@ interface Entry {
 }
 
 const NO_ANSWER = 'It may not have arrived.';
+/** What was not confirmed for this long says nothing to the user any more. */
+const KEEP_MS = 7 * 24 * 60 * 60_000;
+/** Other devices' sessions are listed a moment after the start. */
+const LISTED_MS = 2 * 60_000;
 const newId = (): string => randomBytes(16).toString('hex');
 
 export function reachReason(reach: RemoteReach | undefined, deviceName: string): string | undefined {
@@ -57,12 +66,39 @@ export class CommandSender {
   private timer: NodeJS.Timeout | undefined;
   private reading = false;
   private disposed = false;
+  /** Restored for sessions that are not listed yet. */
+  private readonly unshown = new Set<SessionId>();
+  private restoredAt = 0;
 
   constructor(private readonly deps: CommandSenderDeps) {}
 
   dispose(): void {
     this.disposed = true;
     if (this.timer) { clearInterval(this.timer); }
+  }
+
+  /** How many are on their way: until then this process is needed. */
+  active(): number { return [...this.entries.values()].flat().filter((e) => e.state === 'sending').length; }
+
+  /** Brings back what was typed before Marcode was closed. Nothing of it is sent by itself: that was the user's moment, not this one. */
+  async restore(): Promise<void> {
+    const messages = (await this.deps.kept?.load() ?? []).filter((m) => this.now() - m.at < KEEP_MS);
+    for (const { pushedAt, mayHaveArrived, ...m } of messages) {
+      const unsure = mayHaveArrived || pushedAt !== undefined;
+      this.entries.set(m.sessionId, [...(this.entries.get(m.sessionId) ?? []), {
+        ...m, ...(pushedAt !== undefined ? { pushedAt } : {}), ...(unsure ? { mayHaveArrived: true as const } : {}), state: unsure ? 'unsure' : 'failed',
+        reason: unsure ? `Marcode was closed before it was confirmed. ${NO_ANSWER}` : 'Marcode was closed before it was sent.',
+      }]);
+      this.unshown.add(m.sessionId);
+    }
+    this.restoredAt = this.now();
+    if (messages.length > 0) { this.listen(); }
+  }
+
+  private keep(): void {
+    const messages = [...this.entries.values()].flat().flatMap(({ commandId, recordId, to, sessionId, body, at, pushedAt, mayHaveArrived }): KeptMessage[] => (body.kind === 'send'
+      ? [{ commandId, recordId, to, sessionId, body, at, ...(pushedAt !== undefined ? { pushedAt } : {}), ...(mayHaveArrived ? { mayHaveArrived } : {}) }] : []));
+    void this.deps.kept?.save(messages);
   }
 
   send(id: SessionId, body: SessionCommand): void {
@@ -75,7 +111,7 @@ export class CommandSender {
     if (unsure) { this.retry(id, unsure.commandId); return; }
     // A newer choice of the same thing replaces one that did not get through.
     const kept = body.kind === 'send' ? known : known.filter((e) => e.state === 'sending' || e.body.kind !== body.kind);
-    const entry: Entry = { commandId: newId(), recordId: newId(), to: remote.deviceId, sessionId: id, body, state: 'sending' };
+    const entry: Entry = { commandId: newId(), recordId: newId(), to: remote.deviceId, sessionId: id, body, at: this.now(), state: 'sending' };
     this.entries.set(id, [...kept, entry]);
     this.dispatch(entry);
   }
@@ -137,6 +173,7 @@ export class CommandSender {
     const payload: CommandPayload = { type: 'command', v: 1, commandId: entry.commandId, to: entry.to, sessionId: entry.sessionId, body: entry.body };
     entry.pushedAt = this.now();
     delete entry.replyFrom;
+    this.keep();
     const result = await this.deps.push({ recordId: entry.recordId, payload });
     entry.pushedAt = this.now();
     if (result.ok) { entry.mayHaveArrived = true; this.listen(); return; }
@@ -165,6 +202,7 @@ export class CommandSender {
 
   private publish(id: SessionId): void {
     if (this.disposed) { return; }
+    this.keep();
     this.deps.changed(id, (this.entries.get(id) ?? []).map((e) => ({
       id: e.commandId, kind: e.body.kind, ...(e.body.kind === 'send' ? { text: e.body.text } : {}),
       ...('requestId' in e.body ? { requestId: e.body.requestId } : {}), state: e.state, ...(e.waking ? { waking: true as const } : {}), ...(e.reason ? { reason: e.reason } : {}),
@@ -186,8 +224,10 @@ export class CommandSender {
     if (this.reading) { return; }
     this.reading = true;
     try {
+      for (const id of this.unshown) { if (this.deps.row(id)) { this.unshown.delete(id); this.publish(id); } }
+      if (this.now() - this.restoredAt > LISTED_MS) { this.unshown.clear(); }
       const waiting = this.waiting();
-      if (waiting.length === 0) { clearInterval(this.timer); this.timer = undefined; return; }
+      if (waiting.length === 0 && this.unshown.size === 0) { clearInterval(this.timer); this.timer = undefined; return; }
       const replies = await readReplies(this.deps.mirrorRoot);
       for (const entry of waiting) {
         // Only the device it was sent to can answer it.

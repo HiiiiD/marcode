@@ -37,6 +37,8 @@ export interface ListenerOptions {
 }
 
 const FAREWELL_MS = 5_000;
+/** Until a host that was just started can be seen. */
+const STARTING_MINUTES = 1;
 const CONFIRM_MS = 250;
 
 const machineDir = (home: string): string => path.join(home, 'machine');
@@ -112,11 +114,14 @@ async function serve(opts: ListenerOptions, stores: SyncStores, withMemory: bool
   });
   const publisher = new MachinePublisher({ home, state: stores.state });
   const finder = new WakeFinder({ home, mirrorRoot: stores.mirrorRoot, state: stores.state, ...(opts.graceMs !== undefined ? { graceMs: opts.graceMs } : {}) });
+  let lastWake = 0;
+  const minute = opts.idle?.minute ?? 60_000;
   const idle = new IdleStop({
     home, log: opts.log, sessions: () => stores.state.received().length,
-    busy: async () => await (opts.idle?.awake?.() ?? finder.anyAwake()) || await finder.anyWaiting(),
+    // What waits first: once its host has taken it up, that host is there to be seen. One just started is not yet.
+    busy: async () => await finder.anyWaiting() || Date.now() - lastWake < STARTING_MINUTES * minute || await (opts.idle?.awake?.() ?? finder.anyAwake()),
     hostIdleMinutes: async () => (await loadConfig(configPath(home))).config.daemon.idleMinutes,
-    announce: (stopped) => publisher.setStopped(stopped), caughtUp: (ms) => engine.caughtUp(ms), ...(opts.idle?.minute !== undefined ? { minute: opts.idle.minute } : {}),
+    announce: (stopped) => publisher.setStopped(stopped), caughtUp: (ms) => engine.caughtUp(ms), minute,
   });
   engine.start();
   publisher.start();
@@ -130,7 +135,8 @@ async function serve(opts: ListenerOptions, stores: SyncStores, withMemory: bool
       // The engine skips memory for good when it runs without a store, so it has to start again with one.
       if (!unreadable && config.memory.enabled !== withMemory) { return RESTART_EXIT_CODE; }
       if (await opts.programChanged().catch(() => false)) { return RESTART_EXIT_CODE; }
-      const wakes = await finder.find().catch((err: unknown) => { opts.log(`could not look for requests: ${errorText(err)}`); return []; });
+      const wakes = idle.leaving ? [] : await finder.find().catch((err: unknown) => { opts.log(`could not look for requests: ${errorText(err)}`); return []; });
+      if (wakes.length > 0) { lastWake = Date.now(); }
       await Promise.all(wakes.map((w) => opts.wake(w).then(
         () => { opts.log(`woke ${w.workspaceDir} for session ${w.sessionId}`); },
         (err: unknown) => { opts.log(`could not wake ${w.workspaceDir}: ${errorText(err)}`); },

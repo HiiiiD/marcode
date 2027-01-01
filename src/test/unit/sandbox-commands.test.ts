@@ -191,7 +191,7 @@ suite('marcode sandbox', function () {
     await fs.writeFile(program, '#!/bin/bash\necho "$@" > "$HOME/ran"; sleep 30; : "$HOME"\n', { mode: 0o755 });
     await saveRecord(r.home, { key: 'one', provider: 'boat', name: 'work', createdAt: Date.now(), id, root: '/somewhere', session: { id: 's1', workspace: 'w' }, stage: 'given' });
     await r.run('stop', 'work');
-    assert.deepStrictEqual(await r.run('start', 'work'), { code: 0, text: 'work runs again. It stops by itself once it has had nothing to do for a while.' });
+    assert.deepStrictEqual(await r.run('start', 'work'), { code: 0, text: 'work runs again. It turns itself off again once Marcode there has had nothing to do for 30 minutes; a shell in it does not count.' });
     const ran = () => fs.readFile(path.join(home, 'ran'), 'utf8').catch(() => '');
     for (let n = 0; n < 200 && !await ran(); n++) { await new Promise((d) => setTimeout(d, 20)); }
     assert.deepStrictEqual([await ran(), r.local.boxes[0].state], ['machine serve\n', 'running']);

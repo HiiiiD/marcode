@@ -17,6 +17,7 @@ import { SandboxMachines, type SandboxMachinesDeps } from '../sandbox/sandbox-ma
 import { checkoutsFor } from './checkouts';
 import { CommandExecutor } from './command-executor';
 import { CommandSender } from './command-sender';
+import { OutgoingFile } from './outgoing-file';
 import { HandedOff } from './handed-off';
 import { HandoffService } from './handoff-service';
 import { MoveHolds } from './move-holds';
@@ -117,7 +118,7 @@ export function wireMoves(deps: {
   manager.setMoveService(moves);
   const sender = new CommandSender({
     mirrorRoot: stores.mirrorRoot, row: (id) => manager.remoteRow(id), changed: (id, outgoing) => { manager.setOutgoing(id, outgoing); },
-    push, wake: (deviceId) => sandboxes.waker.wake(deviceId),
+    push, kept: new OutgoingFile(path.join(deps.workspace, 'outgoing.json')), wake: (deviceId) => sandboxes.waker.wake(deviceId),
   });
   manager.setRemoteCommands(sender);
   const executor = new CommandExecutor({
@@ -133,9 +134,9 @@ export function wireMoves(deps: {
   return {
     resume: async () => {
       void Promise.all(deps.roots().map((root) => pruneKept(root))).catch(() => { /* the next start tries again */ });
-      await holds.resume(); moves.start(); handoffs.start(); sandboxes.start();
+      await holds.resume(); moves.start(); handoffs.start(); sandboxes.start(); await sender.restore();
     },
-    active: () => responder.active() + moves.active() + handoffs.active(),
+    active: () => responder.active() + moves.active() + handoffs.active() + sender.active(),
     dispose: async () => { handoffs.dispose(); await sandboxes.dispose(); sender.dispose(); responder.dispose(); await executor.dispose(); await moves.dispose(); },
   };
 }

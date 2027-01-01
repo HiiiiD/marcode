@@ -263,6 +263,8 @@ export interface SessionState {
   remote?: {
     deviceId: string; deviceName: string; online: boolean; lastSeenAt: number; relCwd: string;
     branch?: string; gap?: true; newerFormat?: true; reach?: RemoteReach;
+    /** With `reach: 'stopped'`: a sandbox that went away without saying that it stops. */
+    lost?: true;
     /** Handed off from this window, so it keeps its place and pane here and says when it finished. */
     handedOff?: true;
   };
@@ -1171,6 +1173,8 @@ export interface MovePanel {
   sandbox?: true;
   /** It is in a sandbox that is not running and is started first. */
   stopped?: true;
+  /** Starting that one just failed. `takeOver`: going on here without it is possible. */
+  startFailed?: { reason: string; takeOver?: true };
 }
 
 /** Where a session could be handed to and what would travel: the dialog's whole state, answered by the host. */

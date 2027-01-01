@@ -4,7 +4,7 @@ import { answerInside, isInsideVerb } from '../host/sandbox/inside';
 import { retireDevice } from '../host/sandbox/retire-device';
 import { marcodeHome } from '../host/workspace-dir';
 import { checkProvider } from '../sandbox/check-provider';
-import { type BoatConfig, isPassedLogin, isSandboxName, PASSED_LOGINS } from '../sandbox/config';
+import { type BoatConfig, IDLE_MINUTES, type SandboxConfig, isPassedLogin, isSandboxName, PASSED_LOGINS } from '../sandbox/config';
 import type { SandboxRecord } from '../sandbox/records';
 import { type ListedSandbox, Sandboxes } from '../sandbox/sandboxes';
 import { patchSecrets, readSecrets } from '../sandbox/secrets';
@@ -37,14 +37,14 @@ const realIo = (): SandboxIo => ({
 const isAlive = (pid: number): boolean => { try { process.kill(pid, 0); return true; } catch (err) { return (err as NodeJS.ErrnoException).code === 'EPERM'; } };
 const errorText = (err: unknown): string => (err instanceof Error ? err.message : String(err));
 
-async function sandboxesOf(io: SandboxIo): Promise<{ sandboxes: Sandboxes; names: string[] }> {
+async function sandboxesOf(io: SandboxIo): Promise<{ sandboxes: Sandboxes; names: string[]; config: Record<string, SandboxConfig> }> {
   const { config, unreadable } = await loadConfig(configPath(io.home));
   if (unreadable) { throw new Error(`${configPath(io.home)} cannot be read.`); }
   const sandboxes: Sandboxes = new Sandboxes({
     home: io.home, config: config.sandboxes, ...(io.open ? { open: io.open } : {}),
     retire: async (record) => retireDevice(io.home, record, await sandboxes.records()),
   });
-  return { sandboxes, names: Object.keys(config.sandboxes) };
+  return { sandboxes, names: Object.keys(config.sandboxes), config: config.sandboxes };
 }
 
 async function add({ name = 'boat', environment }: SandboxCommand, io: SandboxIo): Promise<number> {
@@ -143,7 +143,7 @@ export async function runSandboxCommand(cmd: AnyCommand, io: SandboxIo = realIo(
     if (cmd.action === 'add') { return await add(cmd, io); }
     if (cmd.action === 'test') { return await test(cmd, io); }
     if (cmd.action === 'list') { return await list(io); }
-    const { sandboxes } = await sandboxesOf(io);
+    const { sandboxes, config } = await sandboxesOf(io);
     const record = await sandboxes.find(cmd.name ?? '');
     if (cmd.action === 'stop') {
       await sandboxes.stop(record);
@@ -152,7 +152,7 @@ export async function runSandboxCommand(cmd: AnyCommand, io: SandboxIo = realIo(
     }
     if (cmd.action === 'start') {
       await sandboxes.start(record, boot);
-      io.out(`${record.name} runs again. It stops by itself once it has had nothing to do for a while.`);
+      io.out(`${record.name} runs again.${record.root ? ` It turns itself off again once Marcode there has had nothing to do for ${config[record.provider]?.idleMinutes ?? IDLE_MINUTES} minutes; a shell in it does not count.` : ''}`);
       return 0;
     }
     if (!cmd.yes) {

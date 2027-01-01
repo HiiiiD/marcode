@@ -56,9 +56,9 @@ export function MoveDialog({ id, move, sessions, post, onClose, finalFocus }: {
     if (kind && parked) { focusTarget()?.focus(); }
   }, [kind, actionDisabled]);
 
-  const act = () => {
+  const act = (instead = false) => {
     if (!panel || !view || view.action.kind === 'close') { onClose(); return; }
-    const msg = moveMessage(panel, choice);
+    const msg = moveMessage(panel, choice, instead);
     if (msg) { post(msg); }
   };
 
@@ -119,12 +119,13 @@ export function MoveDialog({ id, move, sessions, post, onClose, finalFocus }: {
           {view && view.action.kind !== 'close' && (
             <Button ref={closeRef} variant="outline" size="sm" onClick={onClose}>{moving ? 'Hide' : 'Close'}</Button>
           )}
+          {view?.instead && <Button variant="destructive" size="sm" disabled={view.action.disabled} onClick={() => act(true)}>{view.instead}</Button>}
           <Button
             ref={actionRef}
             size="sm"
             variant={view?.action.kind === 'take-over' && !moving ? 'destructive' : 'default'}
             disabled={view?.action.disabled ?? true}
-            onClick={act}
+            onClick={() => act()}
           >
             {view?.action.label ?? (back ? 'Move back' : 'Move here')}
           </Button>

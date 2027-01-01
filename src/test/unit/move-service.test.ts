@@ -141,19 +141,34 @@ suite('MoveService', function () {
     const panel = await w.service.panel('mv1');
     assert.deepStrictEqual([panel.mode, panel.stopped, w.service.canTakeOver('mv1')], ['move', true, false]);
     let asked: boolean | undefined;
-    w.hooks.wake = async () => { asked = w.state.outboxSize() > 0; };
+    w.hooks.wake = async () => { asked ??= w.state.outboxSize() > 0; };
     const seen = run((on) => w.service.moveHere('mv1', { root: w.root }, { cancelTurn: false }, on));
     await w.answer({ ok: true, lastRev: 1 });
     assert.deepStrictEqual((await seen).map((s) => (s.state === 'waiting' ? s.step : s.state)), ['wake', 'reply', 'transcript', 'thread', 'claim', 'done']);
     assert.strictEqual(asked, false);
   });
 
-  test('when that sandbox cannot be started the reason is said, and it can be taken over', async () => {
+  test('when that sandbox cannot be started the reason is said, and taking over is offered beside trying again', async () => {
     const w = await world({ online: false, wakeable: true, lastSeenAt: Date.now() - 60 * 60_000 });
-    w.hooks.wake = async () => { w.hooks.wakeFailed = true; throw new Error('Boat: no credit left.'); };
+    w.hooks.wake = async () => { w.hooks.wakeFailed = 'Boat: no credit left.'; throw new Error('Boat: no credit left.'); };
     const seen = await run((on) => w.service.moveHere('mv1', { root: w.root }, { cancelTurn: false }, on));
     assert.deepStrictEqual(seen.at(-1), { state: 'failed', reason: 'Boat: no credit left.' });
     assert.deepStrictEqual([w.state.outboxSize(), w.state.arrivals(w.ws)], [0, []]);
-    assert.strictEqual((await w.service.panel('mv1')).mode, 'take-over');
+    const panel = await w.service.panel('mv1');
+    assert.deepStrictEqual([panel.mode, panel.startFailed], ['move', { reason: 'Boat: no credit left.', takeOver: true }]);
+  });
+
+  test('one that turned itself off just as it was asked is started again, and answers then', async () => {
+    const w = await world({ wakeable: true });
+    let woken = 0;
+    w.hooks.wake = async () => { woken++; await w.mirror.setDevices([{ deviceId: w.a.deviceId, name: 'PC-desk', online: true, lastSeenAt: Date.now() }]); await w.mirror.flush(); await w.manager.syncRoster(); };
+    const seen = run((on) => w.service.moveHere('mv1', { root: w.root }, { cancelTurn: false }, on));
+    while (w.state.outboxSize() === 0) { await new Promise((r) => setTimeout(r, 5)); }
+    await w.mirror.setDevices([{ deviceId: w.a.deviceId, name: 'PC-desk', online: false, lastSeenAt: Date.now() }]);
+    await w.mirror.flush();
+    await w.manager.syncRoster();
+    while (woken === 0) { await new Promise((r) => setTimeout(r, 5)); }
+    await w.answer({ ok: true, lastRev: 1 });
+    assert.strictEqual((await seen).at(-1)?.state, 'done');
   });
 });

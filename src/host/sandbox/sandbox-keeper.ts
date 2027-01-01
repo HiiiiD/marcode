@@ -4,6 +4,7 @@ import type { SandboxConfig } from '../../sandbox/config';
 import type { SandboxRecord } from '../../sandbox/records';
 import type { Sandboxes } from '../../sandbox/sandboxes';
 import type { CameBack } from '../sync/arrivals';
+import { boot } from './boot';
 import { HostBeats } from './host-beats';
 import { InSandbox } from './set-up';
 
@@ -171,7 +172,7 @@ export class SandboxKeeper {
       label = provider.label;
       if (!record.id || !record.root) { throw new Error('it was never fully set up'); }
       // It may have turned itself off since, when this is finished after a restart.
-      await provider.start(record.id);
+      await all.start(record, boot);
       const box = new InSandbox({ provider, id: record.id, ...(this.deps.pollMs !== undefined ? { retryMs: this.deps.pollMs } : {}) });
       const { what, branches } = await box.ask('leftovers', { root: record.root, sessionId, ...(code ? { returned: code } : {}) }, 300);
       left = what;

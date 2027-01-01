@@ -44,7 +44,9 @@ export class SandboxMachines implements MachineSource {
 
   constructor(private readonly deps: SandboxMachinesDeps) {
     const open = () => this.sandboxes();
-    this.waker = new SandboxWaker({ home: deps.home, mirrorRoot: deps.mirrorRoot, open, ...(deps.pollMs !== undefined ? { pollMs: deps.pollMs } : {}) });
+    this.waker = new SandboxWaker({ home: deps.home, mirrorRoot: deps.mirrorRoot, open, warn: deps.warn,
+      unreachable: async () => { const server = await deps.server(); return !server ? 'This device left sync.' : server.canRestrict.ok ? undefined : 'The sync server cannot be reached, so nothing was started.'; },
+      ...(deps.pollMs !== undefined ? { pollMs: deps.pollMs } : {}) });
     this.keeper = new SandboxKeeper({ ...deps, round: () => this.waker.refresh() }, open);
   }
 
