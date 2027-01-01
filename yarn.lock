@@ -5,12 +5,16 @@ __metadata:
   version: 10
   cacheKey: 10c0
 
-"@agentclientprotocol/sdk@npm:^1.9.0":
-  version: 1.9.0
-  resolution: "@agentclientprotocol/sdk@npm:1.9.0"
+"@agentclientprotocol/sdk@npm:^2.16.1":
+  version: 2.16.1
+  resolution: "@agentclientprotocol/sdk@npm:2.16.1"
   peerDependencies:
-    zod: ^3.25.0 || ^4.0.0
-  checksum: 10c0/7bf82f5191156b92b38116c0cbed646429f84d0a3eb386f95ebedd56f1f7a6254b13c1852830ad6fcc1d563c6653060e2fdc9e213c1ebfe49c04cd90c5891067
+    "@modelcontextprotocol/server": ^2.4.0
+    zod: ^3.25.76 || ^4.0.0
+  peerDependenciesMeta:
+    "@modelcontextprotocol/server":
+      optional: true
+  checksum: 10c0/b4ac8ff2c9019325c6aef1e98d23447d2cc23aa80f6958a90f4800002ae4ec0506fffc20ee390b5163aa40a9f2dd3df0e70cae6ea1e91f37d049dfa7753d2aa6
   languageName: node
   linkType: hard
 
@@ -4288,7 +4292,7 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "mar-code@workspace:."
   dependencies:
-    "@agentclientprotocol/sdk": "npm:^1.9.0"
+    "@agentclientprotocol/sdk": "npm:^2.16.1"
     "@anthropic-ai/claude-agent-sdk": "npm:0.3.358"
     "@anthropic-ai/sdk": "npm:1.25.0"
     "@base-ui/react": "npm:^1.10.0"
