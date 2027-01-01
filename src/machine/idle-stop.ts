@@ -26,6 +26,8 @@ export interface IdleStopDeps {
 const ARRIVAL_MINUTES = 30;
 /** A machine still running this long after it was told to stop will not. */
 const STILL_HERE_MINUTES = 5;
+/** Started after it was told to stop, it was off and back too fast to notice, or is not off yet. By then it is the first. */
+const STARTED_MINUTES = 1;
 const AGAIN_MINUTES = 30;
 const RETRY_MINUTES = 1;
 /** Without the sync server nobody can use it, and what it has not sent is kept on its disk. */
@@ -40,6 +42,9 @@ const runScript = (script: string): Promise<void> => new Promise((resolve, rejec
   child.on('close', (code) => { if (code === 0) { resolve(); } else { reject(new Error(`exit ${code ?? 'none, it took too long'}`)); } });
 });
 
+/** `told`: its provider took the order. `wanted`: somebody started this machine since. */
+interface Stopping { since: number; failed: boolean; told?: true; wanted?: true }
+
 /** Turns a sandbox off once it has had nothing to do for a while. Nobody else can: no computer of the user's may be on. */
 export class IdleStop {
   private quietSince: number;
@@ -48,7 +53,7 @@ export class IdleStop {
   private ran = false;
   private unheardSince: number | undefined;
   /** `failed`: nothing in here can stop it. It goes on saying that it is stopped, and a computer of the user's does it. */
-  private stopping: { since: number; failed: boolean } | undefined;
+  private stopping: Stopping | undefined;
   private woken: number | undefined;
   private running = false;
   private saidStopped = false;
@@ -97,22 +102,25 @@ export class IdleStop {
 
   private stop(): void {
     this.deps.log('nothing to do; stopping this machine');
-    const stopping: { since: number; failed: boolean } = { since: this.now(), failed: false };
+    const stopping: Stopping = { since: this.now(), failed: false };
     this.stopping = stopping;
     void (async () => {
       const script = this.file('stop.sh');
       if (!await fs.stat(script).then(() => true, () => false)) { throw new Error('there is no way to do it from in here'); }
       await (this.deps.stop ?? runScript)(script);
+      stopping.told = true;
     })().catch((err: unknown) => { stopping.failed = true; this.deps.log(`could not stop: ${String(err)}`); });
   }
 
-  private async stillHere(stopping: { since: number; failed: boolean }): Promise<void> {
+  private async stillHere(stopping: Stopping): Promise<void> {
     if (this.now() - this.lastLook > WAS_OFF_MS) { await this.stay(false); return; }
     const since = this.now() - stopping.since;
     if (!stopping.failed && since > this.minutes(STILL_HERE_MINUTES)) { stopping.failed = true; this.deps.log('told to stop, and still here'); }
+    if (await this.wanted()) { stopping.wanted = true; }
+    if (stopping.wanted && (stopping.failed || (stopping.told && since > this.minutes(STARTED_MINUTES)))) { await this.stay(false); return; }
     // While it may still go off, saying that it is there would bring work that is then cut off.
     if (!stopping.failed) { return; }
-    if (await this.wanted()) { await this.stay(false); } else if (since > this.minutes(AGAIN_MINUTES)) { this.stop(); }
+    if (since > this.minutes(AGAIN_MINUTES)) { this.stop(); }
   }
 
   /** Somebody started this machine, or meant to, since the last look. */

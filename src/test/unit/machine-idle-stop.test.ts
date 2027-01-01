@@ -43,6 +43,22 @@ suite('IdleStop', () => {
     assert.deepStrictEqual(await r.through(30.2, 33), [], 'it is on its way down');
   });
 
+  test('off and back on too fast to notice, it stays for who started it', async () => {
+    const r = await rig();
+    await r.at(0);
+    await r.at(30);
+    await r.wake();
+    assert.deepStrictEqual(await r.through(30.2, 30.8), [], 'it may still go off');
+    assert.deepStrictEqual([await r.at(31.2), r.idle.leaving], [['says awake'], false]);
+
+    const slow = await rig();
+    slow.w.stop = () => new Promise(() => {});
+    await slow.at(0);
+    await slow.at(30);
+    await slow.wake();
+    assert.deepStrictEqual(await slow.through(30.2, 34), [], 'its provider is still being asked');
+  });
+
   test('work starts the time over, and then its host was open for five minutes of it', async () => {
     const r = await rig();
     r.w.busy = true;
