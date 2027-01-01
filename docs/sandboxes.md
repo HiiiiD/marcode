@@ -83,13 +83,13 @@ Keys and logins are in `~/.marcode/sandboxes/credentials.json` (mode 0600), neve
 
 ## What a provider must do
 
-Seven operations, and it knows nothing about sessions, git or agents. `marcode sandbox test` checks these rules, except for the logins and how long a stopped machine keeps its files.
+Eight operations, and it knows nothing about sessions, git or agents. `marcode sandbox test` checks these rules, except for the logins and how long a stopped machine keeps its files.
 
 | Operation | Rule |
 |---|---|
 | `describe` | Says whose account it is, which of the logins `claude`, `codex` and `github` its machines can bring, and, if there is one, the command that stops a machine from inside |
 | `create` | Makes a machine for a key. The same key again returns the same machine, never a second one. Says apart when it was refused and nothing was made |
-| `find` | The machine made for a key, or none. Never makes one |
+| `find` | The machine made for a key, or none. Never makes one. The key has to be put on the machine by the very request that makes it, as its name, label or tag: a list written afterwards misses the one that was being made when something broke |
 | `run` | Runs a shell command with the given input, and returns output, errors and exit code apart. Waits for a machine that is starting |
 | `status` | `starting`, `running`, `stopped` or `gone`, and when a stopped one loses its files |
 | `start`, `stop` | Files survive, running programs need not. Both are fine when already done. `stop` ends when the machine is stopped, and fails if it is not |
@@ -101,39 +101,43 @@ There are two ways to add one: a program of your own, as below, or a built-in pr
 
 ## Your own provider
 
-Any program can make the machines: a script around your cloud's CLI, a virtual machine on a server at home, Docker. Name it in `~/.marcode/config.json`, with whole paths:
+Any program can make the machines: a script around your cloud's CLI, a virtual machine on a server at home, Docker. Name it in `~/.marcode/config.json`, with whole paths, since Marcode may not have the `PATH` of your shell:
 
 ```json
-{ "sandboxes": { "my-vms": { "type": "command", "command": ["python3", "/Users/me/my-vms.py"], "label": "My VMs" } } }
+{ "sandboxes": { "my-vms": { "type": "command", "command": ["/usr/bin/python3", "/Users/me/my-vms.py"], "label": "My VMs" } } }
 ```
 
 `label` is the name Marcode shows; the other [settings](#the-settings) count here too. Then run `marcode sandbox test my-vms`: it checks the rules above on a real machine, deletes it, and says which rule was broken.
 
-Marcode runs the program once per operation, without a shell, with the operation as the last argument. It writes one JSON object to its standard input and reads one from its standard output. **Exit code 0 means it worked.** With any other, what the program wrote to standard error is shown to you as the reason.
+On Windows put the interpreter of a script in front (`py`, `cmd /c`, `powershell -File`). Marcode runs the program once per operation, in your home directory, without a shell, with the operation as the last argument. It writes one JSON object to its standard input and reads one from its standard output. **Exit code 0 means it worked.** With any other, what the program wrote to standard error is shown to you as the reason.
 
 | Operation | Gets | Answers |
 |---|---|---|
 | `describe` | `{}` | `{ "version": 1, "account": "…", "logins": ["claude", "github"], "stopSelf": "sudo poweroff" }` |
-| `create` | `{ "key": "…", "name": "…" }` | `{ "id": "…" }`, or `{ "refused": "why" }` when it is certain that nothing was made |
+| `create` | `{ "key": "…", "name": "…" }` | `{ "id": "…" }`, which is a text, or `{ "refused": "why" }` when it is certain that nothing was made |
 | `find` | `{ "key": "…", "name": "…" }` | `{ "id": "…" }`, or `{ "id": null }` when there is none |
 | `run` | `{ "id": "…", "command": "…", "stdin": "…", "timeoutSeconds": 600 }` | `{ "exitCode": 0, "stdout": "…", "stderr": "…" }`. A command that fails is an answer, not a failure of the program |
 | `status` | `{ "id": "…" }` | `{ "state": "stopped", "expiresAt": "2027-01-31T12:00:00Z" }`; `expiresAt` only when its files will be deleted |
 | `start`, `stop`, `delete` | `{ "id": "…" }` | `{}` or nothing |
 
 - **`version`** is the version of these rules. A later Marcode that changes them says so instead of guessing.
-- **`account`** is one text for all computers that can manage the same machines, and a different one for any other: a cloud account's id, for example. Two computers with the same text and a `command` provider show and delete each other's sandboxes.
+- **`account`** is one text for all computers that can manage the same machines, and a different one for any other: your program's own name and the cloud account's id, for example `my-vms:1234`. Two computers with the same text and a `command` provider show and delete each other's sandboxes.
 - **`logins`** are the ones the machines already have. Leave it out when there are none, and pass them along with `marcode sandbox secret my-vms CLAUDE_CODE_OAUTH_TOKEN`.
-- **`stopSelf`** is a shell command that stops the machine from inside it. Without one a sandbox with nothing to do waits for one of your computers to stop it.
+- **`stopSelf`** is a shell command that stops the machine from inside it. Have one if you can. Without it a sandbox with nothing to do waits for one of your computers to stop it, and one whose Marcode broke runs until you stop it in the Sync dialog.
 - **When the program cannot tell, it must fail.** A `find` that answers `null`, or a `status` that answers `gone`, makes Marcode forget a machine that may still cost money.
+- **`run` is called right after `create`**, so it waits until the machine is ready for it. When `timeoutSeconds` are over it ends the command in the machine, and fails.
+- **`stop` and `delete` end when it is done**, not when the cloud took the request. Marcode asks for the `status` after a `delete`, and keeps the machine on its list unless that is `gone`.
+- Pass input and output on as bytes, not as text: a changed line end breaks a login.
+- What the program leaves running, such as a virtual machine, needs its output sent elsewhere and a session of its own (`setsid`, `nohup`).
 - `command` in `run` is for `bash`, and can hold anything: pass it on as one argument, never pasted into another command line. `stdin` can hold logins: do not log it.
 - `create`, `start`, `stop` and `delete` may take ten minutes, `run` its `timeoutSeconds` and one minute more, the others one minute. After that the program is ended.
 
-[`examples/docker-sandbox`](../examples/docker-sandbox) is a complete one in 90 lines of Python. It makes Docker containers on your own computer, which keeps an agent away from your files but stops with your computer:
+[`examples/docker-sandbox`](../examples/docker-sandbox) is a complete one in a page of Python. It makes Docker containers on your own computer, which keeps an agent away from your files but stops with your computer:
 
 ```
 docker build -t marcode-sandbox examples/docker-sandbox
 ```
 
 ```json
-{ "sandboxes": { "docker": { "type": "command", "command": ["python3", "/path/to/examples/docker-sandbox/docker-sandbox.py"], "label": "Docker" } } }
+{ "sandboxes": { "docker": { "type": "command", "command": ["/usr/bin/python3", "/path/to/examples/docker-sandbox/docker-sandbox.py"], "label": "Docker" } } }
 ```

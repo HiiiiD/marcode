@@ -98,7 +98,7 @@ async function test({ name }: SandboxCommand, io: SandboxIo): Promise<number> {
   const { sandboxes, names } = await sandboxesOf(io);
   const chosen = name ?? (names.length === 1 ? names[0] : undefined);
   if (!chosen) {
-    io.err(names.length === 0 ? 'No sandbox provider is set up. Start with `marcode sandbox add boat`.' : `Which one? ${names.join(', ')}`);
+    io.err(names.length === 0 ? 'No sandbox provider is set up. Start with `marcode sandbox add boat`, or name a program of your own in config.json (docs/sandboxes.md).' : `Which one? ${names.join(', ')}`);
     return 2;
   }
   const provider = await sandboxes.provider(chosen);

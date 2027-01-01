@@ -67,12 +67,12 @@ suite('marcode sandbox', function () {
     const r = await rig();
     const { code, text } = await r.run('test');
     assert.strictEqual(code, 0, text);
-    assert.deepStrictEqual([text.split('\n').filter((l) => l.startsWith('  ok')).length, /BROKEN/.test(text)], [12, false]);
+    assert.deepStrictEqual([text.split('\n').filter((l) => l.startsWith('  ok')).length, /BROKEN/.test(text)], [13, false]);
     assert.deepStrictEqual([r.local.boxes, await readRecords(r.home)], [[], []]);
   });
 
   linuxLike('test names the broken rule, stops there and cleans up', async () => {
-    for (const [rule, says] of [['sudo', /BROKEN .*may use sudo/], ['files', /BROKEN .*brings it back with its files/]] as const) {
+    for (const [rule, says] of [['sudo', /BROKEN .*may use sudo/], ['files', /BROKEN .*brings it back with its files/], ['find', /BROKEN .*found again by its key/], ['text', /BROKEN .*gets its input/]] as const) {
       const r = await rig();
       r.local.broken.add(rule);
       const { code, text } = await r.run('test', 'boat');
@@ -92,6 +92,13 @@ suite('marcode sandbox', function () {
     assert.strictEqual(r.local.boxes[0].state, 'stopped');
     assert.deepStrictEqual([(await r.run('delete', 'box1')).code, r.local.boxes.length], [2, 1], 'not without --yes');
     assert.deepStrictEqual([(await r.run('delete', 'marcode-test', '--yes')).code, r.local.boxes.length, (await r.run('list')).text], [0, 0, 'This PC has made no sandboxes.']);
+  });
+
+  linuxLike('one that says it deleted a machine which is still there is not believed', async () => {
+    const r = await rig();
+    r.local.broken.add('late');
+    const { code, text } = await r.run('test');
+    assert.deepStrictEqual([code, /BROKEN .*delete deletes it/.test(text), /still be there/.test(text), (await readRecords(r.home)).length], [1, true, true, 1], text);
   });
 
   test('a create that never answered is still found by its key', async () => {
@@ -115,6 +122,8 @@ suite('marcode sandbox', function () {
     const [record] = await readRecords(r.home);
     assert.match((await r.run('stop', record.key)).text, /does not show/);
     assert.match((await r.run('list')).text, /asked for, not seen yet/);
+    await saveRecord(r.home, { ...record, createdAt: Date.now() - 12 * 60_000 });
+    assert.strictEqual((await r.run('delete', record.key, '--yes')).code, 1, 'a create may take ten minutes before it is given up');
     await saveRecord(r.home, { ...record, createdAt: Date.now() - 60 * 60_000 });
     assert.strictEqual((await r.run('delete', record.key, '--yes')).code, 0);
     assert.deepStrictEqual(await readRecords(r.home), []);
@@ -207,7 +216,7 @@ suite('marcode sandbox', function () {
 
   test('what is not there gets an answer, not a stack trace', async () => {
     const none = await rig({});
-    assert.deepStrictEqual(await none.run('test'), { code: 2, text: '! No sandbox provider is set up. Start with `marcode sandbox add boat`.' });
+    assert.deepStrictEqual(await none.run('test'), { code: 2, text: '! No sandbox provider is set up. Start with `marcode sandbox add boat`, or name a program of your own in config.json (docs/sandboxes.md).' });
     assert.deepStrictEqual(await none.run('stop', 'x'), { code: 1, text: '! No sandbox of this PC is called "x".' });
     assert.deepStrictEqual(await none.run('test', 'constructor'), { code: 1, text: '! No sandbox provider called "constructor" is set up on this PC.' });
   });

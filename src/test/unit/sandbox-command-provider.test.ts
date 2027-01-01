@@ -64,6 +64,35 @@ suite('CommandProvider', () => {
     await assert.rejects(new CommandProvider('v', { type: 'command', command: ['/no/such/program'] }).stop('m1'), /there is no program "\/no\/such\/program"/);
   });
 
+  test('what a program leaves running does not hold up its answer, and lives on', async () => {
+    const dir = await tmpDir('mar-cmd-');
+    const pid = path.join(dir, 'pid');
+    const script = `const c = require('child_process').spawn(process.execPath, ['-e', 'setTimeout(() => {}, 20000)'], { stdio: 'inherit' }); require('fs').writeFileSync(${JSON.stringify(pid)}, String(c.pid)); console.log('{"id":"m1"}'); process.exit(0);`;
+    const started = Date.now();
+    assert.deepStrictEqual(await new CommandProvider('v', { type: 'command', command: [process.execPath, '-e', script] }).create({ key: 'k', name: 'n' }), { id: 'm1' });
+    assert.strictEqual(Date.now() - started < 10_000, true);
+    const left = Number(await fs.readFile(pid, 'utf8'));
+    assert.doesNotThrow(() => process.kill(left, 0));
+    process.kill(left, 'SIGKILL');
+  });
+
+  test('a login it got never comes back in an error', async () => {
+    const secret = "GITHUB_TOKEN='ghp_verysecret'";
+    for (const answer of [`debug ${secret}`, { fail: `could not run: ${secret}` }, { fail: `got ${JSON.stringify({ stdin: secret })}` }]) {
+      const err = await (await rig({ run: answer })).provider.run('m1', { command: 'c', stdin: secret }).then(() => undefined, (e: Error) => e);
+      assert.strictEqual(err !== undefined && !err.message.includes('ghp_verysecret'), true, err?.message);
+    }
+  });
+
+  test('an id may be a number, and a byte order mark is no harm', async () => {
+    assert.deepStrictEqual(await (await rig({ create: { id: 123 } })).provider.create({ key: 'k', name: 'n' }), { id: '123' });
+    assert.deepStrictEqual(await (await rig({ find: '\uFEFF{"id":"m1"}' })).provider.find({ key: 'k', name: 'n' }), { id: 'm1' });
+  });
+
+  test('a stopSelf that is no command is refused', async () => {
+    await assert.rejects((await rig({ describe: { version: 1, account: 'me', stopSelf: ['poweroff'] } })).provider.describe(), /stopSelf/);
+  });
+
   test('its settings', () => {
     const warnings: string[] = [];
     assert.deepStrictEqual(parseSandboxes({ vms: { type: 'command', command: ['python3', '/x.py'], label: 'My VMs', reachesServer: true }, bad: { type: 'command', command: 'python3 x.py' } }, warnings),

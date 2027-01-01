@@ -15,6 +15,13 @@ const STATES: readonly string[] = ['starting', 'running', 'stopped', 'gone'] sat
 type Answer = Record<string, unknown>;
 const isObject = (v: unknown): v is Answer => typeof v === 'object' && v !== null && !Array.isArray(v);
 const text = (v: unknown): v is string => typeof v === 'string' && v !== '';
+/** An id, which some clouds have as a number. */
+const idIn = (v: unknown): string | undefined => (text(v) ? v : Number.isSafeInteger(v) ? String(v) : undefined);
+/** `text` without any longer word of `secret`, however it was quoted. */
+function without(said: string, secret: string): string {
+  const words = [...new Set(secret.split(/[\s'"=\\]+/))].filter((w) => w.length >= 6).sort((a, b) => b.length - a.length);
+  return words.reduce((all, w) => all.replaceAll(w, '•••'), said);
+}
 
 /** Machines made by a program of the user's: one call, one JSON in, one JSON out. */
 export class CommandProvider implements SandboxProvider {
@@ -24,14 +31,14 @@ export class CommandProvider implements SandboxProvider {
 
   private wrong(operation: string, what: string): Error { return new Error(`${this.label}: its program answered \`${operation}\` with ${what}.`); }
 
-  private async ask(operation: string, request: object, timeoutMs: number): Promise<Answer> {
+  private async ask(operation: string, request: object, timeoutMs: number, secret = ''): Promise<Answer> {
     const out = await this.call(this.config.command, operation, JSON.stringify(request), timeoutMs).catch((err: unknown) => {
-      throw new Error(`${this.label}: ${err instanceof Error ? err.message : String(err)}`);
+      throw new Error(`${this.label}: ${without(err instanceof Error ? err.message : String(err), secret)}`);
     });
     if (out.trim() === '') { return {}; }
     let answer: unknown;
-    try { answer = JSON.parse(out); } catch { /* said below */ }
-    if (!isObject(answer)) { throw this.wrong(operation, `something other than one JSON object: ${out.trim().slice(0, 200)}`); }
+    try { answer = JSON.parse(out.trim()); } catch { /* said below */ }
+    if (!isObject(answer)) { throw this.wrong(operation, `something other than one JSON object${operation === 'run' ? '' : `: ${out.trim().slice(0, 200)}`}`); }
     return answer;
   }
 
@@ -40,26 +47,29 @@ export class CommandProvider implements SandboxProvider {
     if (version !== COMMAND_RULES_VERSION) { throw this.wrong('describe', `version ${JSON.stringify(version) ?? 'missing'}, and this Marcode knows version ${COMMAND_RULES_VERSION}`); }
     if (!text(account)) { throw this.wrong('describe', 'no account'); }
     if (!Array.isArray(logins) || !logins.every((l) => LOGINS.includes(l as string))) { throw this.wrong('describe', `logins other than ${LOGINS.join(', ')}`); }
+    if (stopSelf !== undefined && stopSelf !== null && !text(stopSelf)) { throw this.wrong('describe', 'a stopSelf that is not a command'); }
     return { account, logins: logins as SandboxLogin[], ...(text(stopSelf) ? { stopSelf } : {}) };
   }
 
   async create({ key, name }: { key: string; name: string }): Promise<{ id: string }> {
-    const { id, refused } = await this.ask('create', { key, name }, SLOW_MS);
+    const { id: answered, refused } = await this.ask('create', { key, name }, SLOW_MS);
     if (text(refused)) { throw new SandboxRefused(`${this.label}: ${refused}`); }
-    if (!text(id)) { throw this.wrong('create', 'no id'); }
+    const id = idIn(answered);
+    if (id === undefined) { throw this.wrong('create', 'no id'); }
     return { id };
   }
 
   async find({ key, name }: { key: string; name: string }): Promise<{ id: string } | undefined> {
-    const { id } = await this.ask('find', { key, name }, QUICK_MS);
-    if (id === null) { return undefined; }
+    const { id: answered } = await this.ask('find', { key, name }, QUICK_MS);
+    if (answered === null) { return undefined; }
+    const id = idIn(answered);
     // An empty answer must not read as "there is none": the machine would be forgotten.
-    if (!text(id)) { throw this.wrong('find', 'neither an id nor null'); }
+    if (id === undefined) { throw this.wrong('find', 'neither an id nor null'); }
     return { id };
   }
 
   async run(id: string, { command, stdin = '', timeoutSeconds = RUN_SECONDS }: RunRequest): Promise<RunResult> {
-    const { exitCode, stdout = '', stderr = '' } = await this.ask('run', { id, command, stdin, timeoutSeconds }, timeoutSeconds * 1000 + QUICK_MS);
+    const { exitCode, stdout = '', stderr = '' } = await this.ask('run', { id, command, stdin, timeoutSeconds }, timeoutSeconds * 1000 + QUICK_MS, stdin);
     if (!Number.isInteger(exitCode) || typeof stdout !== 'string' || typeof stderr !== 'string') { throw this.wrong('run', 'no exitCode, or an output that is not text'); }
     return { exitCode: exitCode as number, stdout, stderr };
   }
