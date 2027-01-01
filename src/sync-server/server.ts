@@ -13,6 +13,8 @@ const MAX_BODY = 8 * 1024 * 1024;
 const MAX_RECORD = 1024 * 1024;
 const MAX_PAGE = 500;
 const MAX_PAIRING_TTL_SEC = 900;
+/** Clients from this level on know that a restricted device's commands are not to be run; older ones are not told of it. */
+const KNOWS_RESTRICTED = 2;
 
 class HttpError extends Error {
   constructor(readonly status: number, message: string, readonly body?: unknown) { super(message); }
@@ -72,8 +74,8 @@ function records(v: unknown): WireRecord[] {
   });
 }
 
-const publicDevice = ({ deviceId, name, publicKey, createdAt, lastSeenAt, revokedAt, admission }: DeviceRow): DeviceRow =>
-  ({ deviceId, name, publicKey, createdAt, lastSeenAt, ...(revokedAt !== undefined ? { revokedAt } : {}), ...(admission ? { admission } : {}) });
+const publicDevice = ({ deviceId, name, publicKey, createdAt, lastSeenAt, revokedAt, admission, restrictedTo }: DeviceRow): DeviceRow =>
+  ({ deviceId, name, publicKey, createdAt, lastSeenAt, ...(revokedAt !== undefined ? { revokedAt } : {}), ...(admission ? { admission } : {}), ...(restrictedTo !== undefined ? { restrictedTo } : {}) });
 
 /** Checked before any one-time secret is spent, so a malformed request cannot burn a code. */
 function newDevice(body: Json): { name: string; publicKey: string } {
@@ -116,9 +118,9 @@ export async function startSyncServer(opts: SyncServerOptions): Promise<{ url: s
     return device;
   };
 
-  const issue = ({ name, publicKey }: { name: string; publicKey: string }): { deviceId: string; token: string } => {
+  const issue = ({ name, publicKey }: { name: string; publicKey: string }, restrictedTo?: string): { deviceId: string; token: string } => {
     const token = newToken();
-    const device = store.addDevice(name, publicKey, hashSecret(token));
+    const device = store.addDevice(name, publicKey, hashSecret(token), restrictedTo);
     hub.emit('devices', {});
     return { deviceId: device.deviceId, token };
   };
@@ -130,7 +132,7 @@ export async function startSyncServer(opts: SyncServerOptions): Promise<{ url: s
     const at = (...want: string[]) => want.length === parts.length && want.every((w, i) => w === '*' || w === parts[i]);
     if (parts[0] !== 'v1') { throw new HttpError(404, 'not found'); }
 
-    if (method === 'GET' && at('v1', 'info')) { return { apiVersion: SYNC_API_VERSION, enrolled: store.enrolled(), blobs: true }; }
+    if (method === 'GET' && at('v1', 'info')) { return { apiVersion: SYNC_API_VERSION, enrolled: store.enrolled(), blobs: true, restricted: true }; }
 
     if (method === 'POST' && at('v1', 'bootstrap')) {
       const body = await readBody(req);
@@ -146,24 +148,29 @@ export async function startSyncServer(opts: SyncServerOptions): Promise<{ url: s
       const device = newDevice(await readBody(req));
       const claimed = store.claimPairing(parts[2]);
       if (claimed === 'gone') { throw new HttpError(410, 'pairing code expired or already used'); }
-      return { ...issue(device), wrapped: claimed.wrapped };
+      return { ...issue(device, claimed.restrictedTo), wrapped: claimed.wrapped };
     }
 
     const device = authed(req);
+    const visible = (d: DeviceRow): boolean => d.restrictedTo === undefined || d.deviceId === device.deviceId || Number(req.headers['x-marcode-sync'] ?? 1) >= KNOWS_RESTRICTED;
+    const unrestricted = (): void => { if (device.restrictedTo !== undefined) { throw new HttpError(403, 'a sandbox cannot do that'); } };
 
     if (method === 'GET' && at('v1', 'events')) { hub.open(device.deviceId, res); return undefined; }
 
     if (method === 'POST' && at('v1', 'pairings')) {
+      unrestricted();
       const body = await readBody(req);
       const ttl = Number(body.ttlSec);
       if (!Number.isFinite(ttl) || ttl <= 0 || ttl > MAX_PAIRING_TTL_SEC) { throw new HttpError(400, `ttlSec must be 1..${MAX_PAIRING_TTL_SEC}`); }
-      store.createPairing(str(body.pairingId, 'pairingId'), device.deviceId, str(body.wrapped, 'wrapped'), now() + ttl * 1000);
+      store.createPairing(str(body.pairingId, 'pairingId'), device.deviceId, str(body.wrapped, 'wrapped'), now() + ttl * 1000,
+        body.onlySession === undefined ? undefined : str(body.onlySession, 'onlySession'));
       return null;
     }
 
-    if (method === 'GET' && at('v1', 'devices')) { return { devices: store.devices().map((d) => ({ ...publicDevice(d), online: hub.isOnline(d.deviceId) })) }; }
+    if (method === 'GET' && at('v1', 'devices')) { return { devices: store.devices().filter(visible).map((d) => ({ ...publicDevice(d), online: hub.isOnline(d.deviceId) })) }; }
 
     if (method === 'POST' && at('v1', 'devices', '*', 'revoke')) {
+      if (parts[2] !== device.deviceId) { unrestricted(); }
       if (!store.revoke(parts[2])) { throw new HttpError(404, 'no such active device'); }
       hub.closeDevice(parts[2]);
       hub.emit('devices', {});
@@ -178,6 +185,7 @@ export async function startSyncServer(opts: SyncServerOptions): Promise<{ url: s
     }
 
     if (method === 'PUT' && at('v1', 'keys', '*')) {
+      unrestricted();
       const epoch = epochOf(parts[2]);
       const body = await readBody(req);
       if (!store.createEpoch(epoch, sealedMap(body.sealed), str(body.tag, 'tag'))) { throw new HttpError(409, 'epoch exists'); }
@@ -186,6 +194,7 @@ export async function startSyncServer(opts: SyncServerOptions): Promise<{ url: s
     }
 
     if (method === 'POST' && at('v1', 'keys', '*', 'sealed')) {
+      unrestricted();
       if (!store.addSealed(epochOf(parts[2]), sealedMap((await readBody(req)).sealed))) { throw new HttpError(404, 'no such epoch'); }
       hub.emit('keys', {});
       return null;
@@ -209,6 +218,7 @@ export async function startSyncServer(opts: SyncServerOptions): Promise<{ url: s
         throw new HttpError(400, 'a claim is { epoch: expect + 1, expect, baseRev }');
       }
       const result = store.claimOwner(str(parts[2], 'key'), device.deviceId, claim);
+      if (result === 'not-yours') { throw new HttpError(403, 'this session is not the one this sandbox was made for'); }
       if (!result.ok) { res.writeHead(409, { 'content-type': 'application/json' }).end(JSON.stringify(result.record)); return undefined; }
       hub.emit('owners', {});
       return result.record;
@@ -229,11 +239,19 @@ export async function startSyncServer(opts: SyncServerOptions): Promise<{ url: s
       return undefined;
     }
 
-    if (method === 'DELETE' && at('v1', 'blobs', '*')) { store.deleteBlob(parts[2]); return null; }
+    if (method === 'DELETE' && at('v1', 'blobs', '*')) {
+      if (!store.deleteBlob(parts[2], device.restrictedTo === undefined ? undefined : device.deviceId)) { throw new HttpError(403, 'another device uploaded this blob'); }
+      return null;
+    }
 
-    if (method === 'GET' && at('v1', 'streams')) { return { streams: store.streams() }; }
+    if (method === 'GET' && at('v1', 'streams')) {
+      const hidden = new Set(store.devices().filter((d) => !visible(d)).map((d) => d.deviceId));
+      return { streams: store.streams().filter((s) => !hidden.has(s.deviceId)) };
+    }
 
     if (method === 'GET' && at('v1', 'streams', '*')) {
+      const from = store.devices().find((d) => d.deviceId === parts[2]);
+      if (from && !visible(from)) { return { records: [], now: now() }; }
       const after = Math.max(0, Number(url.searchParams.get('after') ?? 0) || 0);
       const limit = Math.min(MAX_PAGE, Math.max(1, Number(url.searchParams.get('limit') ?? MAX_PAGE) || MAX_PAGE));
       const page = store.read(parts[2], after, limit).map(({ deviceId: _deviceId, ...record }) => record);
