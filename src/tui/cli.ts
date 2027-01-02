@@ -54,7 +54,7 @@ function parseSandbox(args: string[]): CliCommand | undefined {
   if (more.length > 0) { return undefined; }
   switch (action) {
     case 'add':
-      if (word === undefined) { return { kind: 'error', message: 'sandbox add needs a provider: boat' }; }
+      if (word === undefined) { return { kind: 'error', message: 'sandbox add needs a provider: boat. For a program of your own see docs/sandboxes.md' }; }
       return word === 'boat' ? { kind: 'sandbox', action, ...options } : undefined;
     case 'list': return word === undefined ? { kind: 'sandbox', action } : undefined;
     case 'test': return { kind: 'sandbox', action, ...(word === undefined ? {} : { name: word }) };

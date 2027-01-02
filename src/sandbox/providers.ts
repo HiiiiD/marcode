@@ -1,5 +1,6 @@
 import { BoatApi } from './boat/boat-api';
 import { BoatProvider } from './boat/boat-provider';
+import { CommandProvider } from './command/command-provider';
 import type { SandboxConfig } from './config';
 import type { SandboxSecrets } from './secrets';
 import type { SandboxProvider } from './types';
@@ -10,5 +11,7 @@ export function openProvider(name: string, config: SandboxConfig, secrets: Sandb
     case 'boat':
       if (!secrets.key) { throw new Error(`There is no Boat key on this PC. Run \`marcode sandbox add boat\`${name === 'boat' ? '' : ` --name ${name}`}.`); }
       return new BoatProvider(config, new BoatApi(secrets.key));
+    case 'command':
+      return new CommandProvider(name, config);
   }
 }

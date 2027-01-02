@@ -78,6 +78,14 @@ suite('SandboxWaker', () => {
     assert.strictEqual(r.waker.failure('devS'), undefined);
   });
 
+  test('a start that takes long does not count as time it had to come back', async () => {
+    const r = await rig({ limitMs: 60 });
+    r.w.start = () => new Promise((done) => setTimeout(done, 90));
+    r.w.onRun = async () => { setTimeout(() => { void r.up(); }, 20); };
+    await r.waker.wake('devS');
+    assert.deepStrictEqual(r.w.did, ['start box1', 'boot']);
+  });
+
   test('one that no longer exists cannot be started any more', async () => {
     const r = await rig();
     r.w.state = 'gone';

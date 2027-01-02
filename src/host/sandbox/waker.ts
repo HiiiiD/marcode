@@ -19,6 +19,7 @@ export interface SandboxWakerDeps {
   warn?: (text: string) => void;
 }
 
+/** To get back to the sync server, from when its provider says that it is on. */
 const LIMIT_MS = 5 * 60_000;
 /** How long the reason why one could not be started is kept. */
 const FAILED_MS = 10 * 60_000;
@@ -158,7 +159,8 @@ export class SandboxWaker {
     const { all } = await this.deps.open();
     const label = await all.provider(record.provider).then((p) => p.label, () => record.provider);
     const say = (text: string): Error => new Error(text.startsWith(label) ? text : `${label}: ${text}`);
-    const deadline = Date.now() + (this.deps.limitMs ?? LIMIT_MS);
+    let deadline = Date.now() + (this.deps.limitMs ?? LIMIT_MS);
+    let started = false;
     const poll = this.deps.pollMs ?? 1_000;
     let refusals = 0;
     let trouble: Error | undefined;
@@ -176,6 +178,7 @@ export class SandboxWaker {
           try {
             await all.start(record, boot);
             trouble = undefined;
+            if (!started) { started = true; deadline = Date.now() + (this.deps.limitMs ?? LIMIT_MS); }
           } catch (err) {
             trouble = say(reasonOf(err));
             // One that was going off while it was started says all kinds of things; one that was off means it.

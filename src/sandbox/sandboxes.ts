@@ -16,8 +16,8 @@ export interface SandboxesDeps {
 }
 export type ListedSandbox = SandboxRecord & { label: string } & ({ status: SandboxStatus | 'unseen' } | { problem: string });
 
-/** How long a create that nobody heard of again may still turn into a machine. */
-const LATE_MS = 10 * 60_000;
+/** From before a create is asked for: it may take ten minutes, and its machine show up some minutes after that. */
+const LATE_MS = 25 * 60_000;
 
 const reasonOf = (err: unknown): string => (err instanceof Error ? err.message : String(err));
 
@@ -146,7 +146,10 @@ export class Sandboxes {
   async destroy(record: SandboxRecord): Promise<void> {
     const provider = await this.of(record);
     const id = await this.idOf(record, provider);
-    if (id) { await provider.delete(id); }
+    if (!id) { return; }
+    await provider.delete(id);
+    const { state } = await provider.status(id);
+    if (state !== 'gone') { throw new Error(`${provider.label} says it is deleted, but it is still ${state}.`); }
   }
 
   /** The machine first: as long as it may exist, it stays listed. */

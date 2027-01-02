@@ -16,7 +16,9 @@ interface Common {
 export const IDLE_MINUTES = 30;
 const LEAST_IDLE_MINUTES = 5;
 export interface BoatConfig extends Common { type: 'boat'; /** The Boat environment whose logins the sandboxes get. */ environment: string; size?: string }
-export type SandboxConfig = BoatConfig;
+/** A program of the user's, called once for each operation. */
+export interface CommandConfig extends Common { type: 'command'; command: string[]; label?: string }
+export type SandboxConfig = BoatConfig | CommandConfig;
 
 const NAME = /^[a-z0-9][a-z0-9-]{0,31}$/;
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -49,6 +51,11 @@ export function parseSandboxes(raw: unknown, warnings: string[]): Record<string,
     if (entry.type === 'boat') {
       const size = text(entry.size);
       out[name] = { type: 'boat', environment: text(entry.environment) ?? 'marcode', ...(size ? { size } : {}), ...common(entry, at, warnings) };
+    } else if (entry.type === 'command') {
+      const { command } = entry;
+      if (!Array.isArray(command) || command.length === 0 || !command.every((c) => typeof c === 'string') || command[0] === '') { warnings.push(`${at}.command must be a list like ["/usr/bin/python3", "/path/to/program.py"]; ignored.`); continue; }
+      const label = text(entry.label);
+      out[name] = { type: 'command', command: command as string[], ...(label ? { label } : {}), ...common(entry, at, warnings) };
     } else {
       warnings.push(`${at}.type is not one this version knows; ignored.`);
     }

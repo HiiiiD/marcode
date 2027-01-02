@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process';
-import { killTree } from '../shell/shell-runner';
+import { killTree } from '../../shared/kill-tree';
 
 export interface GitRun { ok: boolean; out: string; err: string }
 

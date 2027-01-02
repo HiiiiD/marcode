@@ -36,6 +36,9 @@ export class SandboxCare {
   /** Of those that do not run. */
   private readonly statuses = new Map<string, { nextAt: number; status?: SandboxStatus }>();
   private readonly doing = new Map<string, SandboxAct>();
+  /** What a provider said last, for the list: one that takes long has answered by the next time. */
+  private readonly heard = new Map<string, { at: number; status: SandboxStatus }>();
+  private readonly asking = new Map<string, Promise<SandboxStatus>>();
   private readonly errors = new Map<string, { at: number; reason: string }>();
 
   constructor(private readonly deps: SandboxCareDeps) {}
@@ -98,6 +101,8 @@ export class SandboxCare {
     if (this.doing.has(id)) { throw new Error('Marcode is still busy with that sandbox.'); }
     this.doing.set(id, act);
     this.errors.delete(id);
+    this.heard.delete(id);
+    this.asking.delete(id);
     this.deps.changed();
     try {
       const { all } = await this.deps.open();
@@ -147,6 +152,17 @@ export class SandboxCare {
     return Object.values(await readEntries(this.deps.mirrorRoot, deviceId) ?? {}).some(({ state }) => state?.status === 'running' || state?.status === 'awaiting-approval');
   }
 
+  private ask(all: Sandboxes, record: SandboxRecord, id: string): Promise<SandboxStatus> {
+    let asked = this.asking.get(id);
+    if (!asked) {
+      const mine = all.status(record).then((status) => { if (this.asking.get(id) === mine) { this.heard.set(id, { at: this.now(), status }); } return status; })
+        .finally(() => { if (this.asking.get(id) === mine) { this.asking.delete(id); } });
+      asked = mine;
+      this.asking.set(id, asked);
+    }
+    return asked;
+  }
+
   /** Every one this computer knows of. Never waits long for a provider. */
   async list(): Promise<SyncSandboxView[]> {
     const { all } = await this.deps.open();
@@ -160,7 +176,8 @@ export class SandboxCare {
       if (r.gone || r.stage === 'done') { return { ...base, state: 'deleting' }; }
       if (r.stage === 'setup' || r.stage === 'offered') { return { ...base, state: 'preparing' }; }
       try {
-        const { state, expiresAt } = await withTimeout(all.status(r), this.deps.patienceMs ?? 5_000, `${provider} does not answer.`);
+        const { state, expiresAt } = await withTimeout(this.ask(all, r, id), this.deps.patienceMs ?? 5_000, `${provider} has not answered yet. Refresh to look again.`)
+          .catch((err: unknown) => { const last = this.heard.get(id); if (this.asking.has(id) && last && this.now() - last.at < AGAIN_MS) { return last.status; } throw err; });
         const on = state === 'starting' || state === 'running';
         return { ...base, state: on ? 'running' : state, ...(on && r.deviceId && await this.isWorking(r.deviceId) ? { working: true as const } : {}), ...(state === 'stopped' && expiresAt !== undefined ? { expiresAt } : {}) };
       } catch (err) { return { ...base, state: 'unknown', problem: reasonOf(err) }; }

@@ -22,7 +22,7 @@ export class LocalSandboxes implements SandboxProvider {
   readonly boxes: Box[] = [];
   private made = 0;
   /** Rules to break, for the tests of the check itself. */
-  broken = new Set<'key' | 'sudo' | 'files' | 'delete'>();
+  broken = new Set<'key' | 'sudo' | 'files' | 'delete' | 'find' | 'text' | 'late'>();
 
   /** Runs on a new machine's home before anything else does. */
   furnish?: (home: string) => Promise<void>;
@@ -45,7 +45,7 @@ export class LocalSandboxes implements SandboxProvider {
   }
 
   async find({ key }: { key: string }): Promise<{ id: string } | undefined> {
-    const known = this.boxes.find((b) => b.key === key);
+    const known = this.broken.has('find') ? undefined : this.boxes.find((b) => b.key === key);
     return known && { id: known.id };
   }
 
@@ -61,7 +61,7 @@ export class LocalSandboxes implements SandboxProvider {
       child.on('error', reject);
       child.on('close', (code) => { resolve({ exitCode: code ?? 1, stdout, stderr }); });
       child.stdin.on('error', () => { /* a command that does not read it */ });
-      child.stdin.end(stdin);
+      child.stdin.end(this.broken.has('text') ? stdin.replace(/\r\n/g, '\n') : stdin);
     });
   }
 
@@ -100,7 +100,7 @@ export class LocalSandboxes implements SandboxProvider {
 
   async delete(id: string): Promise<void> {
     const at = this.boxes.findIndex((b) => b.id === id);
-    if (at < 0) { return; }
+    if (at < 0 || this.broken.has('late')) { return; }
     if (this.broken.has('delete')) { throw new Error('Deleting is broken today.'); }
     this.kill(this.boxes[at]);
     this.boxes.splice(at, 1);

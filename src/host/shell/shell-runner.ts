@@ -1,6 +1,7 @@
-import { execFile, spawn, type ChildProcess } from 'node:child_process';
+import { spawn, type ChildProcess } from 'node:child_process';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
+import { killTree } from '../../shared/kill-tree';
 import type { ResolvedShell } from './shell-aliases';
 
 export interface ShellResult {
@@ -37,15 +38,6 @@ export function findBash(
     if (exists(candidate)) { return candidate; }
   }
   return undefined;
-}
-
-export function killTree(child: ChildProcess): void {
-  if (child.pid === undefined) { return; }
-  if (process.platform === 'win32') {
-    execFile('taskkill', ['/pid', String(child.pid), '/T', '/F'], { windowsHide: true }, () => {});
-    return;
-  }
-  try { process.kill(-child.pid, 'SIGKILL'); } catch { child.kill('SIGKILL'); }
 }
 
 export function runShell(opts: ShellRunOptions, onUpdate: (output: string, truncated: boolean) => void): ShellRunHandle {

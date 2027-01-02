@@ -27,11 +27,11 @@ async function rig(records: SandboxRecord[] = [mine], machines: Record<string, M
     await fs.writeFile(path.join(mirrorRoot, 'machines.json'), JSON.stringify(machines));
   };
   await write();
-  const w = { state: 'stopped' as SandboxState, stoppedAt: 0, asked: 0, now: 1_000, fail: {} as Record<string, string>, busy: false, did: [] as string[], retired: [] as string[], changes: 0, hold: undefined as Promise<void> | undefined };
+  const w = { state: 'stopped' as SandboxState, stoppedAt: 0, asked: 0, now: 1_000, fail: {} as Record<string, string>, busy: false, did: [] as string[], retired: [] as string[], changes: 0, hold: undefined as Promise<void> | undefined, slow: undefined as Promise<void> | undefined };
   const step = async (name: string) => { await w.hold; w.did.push(name); if (w.fail[name]) { throw new Error(w.fail[name]); } };
   const provider = {
     label: 'Boat', describe: async () => ({ account: 'me', logins: [] }),
-    status: async () => { w.asked++; if (w.fail.status) { throw new Error(w.fail.status); } return { state: w.state, ...(w.state === 'stopped' ? { expiresAt: w.stoppedAt + 14 * DAY } : {}) }; },
+    status: async () => { w.asked++; await w.slow; if (w.fail.status) { throw new Error(w.fail.status); } return { state: w.state, ...(w.state === 'stopped' ? { expiresAt: w.stoppedAt + 14 * DAY } : {}) }; },
     start: async () => { await step('start'); w.state = 'running'; }, stop: async () => { await step('stop'); w.state = 'stopped'; w.stoppedAt = w.now; },
     run: async () => { w.did.push('boot'); return { exitCode: 0, stdout: '', stderr: '' }; }, delete: async () => { await step('delete'); w.state = 'gone'; },
   } as unknown as SandboxProvider;
@@ -66,6 +66,20 @@ suite('SandboxCare', () => {
     r.w.fail.status = 'down';
     await r.look();
     assert.deepStrictEqual(r.view(), { off: true, expiresAt: 14 * DAY });
+  });
+
+  test('a provider that takes longer than the list waits is heard the next time', async () => {
+    const r = await rig();
+    let go = () => {};
+    r.w.slow = new Promise((done) => { go = done; });
+    const asked = r.w.asked;
+    assert.match((await r.care.list())[0].problem ?? '', /not answered yet/);
+    assert.match((await r.care.list())[0].problem ?? '', /not answered yet/);
+    assert.strictEqual(r.w.asked, asked + 1, 'asked only once at a time');
+    go();
+    await new Promise((done) => setTimeout(done, 5));
+    r.w.slow = new Promise(() => {});
+    assert.strictEqual((await r.care.list())[0].state, 'stopped');
   });
 
   test('keeping one longer starts it, which it ends by itself, and a start somebody asks for meanwhile comes after that', async () => {
