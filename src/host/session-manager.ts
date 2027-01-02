@@ -22,6 +22,7 @@ import type { MoveService } from './sync/move-service';
 import type { HandoffService } from './sync/handoff-service';
 import type { CommandSender } from './sync/command-sender';
 import type { HandedOff } from './sync/handed-off';
+import type { LiveText } from './sync/live-text';
 import { type Ceded, CLEARED_REMOTELY, type RemoteSessions } from './sync/remote-sessions';
 import type { OwnClaim, OwnerInfo, SessionOwnership } from './session-ownership';
 import { findPayload, type ResolvedBlock } from './session-refs';
@@ -1879,7 +1880,7 @@ export class SessionManager implements SessionSink {
       if (!this.meta.has(ref.sessionId)) { missing.push(ref); continue; }
       const live = this.live.get(ref.sessionId);
       const items = live
-        ? (await live.snapshot()).items
+        ? (await live.snapshot(true)).items
         : (await this.store.tail(ref.sessionId)).items;
       const text = findPayload(items, ref.kind, live?.openItemId);
       if (text === undefined) { missing.push(ref); continue; }
@@ -1917,7 +1918,7 @@ export class SessionManager implements SessionSink {
     const cappedLimit = Math.max(1, Math.min(Math.floor(limit), 200));
     const live = this.live.get(id);
     if (live) {
-      const { items } = await live.snapshot();
+      const { items } = await live.snapshot(true);
       return { items: items.slice(-cappedLimit) };
     }
     return this.store.tail(id, cappedLimit);
@@ -2122,6 +2123,7 @@ export class SessionManager implements SessionSink {
       if (await this.isDiscardable(id, state)) { await this.remove(id); continue; }
       await this.digestHidden(id);
     }
+    this.liveText?.refresh();
   }
 
   /** Leased by another host: this one may read it but never run, write, discard or delete it. */
@@ -2469,6 +2471,7 @@ export class SessionManager implements SessionSink {
   // --- SessionSink ---
 
   patch(id: SessionId, patch: TranscriptPatch): void {
+    this.liveText?.tap(id, patch);
     if (!this.visible.has(id)) { return; }
     const buffer = this.snapshotting.get(id);
     if (buffer) { buffer.push(patch); return; }
@@ -2558,6 +2561,19 @@ export class SessionManager implements SessionSink {
 
   moveService?: MoveService;
   setMoveService(service: MoveService): void { this.moveService = service; }
+
+  private liveText?: LiveText;
+  /** Call before `init()`. */
+  setLiveText(liveText: LiveText): void { this.liveText = liveText; }
+
+  /** The device to hear a session's text from while it is written: somebody looks at it here, and that device is there. */
+  liveSource(id: SessionId): string | undefined {
+    const remote = this.visible.has(id) ? this.meta.get(id)?.remote : undefined;
+    return remote?.online ? remote.deviceId : undefined;
+  }
+
+  /** False while its snapshot is on the way: what is new by then goes into a pane that does not have the rest yet. */
+  takesPatches(id: SessionId): boolean { return this.visible.has(id) && !this.snapshotting.has(id); }
 
   private shellAliasTable: ShellAliasTable = DEFAULT_SHELL_ALIASES;
   setShellAliases(table: ShellAliasTable): void { this.shellAliasTable = table; }
@@ -2652,6 +2668,7 @@ export class SessionManager implements SessionSink {
         try { await this.cede(c, this.remote); } finally { release(); }
       }
       if (adopt.length + update.length + drop.length + ceded.length > 0) { this.emit({ t: 'sessions-changed', sessions: this.summaries() }); }
+      this.liveText?.refresh();
     } catch (err) {
       console.error('[mar-code] remote roster sync failed', err);
     }
@@ -2768,6 +2785,7 @@ export class SessionManager implements SessionSink {
   private async detachForeign(id: SessionId): Promise<void> {
     this.foreign.get(id)?.stop();
     this.foreign.delete(id);
+    this.liveText?.detach(id);
     const session = this.live.get(id);
     if (session) { await session.dispose(); this.live.delete(id); }
   }
@@ -2962,6 +2980,7 @@ export class SessionManager implements SessionSink {
     const id = input.state.id;
     this.foreign.get(id)?.stop();
     this.foreign.delete(id);
+    this.liveText?.detach(id);
     const old = this.live.get(id);
     if (old) { await old.dispose(); this.live.delete(id); }
     const provider = this.providers.get(input.state.providerId);
@@ -3004,9 +3023,11 @@ export class SessionManager implements SessionSink {
     store.markForeign(id);
     const session = new AgentSession(state, dormantProvider(provider), store, this);
     this.live.set(id, session);
-    const tail = remote.tail(state, (patch) => { this.patch(id, patch); });
+    const tail = remote.tail(state, (patch) => { if (this.liveText) { this.liveText.mirrored(id, patch); } else { this.patch(id, patch); } });
     this.foreign.set(id, tail);
     tail.start();
+    session.overlay = (items) => this.liveText?.over(id, items) ?? items;
+    this.liveText?.attach(id, async () => (await store.tail(id)).items);
     this.changed();
     return session;
   }
@@ -3214,13 +3235,17 @@ export class SessionManager implements SessionSink {
     this.schedulePersist();
   }
 
+  private persistDue: number | undefined;
+
   private schedulePersist(): void {
     if (this.disposed) { return; }
+    // With several sessions at work there may never be a quiet half second.
+    this.persistDue ??= Date.now() + 2_000;
     if (this.persistTimer) { clearTimeout(this.persistTimer); }
     // persist() awaits real fs calls (writeIndex/flush) that can reject
     // (EPERM/EBUSY are routine on Windows) with nothing here to catch them
     // — never let that become an unhandled rejection.
-    this.persistTimer = setTimeout(() => { this.persist().catch(() => { /* see above */ }); }, 500);
+    this.persistTimer = setTimeout(() => { this.persistDue = undefined; this.persist().catch(() => { /* see above */ }); }, Math.min(500, Math.max(0, this.persistDue - Date.now())));
   }
 
   private async persist(): Promise<void> {

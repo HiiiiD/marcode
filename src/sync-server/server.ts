@@ -5,12 +5,14 @@ import type { DeviceRow, WireRecord } from '../sync/api-types';
 import { isDevicePublicKey } from '../sync/crypto';
 import { decodeCode } from '../sync/pairing-code';
 import { bearerOf, hashSecret, newToken } from './auth';
+import { LiveHub } from './live-hub';
 import { EventHub } from './sse';
 import type { SyncStore } from './store';
 
 export const SYNC_API_VERSION = 1;
 const MAX_BODY = 8 * 1024 * 1024;
 const MAX_RECORD = 1024 * 1024;
+const MAX_LIVE = 2 * MAX_RECORD;
 const MAX_PAGE = 500;
 const MAX_PAIRING_TTL_SEC = 900;
 /** Clients from this level on know that a restricted device's commands are not to be run; older ones are not told of it. */
@@ -111,6 +113,8 @@ export async function startSyncServer(opts: SyncServerOptions): Promise<{ url: s
     },
   });
 
+  const live = new LiveHub();
+
   const authed = (req: IncomingMessage): DeviceRow => {
     const token = bearerOf(req.headers.authorization);
     const device = token ? store.deviceByTokenHash(hashSecret(token)) : undefined;
@@ -173,6 +177,7 @@ export async function startSyncServer(opts: SyncServerOptions): Promise<{ url: s
       if (parts[2] !== device.deviceId) { unrestricted(); }
       if (!store.revoke(parts[2])) { throw new HttpError(404, 'no such active device'); }
       hub.closeDevice(parts[2]);
+      live.closeDevice(parts[2]);
       hub.emit('devices', {});
       return null;
     }
@@ -258,6 +263,21 @@ export async function startSyncServer(opts: SyncServerOptions): Promise<{ url: s
       return { records: page, now: now() };
     }
 
+    if ((method === 'GET' || method === 'POST') && at('v1', 'live', '*')) {
+      const channel = parts[2];
+      if (!/^[0-9a-f]{64}$/.test(channel)) { throw new HttpError(400, 'no such session'); }
+      if (device.restrictedTo !== undefined && device.restrictedTo !== channel) { throw new HttpError(403, 'this session is not the one this sandbox was made for'); }
+      if (method === 'GET') {
+        if (!live.open(channel, device.deviceId, res)) { throw new HttpError(429, 'too many sessions watched'); }
+        return undefined;
+      }
+      const sent = await readBody(req);
+      if (sent.body === undefined) { return live.send(channel); }
+      const body = str(sent.body, 'body');
+      if (body.length > MAX_LIVE) { throw new HttpError(413, 'frame too large'); }
+      return live.send(channel, { deviceId: device.deviceId, epoch: epochOf(String(sent.epoch)), body });
+    }
+
     throw new HttpError(404, 'not found');
   }
 
@@ -285,6 +305,7 @@ export async function startSyncServer(opts: SyncServerOptions): Promise<{ url: s
     url: `http://${host}:${address.port}`,
     close: () => new Promise<void>((resolve) => {
       hub.close();
+      live.close();
       server.closeAllConnections();
       server.close(() => resolve());
     }),

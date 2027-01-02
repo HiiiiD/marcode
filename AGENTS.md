@@ -147,6 +147,7 @@ router. See `docs/daemon.md`.
 | `src/host/sync/handed-off.ts`, `src/machine/handed-here.ts` | Sessions handed away (a remote row that keeps its pane and gets the finished mark) and received (no pane, not "hidden" either); how many received ones still run, which keeps the listener alive |
 | `src/sync/blobs.ts` | Encrypted files in 1 MB chunks on the sync server, 50 MB at most, gone after 7 days or once landed |
 | `src/client-core/sync/handoff-dialog.ts`, `src/webview/components/handoff/`, `src/tui/ui/handoff-dialog.tsx`, `handoff-lines.tsx` | Every word of the handoff dialog, strip and notice, and their two renderings; opened from the pane menu (`pane-menu.tsx`) and `m` in the TUI roster |
+| `src/sync/live-client.ts`, `src/sync-server/live-hub.ts`, `src/host/sync/live-text.ts` | An answer on another device while it is written: `live-sender.ts` (the owner: additions every 250 ms while somebody watches, else a look every 2 s), `live-views.ts` and `live-view.ts` (the watcher: what is being written laid over the mirrored transcript). The server passes it on and keeps nothing; one without it costs nothing but the delay |
 | `src/sync/command-records.ts`, `src/host/sync/command-inbox.ts`, `command-sender.ts`, `command-executor.ts`, `remote-route.ts` | Commands to another device's session: the `command` / `command-reply` payloads; the engine's files for them in the mirror; the sending side (straight to the server, never the outbox; kept as `SessionState.outgoing` until answered); the running side (one executor per session owner, claimed in `SyncState` before it runs); which client messages become commands and which waiting requests a mirrored transcript still has |
 | `src/client-core/remote-session.ts`, `src/webview/components/outgoing-commands.tsx`, `src/tui/ui/outgoing-lines.tsx` | What a client may do with another device's session (refused text, Stop, labels) and the unconfirmed commands with Retry and Discard |
 | `src/client-core/sync/move-dialog.ts`, `src/webview/components/move-dialog.tsx`, `src/tui/ui/move-dialog.tsx` | The move dialog's slice (`reduceMove`) and every word of it (`moveDialogView`, `moveMessage`), and its two renderings: "Move here…" on a remote History row, "Move back" on a handed-off pane (`handoff/move-back-dialog.tsx`), `m` in the TUI roster |
@@ -307,6 +308,9 @@ These are not style preferences. Breaking one breaks the design.
   took a developer machine down on 2026-08-14. It only detonates while the test is red,
   which is exactly when you are running it. `screen.getByX` helpers are safe — they throw
   their own message and never hand the node to `assert`.
+- **Live text is for the eye only.** It is never stored, indexed or handed to an agent, on the server or here. The mirrored transcript has
+  the last word; what is being written only stands in for an older version of the same answer. It is accepted from the device the row
+  names and nobody else, and a host sends it only for sessions it also publishes.
 - **Another device's session is a remote row (`SessionState.remote`), written only by its owner; others may send it commands.** It is
   foreign: never written to `index.json`, never leased, digested, indexed, withdrawn or published from here, never
   busy for the daemon's idle exit, never a review tree, never forked, and invisible to the self-control tools. It

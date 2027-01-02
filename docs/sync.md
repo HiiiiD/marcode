@@ -92,7 +92,7 @@ Your **sessions**: every session of a shared repository is uploaded as it runs
 The history tab of every other machine with a clone of that repository lists them after its own,
 one group per device ("PC-desk · online", or "Laptop · offline, last seen 14:32"); the terminal
 roster lists them dimmed, with the device name. Opening one shows its transcript and follows it
-live, a few seconds behind. You can also [work with it from there](#working-with-another-devices-session).
+live: an answer shows while it is being written, and everything else a few seconds after it is done. You can also [work with it from there](#working-with-another-devices-session).
 You cannot pin or delete it from there, and a session on a device that is offline reads as idle. Deleting a session removes it everywhere.
 Side chats are never uploaded, and subagents travel inside their parent. Attachments travel when a session moves.
 
