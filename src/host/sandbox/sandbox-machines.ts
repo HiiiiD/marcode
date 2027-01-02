@@ -27,8 +27,8 @@ export interface SandboxMachinesDeps extends SandboxKeeperDeps {
   retire: (record: SandboxRecord, all: SandboxRecord[]) => Promise<void>;
   server: () => Promise<{ url: string; canRestrict: Result<boolean>; pair(sessionId: string): Promise<Result<string>> } | undefined>;
   releases?: string;
-  /** This computer's, in place of looking for one. */
-  tailnetAddress?: string;
+  /** This computer's, in place of looking for them. */
+  tailnetAddresses?: string[];
   session: (id: string) => string | undefined;
   /** On its way to this computer, in any workspace. */
   arriving: (id: string) => boolean;
@@ -124,7 +124,7 @@ export class SandboxMachines implements MachineSource {
     }
   }
 
-  private network(): ReturnType<typeof tailnetFor> { return tailnetFor(this.deps.home, this.deps.tailnetAddress); }
+  private network(): ReturnType<typeof tailnetFor> { return tailnetFor(this.deps.home, this.deps.tailnetAddresses); }
 
   private releases(): string { return this.deps.releases ?? RELEASE_URL; }
 

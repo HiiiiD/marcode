@@ -9,8 +9,8 @@ const SLACK_MS = 10 * 60_000;
 
 /** A deleted sandbox can read nothing written from now on, and is off the user's network. Throws until that is certain. */
 export async function retireDevice(home: string, record: SandboxRecord, others: SandboxRecord[] = []): Promise<void> {
-  await revokeDevice(home, record, others);
-  await leaveNetwork(home, record);
+  const done = await Promise.allSettled([revokeDevice(home, record, others), leaveNetwork(home, record)]);
+  for (const d of done) { if (d.status === 'rejected') { throw d.reason; } }
 }
 
 async function revokeDevice(home: string, record: SandboxRecord, others: SandboxRecord[]): Promise<void> {

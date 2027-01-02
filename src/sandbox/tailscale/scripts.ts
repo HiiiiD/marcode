@@ -5,7 +5,8 @@ const NETWORK = `#!/bin/bash
 T="$HOME/.marcode/sandbox/ts"; S=/run/marcode-tailscale.sock
 up() { sudo -n "$T/tailscale" --socket=$S version --daemon >/dev/null 2>&1; }
 up && exit 0
-sudo -n nohup setsid "$T/tailscaled" --state="$T/state" --socket=$S --tun=marcode0 >"$T/log" 2>&1 </dev/null &
+# Started again when it ends, and only once at a time.
+sudo -n nohup setsid flock -n -o "$T/lock" bash -c 'while :; do "$1/tailscaled" --state="$1/state" --socket=$2 --tun=marcode0 >"$1/log" 2>&1; sleep 3; done' - "$T" $S >/dev/null 2>&1 </dev/null &
 for i in $(seq 100); do up && exit 0; sleep 0.2; done
 echo "Tailscale did not start: $(tail -n 1 "$T/log")" >&2
 exit 1
@@ -36,11 +37,18 @@ if ! ${STATUS} | grep -q '"BackendState": *"Running"'; then
 fi
 ${STATUS}`;
 
-/** Prints `open` when it gets through to `probe`, else `closed`. That says something only if the network works before and after. */
-export const probeTailnet = ({ server, probe }: { server: string; probe: string }): string => {
-  const reach = (): string => `curl -sS --max-time 20 -o /dev/null ${q(`${server}/v1/info`)} 2>/dev/null`;
+/**
+ * Prints `open` when it gets through to `probe` at `address`, else `closed`. That says something only if the network works before and
+ * after, and if `address` answers a ping, which no rule stops: `unclear` when it does not, though the network has it.
+ */
+export const probeTailnet = ({ server, address, probe }: { server: string; address: string; probe: string }): string => {
+  const reach = (): string => `curl -sS --noproxy '*' --max-time 20 -o /dev/null ${q(`${server}/v1/info`)} 2>/dev/null`;
   return `${HEAD}for i in 1 2 3 4 5; do ${reach()} && break; sleep 2; done
 ${reach()} || fail ${q(`The sandbox is on your Tailscale network but cannot reach your sync server (${server}). Its access rule has to allow that.`)}
-if curl -s --max-time 10 -o /dev/null ${q(probe)} 2>/dev/null; then echo open; else echo closed; fi
+if curl -s --noproxy '*' --max-time 10 -o /dev/null ${q(probe)} 2>/dev/null; then echo open
+elif ${TS} ping --until-direct=false -c 5 --timeout 3s ${q(address)} >/dev/null 2>&1; then
+  if curl -s --noproxy '*' --max-time 10 -o /dev/null ${q(probe)} 2>/dev/null; then echo open; else echo closed; fi
+elif ${TS} status --json | grep -qF ${q(`"${address}"`)}; then echo unclear
+else echo closed; fi
 ${reach()} || fail 'The sandbox lost your sync server while it was checked.'`;
 };

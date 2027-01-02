@@ -346,8 +346,9 @@ These are not style preferences. Breaking one breaks the design.
 - **A sandbox provider only makes machines.** It knows nothing about sessions, sync, git or agents, and every rule it must keep is
   checked by `check-provider.ts` and written in `docs/sandboxes.md`. A machine is written down before it is made and forgotten
   only after the provider deleted it; "not allowed to see it" is never read as "gone".
-- **A sandbox on the user's Tailscale network gets no further than the sync server.** It joins before anything of the user's is in it, and
-  is refused when it gets through to a port this computer opened for the check. The OAuth client never leaves this computer; only a key
+- **A sandbox on the user's Tailscale network gets no further than the sync server.** It joins before Marcode puts anything in it, and
+  is refused when it gets through to a port this computer opened for the check, or when this computer does not answer a ping there, since
+  then a closed port proves nothing. The OAuth client never leaves this computer; only a key
   for one device does, over stdin. `tailnet` is written on the record before the key is made, and its device is removed after the
   machine is deleted, tried again until it worked.
 - **A sandbox that may hold a session is never deleted by itself.** Its record says how far it got (`setup`, `offered`, `given`, `done`).

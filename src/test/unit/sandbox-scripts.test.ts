@@ -105,6 +105,13 @@ suite('clone address', () => {
     const sandbox = path.join(b.home, '.marcode/sandbox');
     assert.deepStrictEqual([await fs.readFile(path.join(sandbox, 'idle'), 'utf8'), await fs.stat(path.join(sandbox, 'woken')).then(() => true, () => false)], ['30\n', true]);
 
+    const cut = await box({ sleep: 'exec /bin/sleep 0.01', date: 'n=$(cat ~/n 2>/dev/null || echo 0); echo $((n + 200)) | tee ~/n' });
+    await cut.run('mkdir -p ~/.marcode/sandbox && echo "echo no network >&2; exit 1" > ~/.marcode/sandbox/network.sh');
+    const said = await cut.run(bootScript({ stopSelf: 'touch ~/stopped', restartCode: 75, idleMinutes: 30 }));
+    assert.deepStrictEqual([said.exitCode, said.stderr.trim()], [1, 'no network']);
+    for (let i = 0; i < 300 && !(await fs.stat(path.join(cut.home, 'stopped')).catch(() => undefined)); i++) { await new Promise((r) => setTimeout(r, 20)); }
+    assert.strictEqual(await fs.stat(path.join(cut.home, 'stopped')).then(() => true, () => false), true, 'without its network it turns itself off all the same');
+
     const dead = await box({ sleep: 'exec /bin/sleep 0.01', date: 'n=$(cat ~/n 2>/dev/null || echo 0); echo $((n + 200)) | tee ~/n' });
     await dead.run(bootScript({ stopSelf: 'touch ~/stopped', restartCode: 75, idleMinutes: 30 }));
     for (let i = 0; i < 300 && !(await fs.stat(path.join(dead.home, 'stopped')).catch(() => undefined)); i++) { await new Promise((r) => setTimeout(r, 20)); }

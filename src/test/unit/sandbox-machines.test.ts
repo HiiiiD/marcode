@@ -116,7 +116,7 @@ const record = (more: Partial<SandboxRecord>): SandboxRecord => ({
     await r.configure({ reachesServer: false });
     assert.match(await r.refusal() ?? '', /run `marcode sandbox tailscale`/);
     await saveTailscale(r.home, settings);
-    r.deps.tailnetAddress = '127.0.0.1';
+    r.deps.tailnetAddresses = ['127.0.0.1'];
     assert.strictEqual(await r.refusal(), undefined);
     let answer = fakeTailscaled(true);
     const run = r.local.run.bind(r.local);

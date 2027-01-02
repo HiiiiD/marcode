@@ -58,7 +58,7 @@ Options of `add boat`: `--environment <name>` when yours is not called `marcode`
 
 When the address of your sync server is on a [Tailscale](https://tailscale.com) network, sandboxes have to get onto it too. Marcode does that: each one joins with a key that works once and for ten minutes, and is taken off the network when it is deleted. You set it up once:
 
-1. **Say what a sandbox may reach**, in the access controls of Tailscale's admin console: your sync server and nothing else. `100.x.y.z` is the server's Tailscale address.
+1. **Say what a sandbox may reach**, in the access controls of Tailscale's admin console: your sync server and nothing else. `100.x.y.z` is the server's Tailscale address, and 443 its port.
 
    ```json
    {
@@ -71,8 +71,8 @@ When the address of your sync server is on a [Tailscale](https://tailscale.com) 
    }
    ```
 
-   A new Tailscale network has one rule that lets everything reach everything. Replace it, as the first grant here does for your own devices: with it an agent in a sandbox could open connections to your computers, and Marcode refuses to go on.
-2. **Make an OAuth client** in the console's settings, with write access to **Auth Keys** and **Devices Core**, both for the tag `tag:marcode-sandbox`. It can make and delete devices, so its secret stays on this computer (`~/.marcode/sandboxes/tailscale.json`, mode 0600) and never goes into a sandbox.
+   A new Tailscale network has one rule that lets everything reach everything. Replace it, as the first grant here does for your own devices (add the tags of any tagged ones you have): with it an agent in a sandbox could open connections to your computers, and Marcode refuses to go on. If your network sets its own DNS server, allow port 53 of that one too.
+2. **Make an OAuth client** in the console under **Trust credentials**, with write access to **Auth Keys** and **Devices Core**, both for the tag `tag:marcode-sandbox`. It can make and delete devices, so its secret stays on this computer (`~/.marcode/sandboxes/tailscale.json`, mode 0600) and never goes into a sandbox.
 3. **Give the secret to Marcode** and check it, with Tailscale running on this computer:
 
    ```
@@ -80,7 +80,7 @@ When the address of your sync server is on a [Tailscale](https://tailscale.com) 
    marcode sandbox test
    ```
 
-Before anything of yours goes into a sandbox, Marcode opens a port on this computer and lets the sandbox try to reach it over Tailscale. If that works, the sandbox is deleted and you are told to fix the rule. The check covers this computer only, and a firewall on it can hide an open rule, so keep the rule above even when the check passes. Nobody can open a connection into a sandbox.
+Before Marcode puts anything into a sandbox, it opens a port on this computer and lets the sandbox try to reach it over Tailscale. If that works, the sandbox is deleted and you are told to fix the rule. The check covers one port of this computer only, and a firewall here can hide an open rule, so keep the rule above even when the check passes. Use the server's Tailscale name or address in Marcode: behind a domain of your own it is not recognised as being there.
 
 The machines need `/dev/net/tun`. Boat's have it; a Docker container needs `--cap-add NET_ADMIN --device /dev/net/tun`. Do steps 2 and 3 on each computer that should make sandboxes.
 

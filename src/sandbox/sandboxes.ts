@@ -91,7 +91,7 @@ export class Sandboxes {
 
   async list(): Promise<ListedSandbox[]> {
     return Promise.all((await readRecords(this.deps.home)).map(async (record): Promise<ListedSandbox> => {
-      if (record.gone) { return { ...record, label: record.provider, problem: 'deleted, but what it had access to is not told yet' }; }
+      if (record.gone) { return { ...record, label: record.provider, problem: 'deleted, but its access could not be taken away yet' }; }
       try {
         const provider = await this.of(record);
         const id = record.id ?? (await provider.find({ key: record.key, name: record.name }))?.id;

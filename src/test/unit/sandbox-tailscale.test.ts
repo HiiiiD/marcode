@@ -4,7 +4,7 @@ import * as path from 'node:path';
 import { suite, teardown, test } from 'mocha';
 import type { SandboxRecord } from '../../sandbox/records';
 import { readTailscale, removeTailscale, saveTailscale } from '../../sandbox/tailscale/settings';
-import { joinNetwork, leaveNetwork, tailnetAddress, tailnetFor } from '../../sandbox/tailscale/tailnet';
+import { joinNetwork, leaveNetwork, tailnetAddresses, tailnetFor } from '../../sandbox/tailscale/tailnet';
 import { SANDBOX_TAG, TailscaleApi } from '../../sandbox/tailscale/tailscale-api';
 import type { RunRequest } from '../../sandbox/types';
 import { isTailnetServer } from '../../sync/server-url';
@@ -42,7 +42,7 @@ suite('sandboxes on a Tailscale network', () => {
     assert.deepStrictEqual(w.devices.map((d) => d.nodeId), ['n2', 'n4']);
   });
 
-  async function join(over: { running?: boolean; probe?: (url: string) => Promise<string> } = {}) {
+  async function join(over: { running?: boolean; addresses?: string[]; fails?: boolean; probe?: (url: string) => Promise<string> } = {}) {
     const { w, settings } = await fakeApi();
     const ran: RunRequest[] = [];
     const saved: unknown[] = [];
@@ -51,10 +51,11 @@ suite('sandboxes on a Tailscale network', () => {
       ran.push(request);
       const url = /http:\/\/127\.0\.0\.1:\d+\/[0-9a-f]{16}/.exec(request.command)?.[0];
       if (url) { return over.probe ? over.probe(url) : 'closed\n'; }
+      if (request.stdin && over.fails) { throw new Error('It could not join.'); }
       if (request.stdin) { up = true; }
       return JSON.stringify({ BackendState: up ? 'Running' : 'NeedsLogin', Self: { ID: up ? 'n9' : '' } });
     };
-    const done = joinNetwork(record, { settings, server: 'https://marcode-sync.tail1.ts.net', address: '127.0.0.1', run, save: async (c) => { saved.push(c.tailnet); } });
+    const done = joinNetwork(record, { settings, server: 'https://marcode-sync.tail1.ts.net', addresses: over.addresses ?? ['127.0.0.1'], run, save: async (c) => { saved.push(c.tailnet); } });
     return { w, ran, saved, done };
   }
 
@@ -69,7 +70,7 @@ suite('sandboxes on a Tailscale network', () => {
   test('one that is on the network already needs no key', async () => {
     const r = await join({ running: true });
     await r.done;
-    assert.deepStrictEqual([r.ran.length, r.w.calls, r.saved], [2, [], [{ node: 'n9' }]]);
+    assert.deepStrictEqual([r.ran.length, r.w.calls, r.saved], [2, ['POST /oauth/token', 'GET /tailnet/-/devices'], [{ node: 'n9' }]]);
   });
 
   test('a sandbox that gets through to this computer is refused, whatever it says about that', async () => {
@@ -77,6 +78,37 @@ suite('sandboxes on a Tailscale network', () => {
     await assert.rejects(r.done, /let a sandbox reach this computer/);
     const open = await join({ probe: async () => 'open\n' });
     await assert.rejects(open.done, /let a sandbox reach this computer/);
+  });
+
+  test('only an address that this network knows says anything, and no answer there is no proof', async () => {
+    const other = await join({ addresses: ['100.72.3.4'] });
+    await assert.rejects(other.done, /not on the Tailscale network that the OAuth client belongs to/);
+    assert.deepStrictEqual(other.ran, []);
+    const r = await join({ addresses: ['100.72.3.4', '127.0.0.1'], probe: async () => 'unclear\n' });
+    await assert.rejects(r.done, /could not be told/);
+    assert.match(r.ran.at(-1)!.command, /ping .*'127\.0\.0\.1'/);
+  });
+
+  test('a key that was not used is taken back', async () => {
+    const r = await join({ fails: true });
+    await assert.rejects(r.done, /could not join/);
+    assert.strictEqual(r.w.calls.at(-1), 'DELETE /tailnet/-/keys/k1');
+  });
+
+  test('a client that may not delete is refused when it is set up; a busy Tailscale is not its fault', async () => {
+    const { w, settings } = await fakeApi();
+    w.deny = 'DELETE /device';
+    await assert.rejects(new TailscaleApi(settings).check(), /may not delete devices/);
+    const busy = (async () => new Response('{}', { status: 429 })) as typeof fetch;
+    await assert.rejects(new TailscaleApi(settings, busy).check(), { message: 'Tailscale answered 429. Try again later.' });
+  });
+
+  test('a device that is not there any more counts as removed, one that is does not', async () => {
+    const { w, settings } = await fakeApi();
+    await new TailscaleApi(settings).removeDevice({ node: 'long-gone', hostname: 'x' });
+    w.devices = [{ nodeId: 'n1', hostname: 'x' }];
+    w.deny = 'DELETE /device';
+    await assert.rejects(new TailscaleApi(settings).removeDevice({ node: 'n1', hostname: 'x' }), /Tailscale refused/);
   });
 
   test('it leaves once its machine is gone, also when nobody heard its id', async () => {
@@ -95,10 +127,10 @@ suite('sandboxes on a Tailscale network', () => {
   test('the settings are private, and a broken file names no secret', async () => {
     const home = await tmpDir('mar-ts-');
     const file = path.join(home, 'sandboxes', 'tailscale.json');
-    assert.deepStrictEqual(await tailnetFor(home, '100.64.0.1'), { refusal: 'your sync server is on your Tailscale network; run `marcode sandbox tailscale` to let sandboxes reach it' });
+    assert.deepStrictEqual(await tailnetFor(home, ['100.64.0.1']), { refusal: 'your sync server is on your Tailscale network; run `marcode sandbox tailscale` to let sandboxes reach it' });
     await saveTailscale(home, { clientSecret: 's' });
     if (process.platform !== 'win32') { assert.strictEqual(((await fs.stat(file)).mode & 0o777).toString(8), '600'); }
-    assert.deepStrictEqual(await tailnetFor(home, '100.64.0.1'), { settings: { clientSecret: 's' }, address: '100.64.0.1' });
+    assert.deepStrictEqual(await tailnetFor(home, ['100.64.0.1']), { settings: { clientSecret: 's' }, addresses: ['100.64.0.1'] });
     await fs.writeFile(file, '{"clientSecret": "tskey-client-x');
     await assert.rejects(readTailscale(home), (err: Error) => !err.message.includes('tskey') && /is not valid/.test(err.message));
     await removeTailscale(home);
@@ -109,7 +141,7 @@ suite('sandboxes on a Tailscale network', () => {
     const on = ['https://marcode-sync.tail1.ts.net', 'http://100.101.1.2:8787', 'https://marcode-sync'];
     const off = ['http://192.168.1.4:8787', 'http://localhost:8787', 'https://sync.example.com', 'http://100.128.0.1', 'http://[::1]:8787', 'http://pc.local'];
     assert.deepStrictEqual([on.map(isTailnetServer), off.map(isTailnetServer)], [on.map(() => true), off.map(() => false)]);
-    const at = (address: string) => ({ x: [{ family: 'IPv4', address }] }) as unknown as Parameters<typeof tailnetAddress>[0];
-    assert.deepStrictEqual([tailnetAddress(at('192.168.1.4')), tailnetAddress(at('100.90.1.2'))], [undefined, '100.90.1.2']);
+    const at = (address: string) => ({ x: [{ family: 'IPv4', address }] }) as unknown as Parameters<typeof tailnetAddresses>[0];
+    assert.deepStrictEqual([tailnetAddresses(at('192.168.1.4')), tailnetAddresses(at('100.90.1.2'))], [[], ['100.90.1.2']]);
   });
 });

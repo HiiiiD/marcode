@@ -7,7 +7,7 @@ export const closeFakes = (): void => { for (const c of cleanups.splice(0)) { c(
 
 /** Tailscale's API, as far as Marcode uses it. */
 export async function fakeApi() {
-  const w = { devices: [] as Array<{ nodeId: string; hostname: string; tags?: string[] }>, calls: [] as string[], keyBody: undefined as Record<string, unknown> | undefined, deny: '' };
+  const w = { devices: [{ nodeId: 'mac', hostname: 'mac', addresses: ['127.0.0.1'] }] as Array<{ nodeId: string; hostname: string; tags?: string[]; addresses?: string[] }>, calls: [] as string[], keyBody: undefined as Record<string, unknown> | undefined, deny: '' };
   const server = createServer((req, res) => {
     let body = '';
     req.on('data', (d) => { body += String(d); });
@@ -23,7 +23,8 @@ export async function fakeApi() {
       if (at.startsWith('DELETE /device/')) {
         const known = w.devices.length;
         w.devices = w.devices.filter((d) => !at.endsWith(`/${d.nodeId}`));
-        say(w.devices.length < known ? 200 : 404, {});
+        // Tailscale's own documents name no 404 here.
+        say(w.devices.length < known ? 200 : 400, {});
         return;
       }
       say(at.startsWith('DELETE') ? 200 : 404, {});

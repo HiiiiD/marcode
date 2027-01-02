@@ -117,12 +117,19 @@ suite('marcode sandbox', function () {
       assert.strictEqual((await readTailscale(r.home))?.clientSecret, 'old', 'one that does not work changes nothing');
       r.io.answer = 'good';
       assert.strictEqual((await r.run('tailscale')).code, 0);
-      r.io.tailnetAddress = '127.0.0.1';
-      const answer = fakeTailscaled();
+      r.io.tailnetAddresses = ['127.0.0.1'];
+      let answer = fakeTailscaled();
       const run = r.local.run.bind(r.local);
       r.local.run = async (id, request) => { const stdout = answer(request); if (request.stdin?.startsWith('tskey')) { w.devices.push({ nodeId: 'n9', hostname: 'x' }); } return stdout === undefined ? run(id, request) : { exitCode: 0, stdout, stderr: '' }; };
       const done = await r.run('test');
-      assert.deepStrictEqual([done.code, /ok +over Tailscale/.test(done.text), w.devices, await readRecords(r.home)], [0, true, [], []], done.text);
+      assert.deepStrictEqual([done.code, /ok +over Tailscale/.test(done.text), w.devices.map((d) => d.nodeId), await readRecords(r.home)], [0, true, ['mac'], []], done.text);
+      w.deny = 'DELETE /device';
+      for (const again of [/The test sandbox is deleted, but not everything/, /left over from an earlier test, could not be deleted/]) {
+        answer = fakeTailscaled();
+        const left = await r.run('test');
+        assert.deepStrictEqual([left.code, again.test(left.text), /BROKEN/.test(left.text)], [1, true, false], left.text);
+      }
+      w.deny = '';
       await r.run('tailscale', '--remove');
       assert.strictEqual(await readTailscale(r.home), undefined);
     } finally { closeFakes(); }

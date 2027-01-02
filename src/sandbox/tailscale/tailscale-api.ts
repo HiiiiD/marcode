@@ -7,7 +7,7 @@ const TIMEOUT_MS = 30_000;
 /** Long enough to install Tailscale in a slow sandbox. */
 const KEY_SECONDS = 600;
 
-interface Device { nodeId?: string; id?: string; hostname?: string; tags?: string[] }
+interface Device { nodeId?: string; id?: string; hostname?: string; tags?: string[]; addresses?: string[] }
 
 /** The few calls of Tailscale's API that a sandbox's place on the network needs. Throws with a reason for the user, without secrets. */
 export class TailscaleApi {
@@ -32,7 +32,7 @@ export class TailscaleApi {
       // The secret names its client, which Tailscale therefore ignores here.
       const { status, json } = await this.send('POST', '/oauth/token', { body: new URLSearchParams({ client_id: 'marcode', client_secret: this.settings.clientSecret, grant_type: 'client_credentials' }) });
       if (typeof json.access_token === 'string') { return json.access_token; }
-      throw new Error(status >= 500 ? `Tailscale answered ${status}.` : 'Tailscale does not accept the OAuth client. Run `marcode sandbox tailscale` with a new one.');
+      throw new Error(![400, 401, 403].includes(status) ? `Tailscale answered ${status}. Try again later.` : 'Tailscale does not accept the OAuth client. Run `marcode sandbox tailscale` with a new one.');
     })();
     this.token.catch(() => { this.token = undefined; });
     return this.token;
@@ -59,16 +59,19 @@ export class TailscaleApi {
 
   async removeKey(id: string): Promise<void> { await this.call('DELETE', `/tailnet/-/keys/${encodeURIComponent(id)}`); }
 
-  private async devices(): Promise<Device[]> {
+  async devices(): Promise<Device[]> {
     const listed = await this.call('GET', '/tailnet/-/devices');
     if (!Array.isArray(listed?.devices)) { throw new Error('Tailscale did not list the devices.'); }
     return listed.devices as Device[];
   }
 
-  /** Both rights the client needs, asked for before the first sandbox does. */
+  /** The rights the client needs, tried before the first sandbox does. */
   async check(): Promise<void> {
     await this.removeKey((await this.makeKey()).id);
     await this.devices();
+    // No device has this id. One that may only read is told so, whatever it asks to delete.
+    const { status } = await this.send('DELETE', '/device/marcode-has-no-such-device', { headers: { authorization: `Bearer ${await this.login()}` } });
+    if (status === 401 || status === 403) { throw new Error('The OAuth client may not delete devices. Give it write access to Devices Core.'); }
   }
 
   /** Fine when it is not there. Without an id only a sandbox can be meant, and only one. */
@@ -79,6 +82,9 @@ export class TailscaleApi {
       if (found.length > 1) { throw new Error(`Tailscale has ${found.length} devices called ${hostname}. Delete the ones you do not need there.`); }
       id = found[0]?.nodeId ?? found[0]?.id;
     }
-    if (id !== undefined) { await this.call('DELETE', `/device/${encodeURIComponent(id)}`); }
+    if (id === undefined) { return; }
+    try { await this.call('DELETE', `/device/${encodeURIComponent(id)}`); } catch (err) {
+      if ((await this.devices()).some((d) => d.nodeId === id || d.id === id)) { throw err; }
+    }
   }
 }
