@@ -122,7 +122,8 @@ const record = (more: Partial<SandboxRecord>): SandboxRecord => ({
     const run = r.local.run.bind(r.local);
     r.local.run = async (id, request) => { const stdout = answer(request); return stdout === undefined ? run(id, request) : { exitCode: 0, stdout, stderr: '' }; };
     await assert.rejects(r.prepare(), /let a sandbox reach this computer/);
-    assert.deepStrictEqual([r.local.boxes.length, await r.records(), r.steps], [0, [], ['creating the sandbox', 'connecting it to your Tailscale network']]);
+    await until('it is deleted', async () => r.local.boxes.length === 0 && (await r.records()).length === 0);
+    assert.deepStrictEqual(r.steps, ['creating the sandbox', 'connecting it to your Tailscale network']);
     r.steps.length = 0;
     answer = fakeTailscaled();
     await r.prepare();

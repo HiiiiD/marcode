@@ -108,7 +108,7 @@ suite('marcode sandbox', function () {
     const r = await rig();
     const { w, settings } = await fakeApi();
     try {
-      const creds: SyncCredentials = { server: 'https://marcode-sync.tail1.ts.net', deviceId: 'd1', deviceName: 'mac', token: 't', publicKey: 'p', privateKey: 'k', keys: {} };
+      const creds: SyncCredentials = { server: 'https://marcode-sync.tail1.ts.net', deviceId: 'd1', deviceName: 'mac', token: 't', keys: { publicKey: 'p', privateKey: 'k' }, syncKeys: [] };
       await writeCredentials(r.home, creds);
       assert.match((await r.run('test')).text, /BROKEN .*over Tailscale.*run `marcode sandbox tailscale`/);
       await saveTailscale(r.home, { ...settings, clientSecret: 'old' });
