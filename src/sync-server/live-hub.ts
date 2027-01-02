@@ -30,10 +30,9 @@ export class LiveHub {
     set.add(watcher);
     this.channels.set(channel, set);
     this.joined.set(channel, ++this.joins);
-    res.on('close', () => {
-      set.delete(watcher);
-      if (set.size === 0 && this.channels.get(channel) === set) { this.channels.delete(channel); this.joined.delete(channel); }
-    });
+    // One that is gone without a word must not take the server with it.
+    res.on('error', () => { this.leave(channel, watcher); });
+    res.on('close', () => { this.leave(channel, watcher); });
     return true;
   }
 
@@ -48,8 +47,16 @@ export class LiveHub {
     return { watchers: set.size, joined: this.joined.get(channel) ?? 0 };
   }
 
+  /** Out of the list first: what is still on its way to it can keep the connection open long after. */
   closeDevice(deviceId: string): void {
-    for (const set of this.channels.values()) { for (const w of set) { if (w.deviceId === deviceId) { w.res.end(); } } }
+    for (const [channel, set] of [...this.channels]) {
+      for (const w of [...set]) { if (w.deviceId === deviceId) { this.leave(channel, w); w.res.end(); } }
+    }
+  }
+
+  private leave(channel: string, watcher: Watcher): void {
+    const set = this.channels.get(channel);
+    if (set?.delete(watcher) && set.size === 0) { this.channels.delete(channel); this.joined.delete(channel); }
   }
 
   close(): void {

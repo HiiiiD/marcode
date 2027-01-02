@@ -1195,8 +1195,7 @@ export class SessionManager implements SessionSink {
    * the same transcript to answer a question the first read already answered
    * is a cost paid on every reveal for a case that arises once per reload.
    */
-  private emitSnapshot(id: SessionId, stored: SessionSnapshot): void {
-    const snapshot = this.liveText ? { ...stored, items: this.liveText.over(id, stored.items) } : stored;
+  private emitSnapshot(id: SessionId, snapshot: SessionSnapshot): void {
     const queued = this.queuedMoves.get(id);
     let items = snapshot.items;
     let reopenedAny = false;
@@ -1881,7 +1880,7 @@ export class SessionManager implements SessionSink {
       if (!this.meta.has(ref.sessionId)) { missing.push(ref); continue; }
       const live = this.live.get(ref.sessionId);
       const items = live
-        ? (await live.snapshot()).items
+        ? (await live.snapshot(true)).items
         : (await this.store.tail(ref.sessionId)).items;
       const text = findPayload(items, ref.kind, live?.openItemId);
       if (text === undefined) { missing.push(ref); continue; }
@@ -1919,7 +1918,7 @@ export class SessionManager implements SessionSink {
     const cappedLimit = Math.max(1, Math.min(Math.floor(limit), 200));
     const live = this.live.get(id);
     if (live) {
-      const { items } = await live.snapshot();
+      const { items } = await live.snapshot(true);
       return { items: items.slice(-cappedLimit) };
     }
     return this.store.tail(id, cappedLimit);
@@ -2981,6 +2980,7 @@ export class SessionManager implements SessionSink {
     const id = input.state.id;
     this.foreign.get(id)?.stop();
     this.foreign.delete(id);
+    this.liveText?.detach(id);
     const old = this.live.get(id);
     if (old) { await old.dispose(); this.live.delete(id); }
     const provider = this.providers.get(input.state.providerId);
@@ -3026,6 +3026,7 @@ export class SessionManager implements SessionSink {
     const tail = remote.tail(state, (patch) => { if (this.liveText) { this.liveText.mirrored(id, patch); } else { this.patch(id, patch); } });
     this.foreign.set(id, tail);
     tail.start();
+    session.overlay = (items) => this.liveText?.over(id, items) ?? items;
     this.liveText?.attach(id, async () => (await store.tail(id)).items);
     this.changed();
     return session;

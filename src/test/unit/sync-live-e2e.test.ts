@@ -39,6 +39,7 @@ suite('live text between two machines (end to end)', function () {
     run.emit({ kind: 'turn-start' });
     const words = Array.from({ length: 60 }, (_, i) => `w${i} `);
     let most = 0;
+    let second: string[] = [];
     let written = '';
     for (const word of words) {
       run.emit({ kind: 'text', delta: word });
@@ -48,8 +49,10 @@ suite('live text between two machines (end to end)', function () {
       assert.ok(written.startsWith(now), `${now} is not how it starts`);
       assert.ok(now.length >= most, 'text went back');
       most = now.length;
+      if (word === words[40]) { second = (await (await laptop.host.manager.open(id)).snapshot()).items.map((i) => ('text' in i ? i.text : '')); }
     }
     assert.ok(new Set(sent.flatMap((m) => (m.t === 'session-patch' && m.id === id && m.patch.op !== 'delta' && m.patch.item.role === 'assistant' ? [m.patch.item.text] : []))).size > 8, 'it came in a few big steps');
+    assert.ok((second.at(-1) ?? '').length > 30, `a client that comes now is given what is written so far: ${second.join('|')}`);
     run.emit({ kind: 'turn-end', reason: 'done' });
     await until('whole', () => answers()[0] === written);
     assert.strictEqual(answers().length, 1);

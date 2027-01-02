@@ -1006,9 +1006,15 @@ export class AgentSession {
     this.sink.changed();
   }
 
-  async snapshot(): Promise<SessionSnapshot> {
+  /** Lays what another device is writing over its transcript, for clients only. */
+  overlay?: (items: TranscriptItem[]) => TranscriptItem[];
+
+  /** `stored`: without what is still being written elsewhere, which an agent must not be given. */
+  async snapshot(stored = false): Promise<SessionSnapshot> {
     await this.scheduleFlush();
-    const { items, hasMore } = await this.store.tail(this._state.id);
+    const tail = await this.store.tail(this._state.id);
+    const { hasMore } = tail;
+    const items = stored ? tail.items : this.overlay?.(tail.items) ?? tail.items;
     return {
       ...this._state, items: items.map((i) => this.withBufferedChildren(i)), hasMore,
       ...(this._state.remote

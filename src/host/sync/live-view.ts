@@ -16,6 +16,8 @@ const writtenOf = (item: Answer): Written => ({ text: item.text, thinking: item.
  */
 export class LiveView {
   private readonly known = new Set<string>();
+  /** Given to the clients from here, before the transcript had them. */
+  private readonly added = new Set<string>();
   private last: string | undefined;
   private readonly lives = new Map<string, Live>();
   /** The newest answer of the transcript: what comes late adds to it, or is in it already. */
@@ -34,8 +36,9 @@ export class LiveView {
 
   /** One that does not join on is left out: whoever starts watching later is sent everything from the start. */
   frame(f: LiveFrame): void {
+    const known = this.lives.get(f.itemId);
     const mirrored = this.newest?.id === f.itemId ? this.newest : undefined;
-    const live = this.lives.get(f.itemId)
+    const live = known
       ?? { id: f.itemId, ts: f.ts, ...(f.after !== undefined ? { after: f.after } : {}), text: mirrored?.text ?? '', thinking: mirrored?.thinking ?? '', shown: this.known.has(f.itemId) };
     const next = { text: live.text, thinking: live.thinking };
     for (const field of ['text', 'thinking'] as const) {
@@ -44,7 +47,8 @@ export class LiveView {
       if (piece.at > next[field].length) { return; }
       next[field] = next[field].slice(0, piece.at) + piece.add;
     }
-    if (mirrored && covers(mirrored, next)) { return; }
+    // An old one again, or one the transcript has overtaken.
+    if (covers(live, next)) { if (known && !known.shown) { this.show(known); } return; }
     Object.assign(live, next);
     this.lives.set(live.id, live);
     while (this.lives.size > KEPT) { this.lives.delete(this.lives.keys().next().value!); }
@@ -58,6 +62,7 @@ export class LiveView {
     if (live.after === undefined || live.after !== this.last || !this.ready()) { return; }
     live.shown = true;
     this.known.add(live.id);
+    this.added.add(live.id);
     this.last = live.id;
     this.emit({ op: 'append', item: this.answer(live) });
   }
@@ -74,7 +79,7 @@ export class LiveView {
     if (patch.op === 'delta' || patch.parentItemId !== undefined) { return [patch]; }
     const { item } = patch;
     const live = this.ahead(item);
-    const had = this.known.has(item.id);
+    const had = this.added.has(item.id);
     if (item.role === 'assistant') { this.newest = { id: item.id, ...writtenOf(item) }; }
     if (!live) { this.lives.delete(item.id); }
     if (patch.op === 'replace' || had) { return live?.shown ? [] : [{ op: 'replace', item }]; }

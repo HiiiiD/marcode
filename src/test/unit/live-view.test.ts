@@ -97,4 +97,19 @@ suite('text of another device while it is written', () => {
     w.v.frame(frame('b', 0, 'More', 'a'));
     assert.strictEqual(w.text(), 'u|Hello|More');
   });
+
+  test('an item the clients were never given is added, whatever was read before', () => {
+    const w = view([user('u')]);
+    w.v.start([user('u'), answer('a', 'Hello')]);
+    w.mirror({ op: 'append', item: answer('a', 'Hello') });
+    assert.strictEqual(w.text(), 'u|Hello');
+  });
+
+  test('an old frame sent again does not take text back', () => {
+    const w = view([user('u')]);
+    w.v.frame(frame('a', 0, 'Hel', 'u'));
+    w.v.frame(frame('a', 3, 'lo'));
+    w.v.frame(frame('a', 0, 'Hel', 'u'));
+    assert.strictEqual(w.text(), 'u|Hello');
+  });
 });

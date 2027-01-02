@@ -10,6 +10,7 @@ export interface LiveViewsDeps {
   emit: (id: SessionId, patch: TranscriptPatch) => void;
   ready: (id: SessionId) => boolean;
   againMs?: number;
+  oldMs?: number;
 }
 
 const AGAIN_MS = 1_000;
@@ -70,17 +71,18 @@ export class LiveViews {
         row.view.start(await row.items());
         if (signal.aborted) { return; }
         let heard = false;
-        const end = Date.now() < this.offUntil ? 'old' : await this.deps.watch(id, deviceId, (f) => { heard = true; row.view.frame(f); }, signal);
-        if (end === 'old') { this.offUntil = Math.max(this.offUntil, Date.now() + OLD_SERVER_MS); }
+        const off = Date.now() < this.offUntil;
+        if (!off && await this.deps.watch(id, deviceId, (f) => { heard = true; row.view.frame(f); }, signal) === 'old') { this.offUntil = Math.max(this.offUntil, Date.now() + (this.deps.oldMs ?? OLD_SERVER_MS)); }
         failures = heard ? 0 : failures + 1;
       } catch (err) { failures++; console.error('[mar-code] sync: could not watch a session', err); }
       if (signal.aborted) { return; }
       const again = this.deps.againMs ?? AGAIN_MS;
       const wait = Date.now() < this.offUntil ? this.offUntil - Date.now() : Math.min(LONGEST_MS, again * 2 ** Math.min(failures, 5));
       await new Promise<void>((done) => {
-        const timer = setTimeout(done, wait);
+        const end = (): void => { clearTimeout(timer); signal.removeEventListener('abort', end); done(); };
+        const timer = setTimeout(end, wait);
         timer.unref();
-        signal.addEventListener('abort', () => { clearTimeout(timer); done(); }, { once: true });
+        signal.addEventListener('abort', end, { once: true });
       });
     }
   }
