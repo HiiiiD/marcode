@@ -3235,13 +3235,17 @@ export class SessionManager implements SessionSink {
     this.schedulePersist();
   }
 
+  private persistDue: number | undefined;
+
   private schedulePersist(): void {
     if (this.disposed) { return; }
+    // With several sessions at work there may never be a quiet half second.
+    this.persistDue ??= Date.now() + 2_000;
     if (this.persistTimer) { clearTimeout(this.persistTimer); }
     // persist() awaits real fs calls (writeIndex/flush) that can reject
     // (EPERM/EBUSY are routine on Windows) with nothing here to catch them
     // — never let that become an unhandled rejection.
-    this.persistTimer = setTimeout(() => { this.persist().catch(() => { /* see above */ }); }, 500);
+    this.persistTimer = setTimeout(() => { this.persistDue = undefined; this.persist().catch(() => { /* see above */ }); }, Math.min(500, Math.max(0, this.persistDue - Date.now())));
   }
 
   private async persist(): Promise<void> {
