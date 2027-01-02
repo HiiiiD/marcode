@@ -171,6 +171,19 @@ suite('SandboxCare', () => {
     assert.deepStrictEqual([maker.view(), (await maker.records())[0].stage], [{ gone: true }, 'done']);
   });
 
+  test('its maker also notices when its access went with it', async () => {
+    const r = await rig();
+    r.devices[0].revoked = true;
+    await r.write();
+    r.w.now += 61 * 60_000;
+    await r.look();
+    assert.strictEqual((await r.records())[0].stage, 'given', 'the machine is still there');
+    r.w.state = 'gone';
+    r.w.now += 61 * 60_000;
+    await r.look();
+    assert.strictEqual((await r.records())[0].stage, 'done');
+  });
+
   test('one being prepared or moved back is left alone', async () => {
     const early = await rig([{ ...mine, stage: 'offered' }]);
     await assert.rejects(early.care.act('devS', 'delete'), /still being prepared/);

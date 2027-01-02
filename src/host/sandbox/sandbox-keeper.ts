@@ -103,7 +103,9 @@ export class SandboxKeeper {
 
   private async look(): Promise<void> {
     const { all } = await this.open();
-    for (const { key, session } of await all.records()) {
+    for (const { key, session, gone } of await all.records()) {
+      // Of a test: its machine is gone, and the program that made it too.
+      if (!session && gone) { const left = (await all.records()).find((r) => r.key === key); if (left) { await this.deleteAgain(all, left).catch(() => { /* next time */ }); } }
       if (!session || this.busy.has(session.id)) { continue; }
       // Read again now that nobody works on it: what was read before may be from while somebody did.
       const record = (await all.records()).find((r) => r.key === key);
@@ -148,7 +150,7 @@ export class SandboxKeeper {
       const tries = (this.undeleted.get(record.key) ?? 0) + 1;
       this.undeleted.set(record.key, tries);
       if (tries === TRIES_UNTOLD) {
-        this.deps.warn(record.gone ? `A deleted sandbox could not be taken off your sync server yet: ${reasonOf(err)} Marcode keeps trying.`
+        this.deps.warn(record.gone ? `The access of a deleted sandbox could not be taken away yet: ${reasonOf(err)} Marcode keeps trying.`
           : `A sandbox that is not needed any more (${record.id ?? record.name}) could not be deleted and may still cost money: ${reasonOf(err)} Marcode keeps trying. \`marcode sandbox list\` shows it.`);
       }
       throw err;

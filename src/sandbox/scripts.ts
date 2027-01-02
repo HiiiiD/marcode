@@ -2,8 +2,8 @@ import type { SandboxLogin } from './types';
 
 /** What runs in a new machine before Marcode is there, and what keeps Marcode running afterwards. All of it can run twice. */
 
-const q = (text: string): string => `'${text.replaceAll("'", "'\\''")}'`;
-const HEAD = `set -u
+export const q = (text: string): string => `'${text.replaceAll("'", "'\\''")}'`;
+export const HEAD = `set -u
 D="$HOME/.marcode/sandbox"
 mkdir -p "$D"
 fail() { echo "$1" >&2; exit 1; }
@@ -79,6 +79,7 @@ if [ -f "$D/env.sh" ]; then set -a; . "$D/env.sh"; set +a; fi
 bad=
 while :; do
   start=$(date +%s)
+  if [ -f "$D/network.sh" ]; then bash "$D/network.sh"; fi
   ${MARCODE} machine serve
   code=$?
   now=$(date +%s)
@@ -95,6 +96,8 @@ ${stopSelf ? `printf '%s\\n' ${q(stopSelf)} > "$D/stop.sh"` : 'rm -f "$D/stop.sh
 echo ${Math.floor(idleMinutes)} > "$D/idle"
 # One that is just about to stop itself sees that it is wanted.
 touch "$D/woken"
+CODE=0; if [ -f "$D/network.sh" ]; then bash "$D/network.sh" || CODE=1; fi
 # -o: what the keeper starts outlives it and must not hold the lock.
-nohup setsid flock -n -o "$D/keeper.lock" bash "$D/keeper.sh" >"$D/keeper.log" 2>&1 </dev/null &`;
+nohup setsid flock -n -o "$D/keeper.lock" bash "$D/keeper.sh" >"$D/keeper.log" 2>&1 </dev/null &
+exit $CODE`;
 }

@@ -30,7 +30,9 @@ export interface SandboxRecord {
   deviceId?: string;
   /** The checkout in it. */
   root?: string;
-  /** The machine is deleted and its sync device is not yet. */
+  /** It is, or may be, on the user's Tailscale network; `node` is its id there. */
+  tailnet?: { node?: string };
+  /** The machine is deleted and what it had access to does not know yet. */
   gone?: true;
 }
 

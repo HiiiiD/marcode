@@ -66,6 +66,9 @@ export class SandboxCare {
       const devices = new Map((await readDevices(this.deps.mirrorRoot) ?? []).map((d) => [d.deviceId, d]));
       const machines = await readMachines(this.deps.mirrorRoot);
       const off = this.deps.waker.all().filter((r) => devices.get(r.deviceId!)?.online !== true || machines[r.deviceId!]?.stopped === true);
+      // Deleted from another computer, which took its access away too: what this one still has to clean up starts with seeing that it is gone.
+      const { all } = await this.deps.open();
+      off.push(...(await all.records()).filter((r) => r.stage === 'given' && !r.gone && !r.returned && r.deviceId !== undefined && devices.get(r.deviceId)?.revoked === true));
       for (const id of this.statuses.keys()) { if (!off.some((r) => r.deviceId === id)) { this.statuses.delete(id); } }
       await Promise.all(off.map((r) => this.check(r)));
     } catch (err) { console.error('[mar-code] sandboxes: could not look at the stopped ones', err); }

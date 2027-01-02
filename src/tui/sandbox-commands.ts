@@ -8,11 +8,16 @@ import { type BoatConfig, IDLE_MINUTES, type SandboxConfig, isPassedLogin, isSan
 import type { SandboxRecord } from '../sandbox/records';
 import { type ListedSandbox, Sandboxes } from '../sandbox/sandboxes';
 import { patchSecrets, readSecrets } from '../sandbox/secrets';
+import { readTailscale, removeTailscale, saveTailscale } from '../sandbox/tailscale/settings';
+import { joinNetwork, tailnetFor } from '../sandbox/tailscale/tailnet';
+import { TailscaleApi } from '../sandbox/tailscale/tailscale-api';
+import { readCredentials } from '../sync/credentials';
+import { isTailnetServer } from '../sync/server-url';
 import type { CliCommand } from './cli';
 import { readSecret } from './read-secret';
 
 type AnyCommand = Extract<CliCommand, { kind: 'sandbox' }>;
-type SandboxCommand = Exclude<AnyCommand, { action: 'secret' | 'inside' }>;
+type SandboxCommand = Exclude<AnyCommand, { action: 'secret' | 'inside' | 'tailscale' }>;
 export interface SandboxIo {
   home: string;
   out(line: string): void;
@@ -21,6 +26,8 @@ export interface SandboxIo {
   secret(question: string): Promise<string>;
   open?: ConstructorParameters<typeof Sandboxes>[0]['open'];
   pollMs?: number;
+  /** This computer's, in place of looking for them. */
+  tailnetAddresses?: string[];
   /** Ctrl+C: the test machine is deleted before the program ends. */
   onInterrupt?(stop: () => void): void;
 }
@@ -82,6 +89,36 @@ async function secret({ name, variable }: Extract<AnyCommand, { action: 'secret'
   return 0;
 }
 
+/** Kept only once it is known to work. */
+async function tailscale({ remove }: Extract<AnyCommand, { action: 'tailscale' }>, io: SandboxIo): Promise<number> {
+  if (remove) {
+    await removeTailscale(io.home);
+    io.out('Sandboxes are not put on your Tailscale network any more. Entries of ones you still have stay there until you delete them in Tailscale\'s console.');
+    return 0;
+  }
+  const clientSecret = (await io.secret('Secret of the Tailscale OAuth client: ')).trim();
+  if (!/^[\x21-\x7e]+$/.test(clientSecret)) { io.err(clientSecret ? 'That is not a secret: it has spaces, line breaks or odd characters in it.' : 'No secret given.'); return 2; }
+  const settings = { ...(await readTailscale(io.home).catch(() => undefined)), clientSecret };
+  await new TailscaleApi(settings).check();
+  await saveTailscale(io.home, settings);
+  io.out('New sandboxes join your Tailscale network when your sync server is there. Check the access rule with `marcode sandbox test`.');
+  return 0;
+}
+
+/** The sync server of this PC, when a sandbox needs the user's Tailscale network to get there. */
+async function networkCheck(io: SandboxIo, entry: SandboxConfig, record: () => SandboxRecord, save: (r: SandboxRecord) => Promise<void>): Promise<Parameters<typeof checkProvider>[1]['also']> {
+  const server = (await readCredentials(io.home))?.server;
+  if (!server || !isTailnetServer(server) || entry.reachesServer) { return undefined; }
+  return {
+    rule: 'over Tailscale it reaches your sync server, and not this computer',
+    check: async (run) => {
+      const network = await tailnetFor(io.home, io.tailnetAddresses);
+      if ('refusal' in network) { throw new Error(network.refusal); }
+      await joinNetwork(record(), { ...network, server, run, save: (change) => save({ ...record(), ...change }) });
+    },
+  };
+}
+
 async function inside(verb: string, io: SandboxIo): Promise<number> {
   if (!isInsideVerb(verb)) { io.err(`unknown: ${verb}`); return 2; }
   const say = { log: console.log, warn: console.warn };
@@ -95,7 +132,7 @@ async function inside(verb: string, io: SandboxIo): Promise<number> {
 }
 
 async function test({ name }: SandboxCommand, io: SandboxIo): Promise<number> {
-  const { sandboxes, names } = await sandboxesOf(io);
+  const { sandboxes, names, config } = await sandboxesOf(io);
   const chosen = name ?? (names.length === 1 ? names[0] : undefined);
   if (!chosen) {
     io.err(names.length === 0 ? 'No sandbox provider is set up. Start with `marcode sandbox add boat`, or name a program of your own in config.json (docs/sandboxes.md).' : `Which one? ${names.join(', ')}`);
@@ -103,14 +140,18 @@ async function test({ name }: SandboxCommand, io: SandboxIo): Promise<number> {
   }
   const provider = await sandboxes.provider(chosen);
   for (const old of await sandboxes.list()) {
-    if (!old.test || old.provider !== chosen || (isAlive(old.test.pid) && Date.now() - old.createdAt < 60 * 60_000)) { continue; }
-    await sandboxes.delete(old);
-    io.out(`Deleted ${old.id ?? old.key}, left over from a test that was interrupted.`);
+    if (!old.test || old.provider !== chosen || (!old.gone && isAlive(old.test.pid) && Date.now() - old.createdAt < 60 * 60_000)) { continue; }
+    await sandboxes.delete(old).then(
+      () => { io.out(`Deleted ${old.id ?? old.key}, left over from an earlier test.`); },
+      (err: unknown) => { io.err(`${old.id ?? old.key}, left over from an earlier test, could not be deleted: ${errorText(err)}`); });
   }
   let made: SandboxRecord | undefined;
   const interrupt = new AbortController();
   io.onInterrupt?.(() => { io.err('Stopping. Deleting the test sandbox first…'); interrupt.abort(new Error('Interrupted.')); });
-  const ok = await checkProvider(provider, {
+  const also = await networkCheck(io, config[chosen], () => made!, async (record) => { await sandboxes.save(record); made = record; });
+  let clean = true;
+  const kept = await checkProvider(provider, {
+    ...(also ? { also } : {}),
     signal: interrupt.signal,
     report: (rule, problem) => { io.out(problem === undefined ? `  ok      ${rule}` : `  BROKEN  ${rule}: ${problem}`); },
     create: async () => { const record = await sandboxes.create(chosen, 'marcode-test', { test: { pid: process.pid } }); made = record; return record; },
@@ -118,8 +159,14 @@ async function test({ name }: SandboxCommand, io: SandboxIo): Promise<number> {
   }).finally(async () => {
     // Also the one whose `create` never answered.
     const left = made ?? (await sandboxes.list()).find((s) => s.test?.pid === process.pid && s.provider === chosen && !s.id);
-    if (left) { await sandboxes.delete(left).catch((err: unknown) => { io.err(`The test sandbox may still be there: ${errorText(err)} Delete it with \`marcode sandbox delete ${left.id ?? left.key} --yes\`.`); }); }
+    if (!left) { return; }
+    await sandboxes.delete(left).catch(async (err: unknown) => {
+      clean = false;
+      const gone = (await sandboxes.records()).find((r) => r.key === left.key)?.gone;
+      io.err(`${gone ? 'The test sandbox is deleted, but not everything about it' : 'The test sandbox may still be there'}: ${errorText(err)} ${gone ? 'Try that again' : 'Delete it'} with \`marcode sandbox delete ${left.id ?? left.key} --yes\`.`);
+    });
   });
+  const ok = kept && clean;
   io.out(ok ? `"${chosen}" keeps every rule.` : `"${chosen}" cannot be used until that is fixed.`);
   return ok ? 0 : 1;
 }
@@ -140,6 +187,7 @@ async function list(io: SandboxIo): Promise<number> {
 export async function runSandboxCommand(cmd: AnyCommand, io: SandboxIo = realIo()): Promise<number> {
   try {
     if (cmd.action === 'secret') { return await secret(cmd, io); }
+    if (cmd.action === 'tailscale') { return await tailscale(cmd, io); }
     if (cmd.action === 'inside') { return await inside(cmd.verb, io); }
     if (cmd.action === 'add') { return await add(cmd, io); }
     if (cmd.action === 'test') { return await test(cmd, io); }
