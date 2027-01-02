@@ -38,6 +38,8 @@ export interface Machine {
   host: HostHandle; creds: SyncCredentials; home: string; repo: string; router: MessageRouter;
   /** What this machine's router answered. */
   answers: HostToWebview[];
+  /** What this machine's host sent to every client. */
+  sent: HostToWebview[];
   row(id: string): SessionState | undefined;
   dispose(): Promise<void>;
   again(): Promise<Machine>;
@@ -66,8 +68,9 @@ export async function twoHosts(opts: { repos?: [string, string]; laptop?: object
     const cache = AccountCache.open(path.join(home, 'account.sqlite'));
     cache.writeCatalog({ instance: 'fake', models: [{ id: 'fake-1', displayName: 'Fake 1' }], fetchedAt: 1 });
     cache.close();
+    const sent: HostToWebview[] = [];
     const host = await createHost({
-      workspaceDir: await resolveWorkspaceDir(home, repo), hostKind: 'tui', workspaceRoots: () => [repo], emit: () => {},
+      workspaceDir: await resolveWorkspaceDir(home, repo), hostKind: 'tui', workspaceRoots: () => [repo], emit: (m) => { sent.push(m); },
       notify: { warn: () => {} }, marcodeHome: home, config: { ...defaultHostConfig(), enabledProviders: ['fake'] }, pollMs: 100,
       ...(creds === laptop.value && opts.openSandbox ? { openSandbox: opts.openSandbox } : {}),
     });
@@ -78,7 +81,7 @@ export async function twoHosts(opts: { repos?: [string, string]; laptop?: object
     const answers: HostToWebview[] = [];
     const router = new MessageRouter(host.manager, (m) => { answers.push(m); }, repo);
     const row = (id: string): SessionState | undefined => host.manager.summaries().find((s) => s.id === id);
-    return { host, creds, home, repo, router, answers, row, dispose, again: () => boot(creds, sync, { home, repo }) };
+    return { host, creds, home, repo, router, answers, sent, row, dispose, again: () => boot(creds, sync, { home, repo }) };
   };
   const at = async (repo: string | undefined) => (repo ? { home: await tmp('marcode-two-home-'), repo } : undefined);
   return { stop, desk: await boot(desk.value, { acceptWork: true }, await at(opts.repos?.[0])), laptop: await boot(laptop.value, opts.laptop ?? {}, await at(opts.repos?.[1])) };

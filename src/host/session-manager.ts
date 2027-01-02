@@ -22,6 +22,7 @@ import type { MoveService } from './sync/move-service';
 import type { HandoffService } from './sync/handoff-service';
 import type { CommandSender } from './sync/command-sender';
 import type { HandedOff } from './sync/handed-off';
+import type { LiveText } from './sync/live-text';
 import { type Ceded, CLEARED_REMOTELY, type RemoteSessions } from './sync/remote-sessions';
 import type { OwnClaim, OwnerInfo, SessionOwnership } from './session-ownership';
 import { findPayload, type ResolvedBlock } from './session-refs';
@@ -1194,7 +1195,8 @@ export class SessionManager implements SessionSink {
    * the same transcript to answer a question the first read already answered
    * is a cost paid on every reveal for a case that arises once per reload.
    */
-  private emitSnapshot(id: SessionId, snapshot: SessionSnapshot): void {
+  private emitSnapshot(id: SessionId, stored: SessionSnapshot): void {
+    const snapshot = this.liveText ? { ...stored, items: this.liveText.over(id, stored.items) } : stored;
     const queued = this.queuedMoves.get(id);
     let items = snapshot.items;
     let reopenedAny = false;
@@ -2122,6 +2124,7 @@ export class SessionManager implements SessionSink {
       if (await this.isDiscardable(id, state)) { await this.remove(id); continue; }
       await this.digestHidden(id);
     }
+    this.liveText?.refresh();
   }
 
   /** Leased by another host: this one may read it but never run, write, discard or delete it. */
@@ -2469,6 +2472,7 @@ export class SessionManager implements SessionSink {
   // --- SessionSink ---
 
   patch(id: SessionId, patch: TranscriptPatch): void {
+    this.liveText?.tap(id, patch);
     if (!this.visible.has(id)) { return; }
     const buffer = this.snapshotting.get(id);
     if (buffer) { buffer.push(patch); return; }
@@ -2558,6 +2562,19 @@ export class SessionManager implements SessionSink {
 
   moveService?: MoveService;
   setMoveService(service: MoveService): void { this.moveService = service; }
+
+  private liveText?: LiveText;
+  /** Call before `init()`. */
+  setLiveText(liveText: LiveText): void { this.liveText = liveText; }
+
+  /** The device to hear a session's text from while it is written: somebody looks at it here, and that device is there. */
+  liveSource(id: SessionId): string | undefined {
+    const remote = this.visible.has(id) ? this.meta.get(id)?.remote : undefined;
+    return remote?.online ? remote.deviceId : undefined;
+  }
+
+  /** False while its snapshot is on the way: what is new by then goes into a pane that does not have the rest yet. */
+  takesPatches(id: SessionId): boolean { return this.visible.has(id) && !this.snapshotting.has(id); }
 
   private shellAliasTable: ShellAliasTable = DEFAULT_SHELL_ALIASES;
   setShellAliases(table: ShellAliasTable): void { this.shellAliasTable = table; }
@@ -2652,6 +2669,7 @@ export class SessionManager implements SessionSink {
         try { await this.cede(c, this.remote); } finally { release(); }
       }
       if (adopt.length + update.length + drop.length + ceded.length > 0) { this.emit({ t: 'sessions-changed', sessions: this.summaries() }); }
+      this.liveText?.refresh();
     } catch (err) {
       console.error('[mar-code] remote roster sync failed', err);
     }
@@ -2768,6 +2786,7 @@ export class SessionManager implements SessionSink {
   private async detachForeign(id: SessionId): Promise<void> {
     this.foreign.get(id)?.stop();
     this.foreign.delete(id);
+    this.liveText?.detach(id);
     const session = this.live.get(id);
     if (session) { await session.dispose(); this.live.delete(id); }
   }
@@ -3004,9 +3023,10 @@ export class SessionManager implements SessionSink {
     store.markForeign(id);
     const session = new AgentSession(state, dormantProvider(provider), store, this);
     this.live.set(id, session);
-    const tail = remote.tail(state, (patch) => { this.patch(id, patch); });
+    const tail = remote.tail(state, (patch) => { if (this.liveText) { this.liveText.mirrored(id, patch); } else { this.patch(id, patch); } });
     this.foreign.set(id, tail);
     tail.start();
+    this.liveText?.attach(id, async () => (await store.tail(id)).items);
     this.changed();
     return session;
   }

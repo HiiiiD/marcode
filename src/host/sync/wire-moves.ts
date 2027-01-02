@@ -20,6 +20,7 @@ import { CommandExecutor } from './command-executor';
 import { CommandSender } from './command-sender';
 import { OutgoingFile } from './outgoing-file';
 import { HandedOff } from './handed-off';
+import { LiveText } from './live-text';
 import { HandoffService } from './handoff-service';
 import { MoveHolds } from './move-holds';
 import { MoveResponder } from './move-responder';
@@ -44,6 +45,8 @@ export function wireMoves(deps: {
     root: stores.mirrorRoot, handedOff, wakeable: (deviceId) => sandboxes.waker.has(deviceId), sandbox: (deviceId, now) => sandboxes.care.view(deviceId, now), windowProjects: () => manager.windowProjects(), tailIntervalMs: deps.pollMs,
     owners: { key: (id) => ownerKey(creds, id), self: { deviceId: creds.deviceId, deviceName: creds.deviceName }, sync: stores.state },
   }));
+  const live = new LiveText({ manager, home: deps.home, excluded: deps.excluded });
+  manager.setLiveText(live);
   const threads = new ThreadPublisher({ state: stores.state, providers: deps.providers, publishable, excluded: deps.excluded });
   manager.setTurnListener((id) => { void threads.turnEnded(id); });
   // Read again each time: another host may have taken over a rotated key since.
@@ -142,6 +145,6 @@ export function wireMoves(deps: {
     },
     sandboxes: sandboxes.care,
     active: () => responder.active() + moves.active() + handoffs.active() + sender.active(),
-    dispose: async () => { handoffs.dispose(); await sandboxes.dispose(); sender.dispose(); responder.dispose(); await executor.dispose(); await moves.dispose(); },
+    dispose: async () => { live.dispose(); handoffs.dispose(); await sandboxes.dispose(); sender.dispose(); responder.dispose(); await executor.dispose(); await moves.dispose(); },
   };
 }
