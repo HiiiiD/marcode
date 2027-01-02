@@ -11,6 +11,7 @@ import type { LeaseHost } from '../lease';
 import type { SessionManager } from '../session-manager';
 import { AllMachines } from '../machines/machine-source';
 import { PairedDevices } from '../machines/paired-devices';
+import type { SandboxCare } from '../sandbox/care';
 import { retireDevice } from '../sandbox/retire-device';
 import type { Whereabouts } from '../sandbox/sandbox-keeper';
 import { SandboxMachines, type SandboxMachinesDeps } from '../sandbox/sandbox-machines';
@@ -34,13 +35,13 @@ export function wireMoves(deps: {
   sessions: SessionPublisher; providers: Map<string, AgentProvider>; projects: ProjectResolver; roots: () => string[];
   excluded: string[]; takeOverAfterMinutes: number; pollMs?: number; hostKind: LeaseHost; workspace: string; reveal: (id: string) => Promise<void>; warn: (message: string) => void;
   openSandbox?: SandboxMachinesDeps['open'];
-}): { resume(): Promise<void>; /** Sessions on their way in or out. */ active(): number; dispose(): Promise<void> } {
+}): { resume(): Promise<void>; /** Sessions on their way in or out. */ active(): number; sandboxes: Pick<SandboxCare, 'list' | 'act'>; dispose(): Promise<void> } {
   const { manager, stores, creds } = deps;
   const publishable = (id: string) => manager.publishableSession(id);
   const handedOff = new HandedOff(stores.state, deps.workspace);
   manager.setHandedOff(handedOff);
   manager.setRemoteSessions(new RemoteSessions({
-    root: stores.mirrorRoot, handedOff, wakeable: (deviceId) => sandboxes.waker.has(deviceId), windowProjects: () => manager.windowProjects(), tailIntervalMs: deps.pollMs,
+    root: stores.mirrorRoot, handedOff, wakeable: (deviceId) => sandboxes.waker.has(deviceId), sandbox: (deviceId, now) => sandboxes.care.view(deviceId, now), windowProjects: () => manager.windowProjects(), tailIntervalMs: deps.pollMs,
     owners: { key: (id) => ownerKey(creds, id), self: { deviceId: creds.deviceId, deviceName: creds.deviceName }, sync: stores.state },
   }));
   const threads = new ThreadPublisher({ state: stores.state, providers: deps.providers, publishable, excluded: deps.excluded });
@@ -92,6 +93,9 @@ export function wireMoves(deps: {
         },
       };
     },
+    session: (id) => { const s = manager.summaries().find((x) => x.id === id); return s && (s.name || s.title); },
+    arriving: (id) => stores.state.allArrivals().some((a) => a.sessionId === id),
+    changed: () => { void manager.syncRoster(); },
     ...(deps.openSandbox ? { open: deps.openSandbox } : {}),
     ...(deps.pollMs !== undefined ? { pollMs: deps.pollMs } : {}),
   });
@@ -136,6 +140,7 @@ export function wireMoves(deps: {
       void Promise.all(deps.roots().map((root) => pruneKept(root))).catch(() => { /* the next start tries again */ });
       await holds.resume(); moves.start(); handoffs.start(); sandboxes.start(); await sender.restore();
     },
+    sandboxes: sandboxes.care,
     active: () => responder.active() + moves.active() + handoffs.active() + sender.active(),
     dispose: async () => { handoffs.dispose(); await sandboxes.dispose(); sender.dispose(); responder.dispose(); await executor.dispose(); await moves.dispose(); },
   };

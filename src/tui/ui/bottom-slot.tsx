@@ -2,6 +2,7 @@ import { gapNotice } from '../../client-core/remote-session';
 import type { SessionId } from '../../protocol/messages';
 import { bottomSlot } from '../view/bottom-slot';
 import type { PickerKind } from '../view/pickers';
+import { sandboxBlocks } from '../../client-core/sync/sandbox-view';
 import { ApprovalPrompt } from './approval-prompt';
 import { Composer } from './composer';
 import { ForeignBanner } from './foreign-banner';
@@ -31,13 +32,15 @@ export function BottomSlotView(props: SlotProps) {
 function Slot({ sessionId, focused, onOpenPicker }: SlotProps) {
   const { state, workerTarget } = useTuiStore();
   const pane = state.byId[sessionId];
-  const slot = bottomSlot(pane?.summary ?? state.sessions.find((s) => s.id === sessionId), pane);
+  const summary = pane?.summary ?? state.sessions.find((s) => s.id === sessionId);
+  const slot = bottomSlot(summary, pane);
   switch (slot.kind) {
     case 'question':
       return <QuestionPrompt key={slot.request.requestId} sessionId={sessionId} request={slot.request} focused={focused} />;
     case 'permission':
       return <ApprovalPrompt key={slot.request.requestId} sessionId={sessionId} request={slot.request} focused={focused} />;
-    case 'foreign': return <ForeignBanner text={slot.text} {...(slot.hint ? { hint: slot.hint } : {})} />;
+    // Its `HandoffLines` say it already.
+    case 'foreign': return summary && sandboxBlocks(summary) ? null : <ForeignBanner text={slot.text} {...(slot.hint ? { hint: slot.hint } : {})} />;
     case 'composer':
       if (workerTarget?.paneId === sessionId) {
         return <WorkerMessageBar key={workerTarget.workerId} target={workerTarget} focused={focused} />;

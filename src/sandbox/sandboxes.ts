@@ -142,12 +142,17 @@ export class Sandboxes {
   save(record: SandboxRecord): Promise<void> { return saveRecord(this.deps.home, record); }
   records(): Promise<SandboxRecord[]> { return readRecords(this.deps.home); }
 
+  /** Only the machine, for one that is written down elsewhere. */
+  async destroy(record: SandboxRecord): Promise<void> {
+    const provider = await this.of(record);
+    const id = await this.idOf(record, provider);
+    if (id) { await provider.delete(id); }
+  }
+
   /** The machine first: as long as it may exist, it stays listed. */
   async delete(record: SandboxRecord): Promise<void> {
     if (!record.gone) {
-      const provider = await this.of(record);
-      const id = await this.idOf(record, provider);
-      if (id) { await provider.delete(id); }
+      await this.destroy(record);
       if (record.session) { await this.save({ ...record, gone: true }); }
     }
     if (record.session) { await this.deps.retire?.(record); }

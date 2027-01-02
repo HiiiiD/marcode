@@ -54,7 +54,9 @@ suite('move dialog view', () => {
     const p = panel({ stopped: true, sandbox: true, startFailed: { reason: 'Boat: no credit left.', takeOver: true } });
     const v = view(p);
     assert.deepStrictEqual([v.action.label, v.instead], ['Move here', 'Take over']);
-    assert.match(v.warning!, /Boat: no credit left\. Taking over goes on here without it: changes that were not pushed stay in the sandbox/);
+    assert.match(v.warning!, /could not be started\. Boat: no credit left\. Taking over goes on here without the sandbox, which is kept/);
+    assert.match(view(p, { status: { state: 'failed', reason: 'Boat: no credit left.' } }).warning!, /^Taking over/);
+    assert.strictEqual(view(p, { status: { state: 'waiting', step: 'wake' } }).warning, undefined);
     assert.deepStrictEqual([moveMessage(p, initialChoice(p))?.t, moveMessage(p, initialChoice(p), true)?.t], ['move-session', 'take-over-session']);
     assert.strictEqual(view(p, { status: { state: 'waiting', step: 'wake' } }).instead, undefined);
     assert.strictEqual(view(panel({ stopped: true, startFailed: { reason: 'x.' } })).instead, undefined);

@@ -199,6 +199,21 @@ suite('RemoteSessions in the manager', () => {
     assert.strictEqual(h.manager.visibleIds().includes('r1'), true);
   });
 
+  test('a sandbox that went away without a word is out of reach, unless its provider says that it is off', async () => {
+    const h = await host();
+    await mirrorSession(remoteState());
+    await mirror.setDevices([{ deviceId: 'devA', name: 'Boat', online: false, lastSeenAt: 100, restricted: true }]);
+    await mirror.flush();
+    for (const off of [undefined, true] as const) {
+      h.manager.setRemoteSessions(new RemoteSessions({
+        root: mirrorRoot, windowProjects: async () => new Set(['github.com/a/b']), tailIntervalMs: 20, wakeable: () => true, sandbox: () => (off ? { off } : undefined),
+      }));
+      await h.manager.syncRoster();
+      const { reach, lost } = h.manager.summaries().find((s) => s.id === 'r1')!.remote!;
+      assert.deepStrictEqual([reach, lost], ['stopped', off ? undefined : true]);
+    }
+  });
+
   test('a remote row says whether it takes messages, and loses what its owner no longer reports', async () => {
     const h = await host();
     const row = () => h.manager.summaries().find((s) => s.id === 'r1')!;

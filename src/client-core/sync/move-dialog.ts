@@ -74,7 +74,7 @@ export function moveDialogView(input: { panel: MovePanel; status?: MoveStatus; c
     ? `${panel.ownerName} was last seen ${seenAt(panel.lastSeenAt, input.now)} (${lastSeen(panel.lastSeenAt, input.now ?? Date.now())}). ${back
       ? `A turn it was running is lost. Changes made on ${panel.ownerName} that were not pushed are not here. ${folder(back.root)} is as you left it.`
       : 'A turn it was running is lost, and code it didn\'t push isn\'t here.'}`
-    : panel.startFailed?.takeOver ? `The sandbox could not be started a moment ago: ${panel.startFailed.reason} Taking over goes on here without it: changes that were not pushed stay in the sandbox, which is kept.` : undefined;
+    : panel.startFailed?.takeOver && status?.state !== 'waiting' ? `${status?.state === 'failed' ? '' : `The sandbox could not be started. ${panel.startFailed.reason} `}Taking over goes on here without the sandbox, which is kept with any changes that were not pushed.` : undefined;
   const options: MoveDialogView['options'] = back ? [] : panel.checkouts.map((c) => ({ key: `root:${c.root}`, label: c.branch ? `${folder(c.root)} · ${c.branch}` : folder(c.root), detail: c.root }));
   if (worktreeOffered(panel)) { options.push({ key: `worktree:${panel.branch!}`, label: `New worktree for ${panel.branch!}` }); }
   const kind = takeOver ? 'take-over' as const : 'move' as const;

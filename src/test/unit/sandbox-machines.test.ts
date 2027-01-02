@@ -58,7 +58,7 @@ async function rig(sandboxes: object = {}) {
     home, workspace: '/ws/one', mirrorRoot, open: async () => local, where: async () => world.where, warn: (text) => { warned.push(text); },
     retire: async (r) => { if (world.retire) { throw new Error(world.retire); } retired.push(r.deviceId ?? 'unknown'); },
     server: async () => (world.signedIn ? { url: world.url, canRestrict: world.canRestrict, pair: async () => world.code } : undefined),
-    failed: (...args) => { failed.push(args.join('|')); }, note: (_id, text) => { notes.push(text); }, releases: '', pollMs: 5,
+    failed: (...args) => { failed.push(args.join('|')); }, note: (_id, text) => { notes.push(text); }, releases: '', pollMs: 5, session: () => undefined, arriving: () => false, changed: () => {},
   };
   const machines = new SandboxMachines(deps);
   cleanups.push(() => machines.dispose());

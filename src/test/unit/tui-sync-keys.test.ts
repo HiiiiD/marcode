@@ -46,6 +46,18 @@ suite('tui sync keys', () => {
     assert.deepStrictEqual(syncKey('escape', ctx({ busy: true })), { t: 'close' });
   });
 
+  test('on a sandbox row s stops, k keeps it longer and d asks before deleting, as far as each fits', () => {
+    const on = (row: object, over: Partial<SyncKeyContext> = {}): SyncKeyContext => ctx({ rows: [{ kind: 'sandbox', id: 'd1', acts: ['stop', 'delete'], ...row } as SyncKeyContext['rows'][number]], ...over });
+    const stop = { t: 'sandbox', id: 'd1', act: 'stop' } as const;
+    assert.deepStrictEqual(syncKey('s', on({})), stop);
+    assert.deepStrictEqual(syncKey('s', on({ working: true })), { t: 'confirm', what: stop });
+    assert.strictEqual(syncKey('k', on({})), undefined);
+    assert.deepStrictEqual(syncKey('k', on({ acts: ['keep'] })), { t: 'sandbox', id: 'd1', act: 'keep' });
+    assert.deepStrictEqual(syncKey('d', on({})), { t: 'confirm', what: { t: 'sandbox', id: 'd1', act: 'delete' } });
+    assert.deepStrictEqual(syncKey('y', on({}, { confirming: stop })), stop);
+    assert.strictEqual(syncKey('d', ctx({ index: 1 })), undefined);
+  });
+
   test('on a project row, s shares and k keeps it separate', () => {
     assert.deepStrictEqual(syncKey('k', ctx({ index: 3 })), { t: 'project', path: '/w/a', choice: 'own' });
     assert.deepStrictEqual(syncKey('s', ctx({ index: 3 })), { t: 'project', path: '/w/a', choice: 'shared' });

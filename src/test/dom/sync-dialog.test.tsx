@@ -246,4 +246,23 @@ suite("Accepting work", () => {
     const dialog = await open({ ...PAIRED, machine, devices });
     assert.strictEqual(dialog.getAllByText("accepts work").length, 1);
   });
+
+  test("sandboxes are listed; stopping one that works and deleting one ask first", async () => {
+    const dialog = await open({ ...PAIRED, sandboxes: [
+      { id: "s1", name: "Add CSV export", provider: "Boat", state: "running", working: true },
+      { id: "s2", name: "Fix login bug", provider: "Boat", state: "unknown", problem: "Boat does not answer." },
+    ] });
+    dialog.getByText("Boat · working");
+    dialog.getByText("Boat does not answer.");
+    const sent = () => posted().filter((m) => m.t === "sync-sandbox");
+    await userEvent.click(dialog.getByRole("button", { name: "More actions for the sandbox of Add CSV export" }));
+    await userEvent.click(await screen.findByRole("menuitem", { name: "Stop" }));
+    assert.deepStrictEqual(sent(), []);
+    await userEvent.click(dialog.getByRole("button", { name: "Stop" }));
+    await userEvent.click(dialog.getByRole("button", { name: "More actions for the sandbox of Fix login bug" }));
+    await userEvent.click(await screen.findByRole("menuitem", { name: "Delete…" }));
+    dialog.getByText(/Delete the sandbox of "Fix login bug" on Boat/);
+    await userEvent.click(dialog.getByRole("button", { name: "Delete" }));
+    assert.deepStrictEqual(sent(), [{ t: "sync-sandbox", sandbox: "s1", act: "stop" }, { t: "sync-sandbox", sandbox: "s2", act: "delete" }]);
+  });
 });

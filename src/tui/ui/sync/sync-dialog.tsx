@@ -1,6 +1,7 @@
 import { useKeyboard } from '@opentui/react';
 import { useEffect, useRef, useState } from 'react';
 import { codeGroups, countdown, hostOf, lastSeen, middleTruncate } from '../../../client-core/sync/sync-format';
+import { deleteSandboxText, sandboxLine, stopWorkingText } from '../../../client-core/sync/sandbox-view';
 import type { SyncPanel } from '../../../protocol/messages';
 import { syncKey, type SyncConfirm, type SyncRow } from '../../view/sync-keys';
 import { useTuiStore } from '../store';
@@ -20,6 +21,7 @@ function rowsOf(panel: Paired): SyncRow[] {
   return [
     ...panel.devices.filter((d) => !d.revoked || d.unfinishedRevoke)
       .map((d): SyncRow => ({ kind: 'device', deviceId: d.deviceId, self: d.self, revoked: d.revoked, unfinishedRevoke: d.unfinishedRevoke })),
+    ...(panel.sandboxes ?? []).map((s): SyncRow => ({ kind: 'sandbox', id: s.id, acts: sandboxLine(s).acts, working: s.working })),
     ...panel.projects.map((p): SyncRow => ({ kind: 'project', path: p.path, choice: p.choice })),
   ];
 }
@@ -49,6 +51,7 @@ function PairedView({ panel, onClose }: { panel: Paired; onClose(): void }) {
       case 'cancel': st.set({ confirming: undefined }); return;
       case 'confirm': st.set({ confirming: action.what }); return;
       case 'revoke': st.set({ confirming: undefined }); post({ t: 'sync-revoke', deviceId: action.deviceId }); return;
+      case 'sandbox': st.set({ confirming: undefined }); post({ t: 'sync-sandbox', sandbox: action.id, act: action.act }); return;
       case 'leave': st.set({ confirming: undefined }); post({ t: 'sync-leave' }); return;
       case 'accept-work': {
         const machine = panel.machine;
@@ -74,6 +77,8 @@ function PairedView({ panel, onClose }: { panel: Paired; onClose(): void }) {
   const { index, confirming } = st.view;
   const host = hostOf(panel.server);
   const deviceName = (id: string) => panel.devices.find((d) => d.deviceId === id)?.name ?? id;
+  const sandbox = confirming?.t === 'sandbox' ? panel.sandboxes?.find((s) => s.id === confirming.id) : undefined;
+  const asked = sandbox && (confirming?.t === 'sandbox' && confirming.act === 'delete' ? deleteSandboxText(sandbox.name, sandbox.provider) : stopWorkingText(sandbox.name));
   const left = panel.pairing ? countdown(panel.pairing.expiresAt, now) : '';
   return (
     <box flexDirection="column" flexShrink={0}>
@@ -98,6 +103,21 @@ function PairedView({ panel, onClose }: { panel: Paired; onClose(): void }) {
               </text>
             );
           }
+          if (row.kind === 'sandbox') {
+            const s = panel.sandboxes!.find((x) => x.id === row.id)!;
+            const { text, problem } = sandboxLine(s);
+            return (
+              <box key={row.id} flexDirection="column">
+                {i === rows.findIndex((r) => r.kind === 'sandbox') ? <text fg="gray">Sandboxes</text> : null}
+                <text attributes={i === index ? 1 : 0}>
+                  <span>{marker}</span>
+                  <span>{middleTruncate(s.name, 30)}</span>
+                  <span fg="gray">{`  ${text}`}</span>
+                </text>
+                {problem ? <text fg="yellow">{`    ${problem}`}</text> : null}
+              </box>
+            );
+          }
           const p = panel.projects.find((x) => x.path === row.path)!;
           return (
             <box key={row.path} flexDirection="column">
@@ -120,8 +140,9 @@ function PairedView({ panel, onClose }: { panel: Paired; onClose(): void }) {
         {confirming?.t === 'revoke' ? (
           <text fg="yellow">{`Revoke ${deviceName(confirming.deviceId)}? It keeps what it already downloaded; anything synced from now on uses a key it never had. (y/n)`}</text>
         ) : null}
+        {asked ? <text fg="yellow">{`${asked} (y/n)`}</text> : null}
         {confirming?.t === 'leave' ? <text fg="yellow">Leave sync? This device stops syncing and forgets its keys. (y/n)</text> : null}
-        <text fg="gray">{panel.busy ? 'Working…' : `↑↓ move · ${panel.machine ? 'a accept work · ' : ''}p add a device · r revoke · s/k share or keep separate · l leave · Esc close`}</text>
+        <text fg="gray">{panel.busy ? 'Working…' : `↑↓ move · ${panel.machine ? 'a accept work · ' : ''}p add a device · r revoke · ${panel.sandboxes ? 'on a sandbox s stop, k keep longer, d delete · ' : ''}s/k share or keep separate · l leave · Esc close`}</text>
       </Dialog>
     </box>
   );

@@ -77,6 +77,8 @@ export class SandboxKeeper {
   /** The name a record gives the process that works on it. */
   async self(): Promise<string> { await this.beats.beat(); return this.beats.id; }
 
+  isBusy(sessionId: string): boolean { return this.busy.has(sessionId); }
+
   track(sessionId: string, work: Promise<unknown>): void {
     const all = this.busy.get(sessionId) ?? new Set();
     this.busy.set(sessionId, all);
@@ -157,7 +159,8 @@ export class SandboxKeeper {
   async cameBack({ deviceId, sessionId, cwd, returned }: CameBack): Promise<void> {
     const { all } = await this.open();
     const found = (await all.records()).find((r) => r.deviceId === deviceId && !r.gone);
-    if (!found) { return; }
+    // Given up already: what is left of it is being deleted.
+    if (!found || found.stage === 'done') { return; }
     const back = { cwd, ...(returned ? { code: returned } : {}) };
     const record: SandboxRecord = { ...found, stage: 'given', by: await this.self(), returned: back };
     await all.save(record);

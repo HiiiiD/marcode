@@ -140,6 +140,13 @@ test('once there, the pane says so, with the machine in its title', async () => 
   expect(m!.frame()).toContain('fixer PC-desk');
 });
 
+test('a session whose sandbox is gone says so once, with what to do', async () => {
+  const remote: NonNullable<SessionState['remote']> = { deviceId: 'd', deviceName: 'Boat', online: false, lastSeenAt: 1, relCwd: '.', reach: 'offline', handedOff: true, inSandbox: true, sandbox: { gone: true } };
+  await app({ remote });
+  expect(m!.frame().split('sandbox is gone').length - 1).toBe(1);
+  expect(m!.frame()).toContain('m in the session list takes it over');
+});
+
 test('m on a session that is over there moves it back', async () => {
   const remote: NonNullable<SessionState['remote']> = { deviceId: 'd', deviceName: 'PC-desk', online: true, lastSeenAt: 1, relCwd: '.', reach: 'ok', handedOff: true };
   await app({ remote });

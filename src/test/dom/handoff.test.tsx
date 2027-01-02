@@ -169,4 +169,32 @@ suite("a session on its way to another machine", () => {
     hydrate({ remote: remote({ reach: "closed" }), status: "awaiting-approval" }, false);
     assert.strictEqual(screen.queryByRole("button", { name: /needs you/ }) === null, true);
   });
+
+  test("its sandbox is deleted from the pane's menu, after asking", async () => {
+    renderApp();
+    hydrate({ remote: remote({ deviceName: "Boat", inSandbox: true }) });
+    await userEvent.click(screen.getByLabelText("More pane actions for Session a"));
+    await userEvent.click(await screen.findByRole("menuitem", { name: /Delete sandbox/ }));
+    await screen.findByText(/Code you have not moved back is lost/);
+    await userEvent.click(screen.getByRole("button", { name: "Delete sandbox" }));
+    assert.deepStrictEqual(posted().filter((m) => m.t === "sync-sandbox"), [{ t: "sync-sandbox", sandbox: "d", act: "delete" }]);
+    assert.strictEqual(screen.queryByRole("dialog") === null, true);
+  });
+
+  test("before it is deleted by its provider the pane offers to keep it or move back", async () => {
+    renderApp();
+    hydrate({ remote: remote({ deviceName: "Boat", inSandbox: true, online: false, reach: "stopped", sandbox: { expiresAt: Date.now() + 3_600_000 } }) });
+    screen.getByText(/Boat may delete this sandbox/);
+    screen.getByRole("button", { name: "Move back" });
+    await userEvent.click(screen.getByRole("button", { name: "Keep longer" }));
+    assert.deepStrictEqual(posted().filter((m) => m.t === "sync-sandbox"), [{ t: "sync-sandbox", sandbox: "d", act: "keep" }]);
+  });
+
+  test("once it is gone the pane offers to take the session over", async () => {
+    renderApp();
+    hydrate({ remote: remote({ deviceName: "Boat", inSandbox: true, online: false, reach: "offline", sandbox: { gone: true } }) });
+    assert.strictEqual(screen.getAllByText(/sandbox is gone/).length, 1);
+    await userEvent.click(screen.getByRole("button", { name: "Take over…" }));
+    assert.deepStrictEqual(posted().filter((m) => m.t === "request-move-panel"), [{ t: "request-move-panel", id: "a" }]);
+  });
 });

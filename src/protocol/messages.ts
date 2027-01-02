@@ -265,6 +265,9 @@ export interface SessionState {
     branch?: string; gap?: true; newerFormat?: true; reach?: RemoteReach;
     /** With `reach: 'stopped'`: a sandbox that went away without saying that it stops. */
     lost?: true;
+    /** That device is a sandbox made for this session. */
+    inSandbox?: true;
+    sandbox?: SandboxView;
     /** Handed off from this window, so it keeps its place and pane here and says when it finished. */
     handedOff?: true;
   };
@@ -601,6 +604,8 @@ export type WebviewToHost =
   | { t: 'sync-pair' } | { t: 'sync-revoke'; deviceId: string } | { t: 'sync-leave' } | { t: 'sync-forget' }
   /** Lets this account's other devices reach this machine while no project is open. */
   | { t: 'sync-accept-work'; on: boolean }
+  /** `sandbox`: its device on the sync server, or its key as long as it has none. */
+  | { t: 'sync-sandbox'; sandbox: string; act: SandboxAct }
   | { t: 'sync-project'; path: string; choice: 'shared' | 'own' | { link: string } }
   | { t: 'ready' }
   /**
@@ -1199,6 +1204,27 @@ export type HandoffProgress =
 /** The other machine owns it and is gone before its copy arrived: nobody has it until it is taken back. No name: no longer paired. */
 export interface StrandedHandoff { stranded: true; deviceName?: string; lastSeenAt?: number; error?: string }
 
+/** What to know about the sandbox a session runs in. */
+export interface SandboxView {
+  /** Its provider says that it is turned off. */
+  off?: true;
+  /** When its provider may delete it, unless it is started before. */
+  expiresAt?: number;
+  /** The machine does not exist any more, or was taken off sync. */
+  gone?: true;
+  /** Off or out of reach, and this computer has no access to its provider. */
+  elsewhere?: true;
+  doing?: SandboxAct;
+  /** Why the last thing asked for did not work. */
+  error?: string;
+}
+export type SandboxAct = 'stop' | 'keep' | 'delete';
+/** One line of the Sync dialog's list. `name`: the session's. */
+export interface SyncSandboxView {
+  id: string; name: string; provider: string; state: 'preparing' | 'running' | 'stopped' | 'gone' | 'deleting' | 'unknown';
+  working?: true; expiresAt?: number; doing?: SandboxAct; problem?: string;
+}
+
 export type SyncConnection = 'checking' | 'connected' | 'unreachable' | 'revoked';
 export interface SyncDeviceView { deviceId: string; name: string; lastSeenAt: number; self: boolean; revoked: boolean; unfinishedRevoke?: true;
   /** Absent when that device has not said. */
@@ -1215,6 +1241,7 @@ export type SyncPanel =
   | {
       state: 'paired'; server: string; deviceName: string; connection: SyncConnection; devices: SyncDeviceView[];
       projects: SyncProjectView[]; pairing?: SyncPairingView; busy?: 'pair' | 'revoke' | 'leave' | 'refresh' | 'accept-work'; machine?: SyncMachineView;
+      sandboxes?: SyncSandboxView[];
       error?: { message: string };
     };
 export type SyncStatus = 'off' | 'ok' | 'offline' | 'revoked';
