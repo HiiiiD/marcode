@@ -12,6 +12,7 @@ You need a small always-on Linux box with Docker (a VPS, a home server, a Raspbe
 of the following:
 - a DNS name pointing at it, with ports 80 and 443 open;
 - or a [Tailscale](https://tailscale.com) tailnet with MagicDNS and HTTPS certificates turned on.
+  [Sandboxes](sandboxes.md#a-sync-server-on-your-tailscale-network) can join it too.
 
 Copy [`deploy/sync-server/`](../deploy/sync-server/) to the box. Then:
 

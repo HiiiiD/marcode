@@ -54,6 +54,36 @@ Do step 3 and 4 on each PC that should make, start or delete sandboxes. Keys are
 
 Options of `add boat`: `--environment <name>` when yours is not called `marcode`, `--name <name>` to set up a second one. The size of the machines is `size` in `config.json`, one of Boat's types.
 
+## A sync server on your Tailscale network
+
+When the address of your sync server is on a [Tailscale](https://tailscale.com) network, sandboxes have to get onto it too. Marcode does that: each one joins with a key that works once and for ten minutes, and is taken off the network when it is deleted. You set it up once:
+
+1. **Say what a sandbox may reach**, in the access controls of Tailscale's admin console: your sync server and nothing else. `100.x.y.z` is the server's Tailscale address.
+
+   ```json
+   {
+     "tagOwners": { "tag:marcode-sandbox": ["autogroup:admin"] },
+     "hosts": { "marcode-sync": "100.x.y.z" },
+     "grants": [
+       { "src": ["autogroup:member"], "dst": ["*"], "ip": ["*"] },
+       { "src": ["tag:marcode-sandbox"], "dst": ["marcode-sync"], "ip": ["tcp:443"] }
+     ]
+   }
+   ```
+
+   A new Tailscale network has one rule that lets everything reach everything. Replace it, as the first grant here does for your own devices: with it an agent in a sandbox could open connections to your computers, and Marcode refuses to go on.
+2. **Make an OAuth client** in the console's settings, with write access to **Auth Keys** and **Devices Core**, both for the tag `tag:marcode-sandbox`. It can make and delete devices, so its secret stays on this computer (`~/.marcode/sandboxes/tailscale.json`, mode 0600) and never goes into a sandbox.
+3. **Give the secret to Marcode** and check it, with Tailscale running on this computer:
+
+   ```
+   marcode sandbox tailscale
+   marcode sandbox test
+   ```
+
+Before anything of yours goes into a sandbox, Marcode opens a port on this computer and lets the sandbox try to reach it over Tailscale. If that works, the sandbox is deleted and you are told to fix the rule. The check covers this computer only, and a firewall on it can hide an open rule, so keep the rule above even when the check passes. Nobody can open a connection into a sandbox.
+
+The machines need `/dev/net/tun`. Boat's have it; a Docker container needs `--cap-add NET_ADMIN --device /dev/net/tun`. Do steps 2 and 3 on each computer that should make sandboxes.
+
 ## Commands
 
 | Command | Effect |
@@ -61,6 +91,7 @@ Options of `add boat`: `--environment <name>` when yours is not called `marcode`
 | `marcode sandbox add boat` | asks for the key, asks Boat whose it is and saves it. Whether it may make sandboxes, and whether the environment exists, only `test` shows. Running it again replaces the key |
 | `marcode sandbox test [name]` | checks every rule below on a real machine, then deletes it |
 | `marcode sandbox secret <name> <variable>` | asks for a login that new sandboxes get, see [below](#the-settings) |
+| `marcode sandbox tailscale [--remove]` | asks for the OAuth client that puts sandboxes on your Tailscale network, [see above](#a-sync-server-on-your-tailscale-network), or forgets it |
 | `marcode sandbox list` | the machines this PC made, with their state |
 | `marcode sandbox start <sandbox>` | starts a stopped one, and Marcode in it |
 | `marcode sandbox stop <sandbox>` | stops one and keeps its files |
@@ -77,7 +108,7 @@ Options of `add boat`: `--environment <name>` when yours is not called `marcode`
 - `env`: logins to pass along when the provider does not have them, from `CLAUDE_CODE_OAUTH_TOKEN` (made by `claude setup-token`), `OPENAI_API_KEY` and `GITHUB_TOKEN`. `marcode sandbox secret boat GITHUB_TOKEN` asks for the value and adds the name here.
 - `idleMinutes`: how long a sandbox may have nothing to do before it turns itself off, 30 by default and at least 5. Counts from the next start of a sandbox.
 - `marcode`: an address to download the program from, when it should not be the release this computer runs.
-- `reachesServer`: `true` when the machines can reach a sync server on a private address. Without it Marcode takes for granted that they cannot.
+- `reachesServer`: `true` when the machines can reach a sync server on a private address. Without it Marcode takes for granted that they cannot, and puts them on [your Tailscale network](#a-sync-server-on-your-tailscale-network) when the server is there.
 
 Keys and logins are in `~/.marcode/sandboxes/credentials.json` (mode 0600), never in `config.json`. Changes count at once, without a reload.
 
